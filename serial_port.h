@@ -6,7 +6,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Use the definition from serial_stream.h if it exists, otherwise define our own
+#ifndef MAX_SERIAL_FRAME_LENGTH
 #define MAX_SERIAL_FRAME_LENGTH 1024
+#endif
 
 // Serial port structure (PTY-based virtual serial port)
 typedef struct serial_port {

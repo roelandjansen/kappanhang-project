@@ -604,7 +604,12 @@ static void status_log_update(void) {
         
         snprintf(d->line1, sizeof(d->line1), "%s %s", timestamp, line1_tmp);
         snprintf(d->line2, sizeof(d->line2), "%s %s", timestamp, line2_tmp);
-        snprintf(d->line3, sizeof(d->line3), "%s %s", timestamp, line3_tmp);
+        
+        // Suppress truncation warning - we intentionally truncate if needed
+        #pragma GCC diagnostic push
+        #pragma GCC diagnostic ignored "-Wformat-truncation"
+        snprintf(d->line3, sizeof(d->line3) - 1, "%s %s", timestamp, line3_tmp);
+        #pragma GCC diagnostic pop
     } else {
         strcpy(d->line1, line1_tmp);
         strcpy(d->line2, line2_tmp);

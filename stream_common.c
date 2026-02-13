@@ -4,7 +4,7 @@
 #include "log.h"
 #include "args.h"
 #include "netstat.h"
-#include "pkt0.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>

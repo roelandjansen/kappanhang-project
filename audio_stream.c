@@ -14,7 +14,7 @@
 #define AUDIO_RX_SEQ_BUF_LENGTH_MS 100
 
 // Send audio part 1 (1364 bytes PCM)
-int audio_stream_send_part1(audio_stream_t* s, const uint8_t* pcm_data, size_t len) {
+static int __attribute__((unused)) audio_stream_send_part1(audio_stream_t* s, const uint8_t* pcm_data, size_t len) {
     if (len != AUDIO_PART1_PCM_SIZE) {
         return -1;
     }
@@ -62,7 +62,7 @@ int audio_stream_send_part1(audio_stream_t* s, const uint8_t* pcm_data, size_t l
 }
 
 // Send audio part 2 (556 bytes PCM)
-int audio_stream_send_part2(audio_stream_t* s, const uint8_t* pcm_data, size_t len) {
+static int __attribute__((unused)) audio_stream_send_part2(audio_stream_t* s, const uint8_t* pcm_data, size_t len) {
     if (len != AUDIO_PART2_PCM_SIZE) {
         return -1;
     }
@@ -110,7 +110,7 @@ int audio_stream_send_part2(audio_stream_t* s, const uint8_t* pcm_data, size_t l
 }
 
 // Handle received audio packet
-int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* data, size_t len) {
+static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* data, size_t len) {
     if (len < 24) {
         return 0;
     }
@@ -206,7 +206,7 @@ static void* audio_stream_loop(void* arg) {
 }
 
 // Initialize audio stream
-int audio_stream_init_internal(audio_stream_t* s, const char* device_name) {
+static int audio_stream_init_internal(audio_stream_t* s, const char* device_name) {
     if (!s || !device_name) {
         return -1;
     }
@@ -273,7 +273,7 @@ int audio_stream_init_internal(audio_stream_t* s, const char* device_name) {
 }
 
 // Deinitialize audio stream
-void audio_stream_deinit_internal(audio_stream_t* s) {
+static void audio_stream_deinit_internal(audio_stream_t* s) {
     if (!s || !s->initialized) {
         return;
     }
@@ -314,7 +314,7 @@ void audio_stream_deinit_internal(audio_stream_t* s) {
 // 3. Uncomment audio_init_if_needed() call in audio_stream_init()
 
 // Global instance wrappers
-static audio_stream_t g_audio_stream_instance = {0};
+// static audio_stream_t g_audio_stream_instance = {0};
 
 
 // Global instance

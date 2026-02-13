@@ -27,6 +27,10 @@ typedef struct {
 // Forward declarations
 typedef struct control_stream control_stream_t;
 
+// Global functions (from main.c)
+const char* get_about_str(void);
+void report_error(const char* error_msg, bool need_wait);
+
 #endif // KAPPANHANG_COMMON_H
 
 // Global quit flag

@@ -139,5 +139,8 @@ int civ_control_toggle_agc(void);
 int civ_control_toggle_vfo(void);
 int civ_control_toggle_split(void);
 int civ_control_set_main_vfo_freq(uint32_t freq);
+int civ_control_set_sub_vfo_freq(uint32_t freq);
+int civ_control_set_vfo(uint8_t vfo);
+int civ_control_set_split(int mode);
 
 #endif // KAPPANHANG_CIVCONTROL_H

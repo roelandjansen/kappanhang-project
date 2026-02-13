@@ -19,7 +19,7 @@ typedef struct {
 } seq_buf_entry_t;
 
 // Callback for retransmit requests
-typedef int (*request_retransmit_callback_t)(seq_num_range_t range);
+typedef int (*request_retransmit_callback_t)(seq_num_range_t range, void* user_data);
 
 // Compare result
 typedef enum {

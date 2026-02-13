@@ -94,7 +94,7 @@ static void encode_freq_data(uint32_t freq, uint8_t output[5]) {
 }
 
 // Decode frequency from BCD format
-static uint32_t decode_freq_data(const uint8_t* data, size_t len) {
+static uint32_t __attribute__((unused)) decode_freq_data(const uint8_t* data, size_t len) {
     uint32_t freq = 0;
     int pos = 0;
     

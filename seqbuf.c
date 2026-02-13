@@ -281,7 +281,7 @@ int seq_buf_get(seq_buf_t* buf, seq_buf_entry_t* entry, uint32_t* retry_in_ms) {
                         buf->last_requested_retransmit_range.start = expected_next_seq;
                         buf->last_requested_retransmit_range.end = seq_num_dec(e->seq, buf->max_seq_num);
                         
-                        if (buf->retransmit_callback(buf->last_requested_retransmit_range) == 0) {
+                        if (buf->retransmit_callback(buf->last_requested_retransmit_range, buf->retransmit_callback_user_data) == 0) {
                             buf->requested_retransmit = true;
                         }
                     }

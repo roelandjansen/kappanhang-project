@@ -47,7 +47,7 @@ static bool rigctld_process_cmd(rigctld_server_t* server, const char* cmd) {
     }
     
     bool close_connection = false;
-    int result = RIGCTLD_NO_ERROR;
+    (void)0; // result unused
     
     // Process commands
     if (strcmp(cmd, "\\chk_vfo") == 0) {

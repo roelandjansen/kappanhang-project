@@ -11,6 +11,12 @@
 
 serial_stream_t g_serial_stream = {0};
 
+// Wrapper for retransmit callback
+static int serial_stream_retransmit_callback(seq_num_range_t range, void* user_data) {
+    stream_common_t* sc = (stream_common_t*)user_data;
+    return stream_common_request_retransmit(sc, range);
+}
+
 // Forward declarations
 extern int civ_control_init(serial_stream_t* stream);
 extern void civ_control_deinit(void);
@@ -353,7 +359,7 @@ int serial_stream_init(const char* dev_name) {
     }
     
     seq_buf_set_deliver_callback(s->rx_seq_buf, serial_stream_handle_rx_entry, s);
-    seq_buf_set_retransmit_callback(s->rx_seq_buf, stream_common_request_retransmit, &s->common);
+    seq_buf_set_retransmit_callback(s->rx_seq_buf, serial_stream_retransmit_callback, &s->common);
     
     // Initialize CI-V control
     civ_control_deinit();
