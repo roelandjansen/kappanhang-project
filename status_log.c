@@ -1,0 +1,741 @@
+#include "status_log.h"
+#include "args.h"
+#include "netstat.h"
+#include "log.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <time.h>
+#include <sys/time.h>
+#include <math.h>
+
+// ANSI color codes
+#define COLOR_RESET         "\033[0m"
+#define COLOR_WHITE_ON_WHITE "\033[97;47m"
+#define COLOR_WHITE_ON_GREEN "\033[97;42m"
+#define COLOR_WHITE_ON_RED   "\033[97;41m"
+#define COLOR_WHITE_ON_RED_BLINK "\033[97;5;41m"
+#define COLOR_WHITE_ON_YELLOW "\033[97;43m"
+#define COLOR_HI_MAGENTA    "\033[95m"
+
+// ANSI control sequences
+#define ANSI_CLEAR_LINE     "\033[2K"
+#define ANSI_CURSOR_UP      "\033[1A"
+
+// External keyboard module (stub for now)
+extern bool keyboard_is_initialized(void);
+
+// Status log data structure
+typedef struct {
+    char line1[256];
+    char line2[256];
+    char line3[256];
+    
+    bool ptt;
+    bool tune;
+    uint32_t frequency;
+    uint32_t sub_frequency;
+    
+    char mode[32];
+    char data_mode[8];
+    char filter[32];
+    char sub_mode[32];
+    char sub_data_mode[8];
+    char sub_filter[32];
+    
+    char preamp[32];
+    char agc[32];
+    char vd[32];
+    char tx_power[32];
+    char rf_gain[32];
+    char sql[32];
+    char nr[32];
+    
+    bool nr_enabled;
+    char s[16];
+    bool ovf;
+    char swr[16];
+    char ts[32];
+    char split[64];
+    int split_mode;
+    
+    time_t start_time;
+    char rtt_str[16];
+    
+    bool audio_mon_on;
+    bool audio_rec_on;
+    char audio_state_str[32];
+} status_log_data_t;
+
+// Pre-generated color strings
+typedef struct {
+    char rx_color_start[32];
+    char state_tx[32];
+    char state_tune[32];
+    char audio_off[32];
+    char audio_mon_on[32];
+    char audio_rec[32];
+    char ovf[32];
+    char split_color_start[32];
+    char color_end[32];
+} pregenerated_t;
+
+// Global status log state
+typedef struct {
+    pthread_t thread;
+    pthread_mutex_t mutex;
+    bool stop_requested;
+    bool thread_running;
+    
+    pregenerated_t pregen;
+    status_log_data_t* data;
+} status_log_t;
+
+static status_log_t g_status_log = {
+    .mutex = PTHREAD_MUTEX_INITIALIZER,
+    .stop_requested = false,
+    .thread_running = false,
+    .data = NULL
+};
+
+// Forward declarations
+static void status_log_update(void);
+static void status_log_init_colors(void);
+
+// Check if terminal supports colors and realtime display
+bool status_log_is_realtime_internal(void) {
+    return keyboard_is_initialized();
+}
+
+// Thread-safe check
+bool status_log_is_realtime(void) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    bool result = g_status_log.thread_running && status_log_is_realtime_internal();
+    pthread_mutex_unlock(&g_status_log.mutex);
+    return result;
+}
+
+// Lock/unlock for external use
+void status_log_lock(void) {
+    pthread_mutex_lock(&g_status_log.mutex);
+}
+
+void status_log_unlock(void) {
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+// Clear current line
+void status_log_clear_internal(void) {
+    printf(ANSI_CLEAR_LINE);
+}
+
+// Print the status display
+void status_log_print(void) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    
+    if (!g_status_log.data) {
+        pthread_mutex_unlock(&g_status_log.mutex);
+        return;
+    }
+    
+    if (status_log_is_realtime_internal()) {
+        // Realtime mode - update in place
+        status_log_clear_internal();
+        printf("%s\n", g_status_log.data->line1);
+        status_log_clear_internal();
+        printf("%s\n", g_status_log.data->line2);
+        status_log_clear_internal();
+        printf("%s" ANSI_CURSOR_UP ANSI_CURSOR_UP, g_status_log.data->line3);
+        fflush(stdout);
+    } else {
+        // Log mode - just print line3
+        log_print("%s", g_status_log.data->line3);
+    }
+    
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+// Padding helpers
+static void pad_left(char* dst, const char* src, int length) {
+    if (!status_log_is_realtime_internal()) {
+        strncpy(dst, src, 255);
+        dst[255] = '\0';
+        return;
+    }
+    
+    int src_len = strlen(src);
+    int pad_count = length - src_len;
+    
+    if (pad_count <= 0) {
+        strncpy(dst, src, 255);
+        dst[255] = '\0';
+        return;
+    }
+    
+    memset(dst, ' ', pad_count);
+    strncpy(dst + pad_count, src, 255 - pad_count);
+    dst[255] = '\0';
+}
+
+static void pad_right(char* dst, const char* src, int length) {
+    if (!status_log_is_realtime_internal()) {
+        strncpy(dst, src, 255);
+        dst[255] = '\0';
+        return;
+    }
+    
+    strncpy(dst, src, 255);
+    int src_len = strlen(dst);
+    
+    for (int i = src_len; i < length && i < 255; i++) {
+        dst[i] = ' ';
+    }
+    dst[length < 255 ? length : 255] = '\0';
+}
+
+// Get current timestamp string
+static void get_timestamp(char* buf, size_t size) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    
+    struct tm* tm_info = localtime(&tv.tv_sec);
+    int ms = tv.tv_usec / 1000;
+    
+    strftime(buf, size - 8, "%Y-%m-%dT%H:%M:%S", tm_info);
+    snprintf(buf + strlen(buf), size - strlen(buf), ".%03d", ms);
+    
+    // Add timezone offset
+    strftime(buf + strlen(buf), size - strlen(buf), "%z", tm_info);
+}
+
+// Format uptime
+static void format_uptime(char* buf, size_t size, time_t start_time) {
+    time_t uptime = time(NULL) - start_time;
+    int hours = uptime / 3600;
+    int minutes = (uptime % 3600) / 60;
+    int seconds = uptime % 60;
+    
+    if (hours > 0) {
+        snprintf(buf, size, "%dh%dm", hours, minutes);
+    } else if (minutes > 0) {
+        snprintf(buf, size, "%dm%ds", minutes, seconds);
+    } else {
+        snprintf(buf, size, "%ds", seconds);
+    }
+}
+
+// Update audio state string
+static void update_audio_state_str(void) {
+    if (!g_status_log.data) {
+        return;
+    }
+    
+    if (g_status_log.data->audio_rec_on) {
+        strcpy(g_status_log.data->audio_state_str, g_status_log.pregen.audio_rec);
+    } else if (g_status_log.data->audio_mon_on) {
+        strcpy(g_status_log.data->audio_state_str, g_status_log.pregen.audio_mon_on);
+    } else {
+        strcpy(g_status_log.data->audio_state_str, g_status_log.pregen.audio_off);
+    }
+}
+
+// Report functions
+void status_log_report_rtt_latency(uint32_t ms) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        snprintf(g_status_log.data->rtt_str, sizeof(g_status_log.data->rtt_str), "%u", ms);
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_audio_mon(bool enabled) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        g_status_log.data->audio_mon_on = enabled;
+        update_audio_state_str();
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_audio_rec(bool enabled) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        g_status_log.data->audio_rec_on = enabled;
+        update_audio_state_str();
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_frequency(uint32_t freq_hz) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        g_status_log.data->frequency = freq_hz;
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_sub_frequency(uint32_t freq_hz) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        g_status_log.data->sub_frequency = freq_hz;
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_mode(const char* mode, bool data_mode, const char* filter) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        strncpy(g_status_log.data->mode, mode, sizeof(g_status_log.data->mode) - 1);
+        strcpy(g_status_log.data->data_mode, data_mode ? "-D" : "");
+        strncpy(g_status_log.data->filter, filter, sizeof(g_status_log.data->filter) - 1);
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_sub_mode(const char* mode, bool data_mode, const char* filter) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        strncpy(g_status_log.data->sub_mode, mode, sizeof(g_status_log.data->sub_mode) - 1);
+        strcpy(g_status_log.data->sub_data_mode, data_mode ? "-D" : "");
+        strncpy(g_status_log.data->sub_filter, filter, sizeof(g_status_log.data->sub_filter) - 1);
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_preamp(int preamp) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        snprintf(g_status_log.data->preamp, sizeof(g_status_log.data->preamp), "PAMP%d", preamp);
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_agc(const char* agc) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        snprintf(g_status_log.data->agc, sizeof(g_status_log.data->agc), "AGC%s", agc);
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_nr_enabled(bool enabled) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        g_status_log.data->nr_enabled = enabled;
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_vd(double voltage) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        snprintf(g_status_log.data->vd, sizeof(g_status_log.data->vd), "%.1fV", voltage);
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_s(const char* s_value) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        strncpy(g_status_log.data->s, s_value, sizeof(g_status_log.data->s) - 1);
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_ovf(bool ovf) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        g_status_log.data->ovf = ovf;
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_swr(double swr) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        snprintf(g_status_log.data->swr, sizeof(g_status_log.data->swr), "%.1f", swr);
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_ts(uint32_t ts) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        if (ts >= 1000) {
+            double ts_k = (double)ts / 1000.0;
+            if (ts % 1000 == 0) {
+                snprintf(g_status_log.data->ts, sizeof(g_status_log.data->ts), "TS%.0fk", ts_k);
+            } else if (ts % 100 == 0) {
+                snprintf(g_status_log.data->ts, sizeof(g_status_log.data->ts), "TS%.1fk", ts_k);
+            } else {
+                snprintf(g_status_log.data->ts, sizeof(g_status_log.data->ts), "TS%.2fk", ts_k);
+            }
+        } else {
+            snprintf(g_status_log.data->ts, sizeof(g_status_log.data->ts), "TS%u", ts);
+        }
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_ptt(bool ptt, bool tune) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        g_status_log.data->ptt = ptt;
+        g_status_log.data->tune = tune;
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_tx_power(int percent) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        snprintf(g_status_log.data->tx_power, sizeof(g_status_log.data->tx_power), "%d%%", percent);
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_rf_gain(int percent) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        snprintf(g_status_log.data->rf_gain, sizeof(g_status_log.data->rf_gain), "%d%%", percent);
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_sql(int percent) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        snprintf(g_status_log.data->sql, sizeof(g_status_log.data->sql), "%d%%", percent);
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_nr(int percent) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        snprintf(g_status_log.data->nr, sizeof(g_status_log.data->nr), "%d%%", percent);
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+void status_log_report_split(int mode, const char* split) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        g_status_log.data->split_mode = mode;
+        if (split && split[0] != '\0') {
+            snprintf(g_status_log.data->split, sizeof(g_status_log.data->split),
+                     "%s%s%s", g_status_log.pregen.split_color_start, split, COLOR_RESET);
+        } else {
+            g_status_log.data->split[0] = '\0';
+        }
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+// Update the display lines
+static void status_log_update(void) {
+    if (!g_status_log.data) {
+        return;
+    }
+    
+    status_log_data_t* d = g_status_log.data;
+    
+    // Build line 1: audio state + filter + preamp + agc + nr + rf gain + sql
+    char line1_tmp[256] = {0};
+    strcat(line1_tmp, d->audio_state_str);
+    
+    if (d->filter[0]) {
+        strcat(line1_tmp, " ");
+        strcat(line1_tmp, d->filter);
+    }
+    if (d->preamp[0]) {
+        strcat(line1_tmp, " ");
+        strcat(line1_tmp, d->preamp);
+    }
+    if (d->agc[0]) {
+        strcat(line1_tmp, " ");
+        strcat(line1_tmp, d->agc);
+    }
+    if (d->nr[0]) {
+        strcat(line1_tmp, " NR");
+        if (d->nr_enabled) {
+            strcat(line1_tmp, d->nr);
+        } else {
+            strcat(line1_tmp, "-");
+        }
+    }
+    if (d->rf_gain[0]) {
+        strcat(line1_tmp, " rfg ");
+        strcat(line1_tmp, d->rf_gain);
+    }
+    if (d->sql[0]) {
+        strcat(line1_tmp, " sql ");
+        strcat(line1_tmp, d->sql);
+    }
+    
+    // Build line 2: state + frequency + ts + mode + split + vd + tx power + swr
+    char line2_tmp[256] = {0};
+    char state_str[64] = {0};
+    
+    if (d->tune) {
+        strcpy(state_str, g_status_log.pregen.state_tune);
+    } else if (d->ptt) {
+        strcpy(state_str, g_status_log.pregen.state_tx);
+    } else {
+        // RX mode
+        char s_padded[16];
+        char ovf_str[32] = {0};
+        
+        if (d->ovf) {
+            strcpy(ovf_str, g_status_log.pregen.ovf);
+        }
+        
+        if (strlen(d->s) <= 2) {
+            char temp[16];
+            snprintf(temp, sizeof(temp), "  ");
+            strcat(temp, d->s);
+            pad_right(s_padded, temp, 4);
+            snprintf(state_str, sizeof(state_str), "%s%s %s%s",
+                     g_status_log.pregen.rx_color_start, s_padded, 
+                     COLOR_RESET, ovf_str);
+        } else {
+            char temp[16];
+            snprintf(temp, sizeof(temp), " ");
+            strcat(temp, d->s);
+            pad_right(s_padded, temp, 5);
+            snprintf(state_str, sizeof(state_str), "%s%s%s%s",
+                     g_status_log.pregen.rx_color_start, s_padded,
+                     COLOR_RESET, ovf_str);
+        }
+    }
+    
+    strcat(line2_tmp, state_str);
+    
+    // Frequency
+    char freq_str[32];
+    snprintf(freq_str, sizeof(freq_str), " %.6f", (double)d->frequency / 1000000.0);
+    strcat(line2_tmp, freq_str);
+    
+    // TS
+    if (d->ts[0]) {
+        strcat(line2_tmp, " ");
+        strcat(line2_tmp, d->ts);
+    }
+    
+    // Mode
+    if (d->mode[0]) {
+        strcat(line2_tmp, " ");
+        strcat(line2_tmp, d->mode);
+        strcat(line2_tmp, d->data_mode);
+    }
+    
+    // Split
+    if (d->split[0]) {
+        strcat(line2_tmp, " ");
+        strcat(line2_tmp, d->split);
+        
+        if (d->split_mode == 1) {
+            char split_info[128];
+            snprintf(split_info, sizeof(split_info), "/%.6f/%s%s/%s",
+                     (double)d->sub_frequency / 1000000.0,
+                     d->sub_mode, d->sub_data_mode, d->sub_filter);
+            strcat(line2_tmp, split_info);
+        }
+    }
+    
+    // VD (voltage)
+    if (d->vd[0]) {
+        strcat(line2_tmp, " ");
+        strcat(line2_tmp, d->vd);
+    }
+    
+    // TX power
+    if (d->tx_power[0]) {
+        strcat(line2_tmp, " txpwr ");
+        strcat(line2_tmp, d->tx_power);
+    }
+    
+    // SWR (only when transmitting)
+    if ((d->tune || d->ptt) && d->swr[0]) {
+        strcat(line2_tmp, " SWR");
+        strcat(line2_tmp, d->swr);
+    }
+    
+    // Build line 3: uptime + rtt + network stats
+    uint64_t up_bps, down_bps;
+    uint32_t lost, retransmits;
+    netstat_get(&up_bps, &down_bps, &lost, &retransmits);
+    
+    char uptime_str[32];
+    format_uptime(uptime_str, sizeof(uptime_str), d->start_time);
+    
+    char uptime_padded[16], rtt_padded[16];
+    char up_padded[16], down_padded[16];
+    
+    pad_left(uptime_padded, uptime_str, 6);
+    pad_left(rtt_padded, d->rtt_str, 3);
+    pad_left(up_padded, netstat_format_byte_count(up_bps), 8);
+    pad_left(down_padded, netstat_format_byte_count(down_bps), 8);
+    
+    char lost_str[32] = "0";
+    if (lost > 0) {
+        snprintf(lost_str, sizeof(lost_str), "%s %u %s",
+                 COLOR_WHITE_ON_RED, lost, COLOR_RESET);
+    }
+    
+    char retx_str[32] = "0";
+    if (retransmits > 0) {
+        snprintf(retx_str, sizeof(retx_str), "%s %u %s",
+                 COLOR_WHITE_ON_YELLOW, retransmits, COLOR_RESET);
+    }
+    
+    char line3_tmp[256];
+    snprintf(line3_tmp, sizeof(line3_tmp),
+             "up %s rtt %sms up %s/s down %s/s retx %s/1m lost %s/1m\r",
+             uptime_padded, rtt_padded, up_padded, down_padded, retx_str, lost_str);
+    
+    // Add timestamps if in realtime mode
+    if (status_log_is_realtime_internal()) {
+        char timestamp[64];
+        get_timestamp(timestamp, sizeof(timestamp));
+        
+        snprintf(d->line1, sizeof(d->line1), "%s %s", timestamp, line1_tmp);
+        snprintf(d->line2, sizeof(d->line2), "%s %s", timestamp, line2_tmp);
+        snprintf(d->line3, sizeof(d->line3), "%s %s", timestamp, line3_tmp);
+    } else {
+        strcpy(d->line1, line1_tmp);
+        strcpy(d->line2, line2_tmp);
+        strcpy(d->line3, line3_tmp);
+    }
+}
+
+// Initialize color strings
+static void status_log_init_colors(void) {
+    // Audio state colors
+    snprintf(g_status_log.pregen.audio_off, sizeof(g_status_log.pregen.audio_off),
+             "%s  MON  %s", COLOR_WHITE_ON_WHITE, COLOR_RESET);
+    snprintf(g_status_log.pregen.audio_mon_on, sizeof(g_status_log.pregen.audio_mon_on),
+             "%s  MON  %s", COLOR_WHITE_ON_GREEN, COLOR_RESET);
+    snprintf(g_status_log.pregen.audio_rec, sizeof(g_status_log.pregen.audio_rec),
+             "%s  REC  %s", COLOR_WHITE_ON_RED_BLINK, COLOR_RESET);
+    
+    // State colors
+    snprintf(g_status_log.pregen.state_tx, sizeof(g_status_log.pregen.state_tx),
+             "%s  TX   %s", COLOR_WHITE_ON_RED_BLINK, COLOR_RESET);
+    snprintf(g_status_log.pregen.state_tune, sizeof(g_status_log.pregen.state_tune),
+             "%s  TUNE %s", COLOR_WHITE_ON_RED_BLINK, COLOR_RESET);
+    
+    // RX color
+    strcpy(g_status_log.pregen.rx_color_start, COLOR_WHITE_ON_GREEN);
+    
+    // OVF color
+    snprintf(g_status_log.pregen.ovf, sizeof(g_status_log.pregen.ovf),
+             "%s OVF %s", COLOR_WHITE_ON_RED, COLOR_RESET);
+    
+    // Split color
+    strcpy(g_status_log.pregen.split_color_start, COLOR_HI_MAGENTA);
+    strcpy(g_status_log.pregen.color_end, COLOR_RESET);
+}
+
+// Main loop thread
+static void* status_log_loop(void* arg) {
+    (void)arg;
+    
+    uint32_t interval_ms = args_status_log_interval_ms;
+    
+    while (!g_status_log.stop_requested) {
+        pthread_mutex_lock(&g_status_log.mutex);
+        status_log_update();
+        pthread_mutex_unlock(&g_status_log.mutex);
+        
+        status_log_print();
+        
+        usleep(interval_ms * 1000);
+    }
+    
+    return NULL;
+}
+
+// Start periodic printing
+void status_log_start_periodic_print(void) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    
+    // Initialize colors if needed
+    if (g_status_log.pregen.audio_off[0] == '\0') {
+        status_log_init_colors();
+    }
+    
+    // Allocate data
+    g_status_log.data = calloc(1, sizeof(status_log_data_t));
+    if (!g_status_log.data) {
+        pthread_mutex_unlock(&g_status_log.mutex);
+        return;
+    }
+    
+    // Initialize data
+    strcpy(g_status_log.data->s, "S0");
+    g_status_log.data->start_time = time(NULL);
+    strcpy(g_status_log.data->rtt_str, "?");
+    strcpy(g_status_log.data->audio_state_str, g_status_log.pregen.audio_off);
+    
+    // Start thread
+    g_status_log.stop_requested = false;
+    g_status_log.thread_running = true;
+    
+    if (pthread_create(&g_status_log.thread, NULL, status_log_loop, NULL) != 0) {
+        log_error("failed to create status log thread");
+        free(g_status_log.data);
+        g_status_log.data = NULL;
+        g_status_log.thread_running = false;
+    }
+    
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+// Stop periodic printing
+void status_log_stop_periodic_print(void) {
+    if (!g_status_log.thread_running) {
+        return;
+    }
+    
+    g_status_log.stop_requested = true;
+    
+    // Wait for thread to finish
+    pthread_join(g_status_log.thread, NULL);
+    
+    pthread_mutex_lock(&g_status_log.mutex);
+    
+    // Clear display if in realtime mode
+    if (status_log_is_realtime_internal()) {
+        status_log_clear_internal();
+        printf("\n");
+        status_log_clear_internal();
+        printf("\n");
+        status_log_clear_internal();
+        printf("\n");
+        fflush(stdout);
+    }
+    
+    // Free data
+    if (g_status_log.data) {
+        free(g_status_log.data);
+        g_status_log.data = NULL;
+    }
+    
+    g_status_log.thread_running = false;
+    
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
+// Initialize (stub - actual init happens in start_periodic_print)
+void status_log_init(void) {
+    // Nothing to do here
+}
+
+// Deinitialize
+void status_log_deinit(void) {
+    status_log_stop_periodic_print();
+}
