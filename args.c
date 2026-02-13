@@ -213,7 +213,6 @@ int parse_args(int argc, char** argv) {
     // Validate required arguments
     if (!args_connect_address) {
         fprintf(stderr, "Error: --address is required\n\n");
-        print_usage(argv[0]);
         return 1;
     }
     
