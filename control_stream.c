@@ -5,7 +5,6 @@
 #include "rigctld.h"
 #include "serial_support.h"
 #include "status_log.h"
-
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -71,15 +70,15 @@ int control_stream_send_pkt_login(control_stream_t* s) {
     passcode_encode(args_password, password_encoded);
     
     // Build login packet
-    uint8_t pkt[176] = {
-        0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    uint8_t pkt[128] = {
+        0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
         // Local SID (8-11)
         (s->common.local_sid >> 24) & 0xff, (s->common.local_sid >> 16) & 0xff,
         (s->common.local_sid >> 8) & 0xff, s->common.local_sid & 0xff,
         // Remote SID (12-15)
         (s->common.remote_sid >> 24) & 0xff, (s->common.remote_sid >> 16) & 0xff,
         (s->common.remote_sid >> 8) & 0xff, s->common.remote_sid & 0xff,
-        0x00, 0x00, 0x00, 0x70, 0x01, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x70, 0x01, 0x00, 0x30,
         // Auth inner send seq (23-24)
         s->auth_inner_send_seq & 0xff, (s->auth_inner_send_seq >> 8) & 0xff,
         0x00,
@@ -102,10 +101,9 @@ int control_stream_send_pkt_login(control_stream_t* s) {
     memcpy(&pkt[96], "icom-pc", 7);
     
     // Zero fill rest
-    memset(&pkt[104], 0, 72);
+    memset(&pkt[104], 0, 24);
     
-    // Send the packet (this will use pkt0's send tracked packet method)
-    // For now, just send directly
+    // Send the packet
     if (stream_common_send(&s->common, pkt, sizeof(pkt)) != 0) {
         return -1;
     }
@@ -116,29 +114,39 @@ int control_stream_send_pkt_login(control_stream_t* s) {
 
 // Send auth packet
 int control_stream_send_pkt_auth(control_stream_t* s, uint8_t magic) {
+    log_debug("sending auth: magic=0x%02x seq=%d", magic, s->auth_inner_send_seq);
+    
     uint8_t pkt[64] = {
-        0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        // Local SID (8-11)
-        (s->common.local_sid >> 24) & 0xff, (s->common.local_sid >> 16) & 0xff,
-        (s->common.local_sid >> 8) & 0xff, s->common.local_sid & 0xff,
-        // Remote SID (12-15)
-        (s->common.remote_sid >> 24) & 0xff, (s->common.remote_sid >> 16) & 0xff,
-        (s->common.remote_sid >> 8) & 0xff, s->common.remote_sid & 0xff,
-        0x00, 0x00, 0x00, 0x30, 0x01,
-        // Magic byte (21)
-        magic,
-        0x00,
-        // Auth inner send seq (23-24)
-        s->auth_inner_send_seq & 0xff, (s->auth_inner_send_seq >> 8) & 0xff,
-        0x00,
-        // Auth ID (26-31)
-        s->auth_id[0], s->auth_id[1], s->auth_id[2], 
-        s->auth_id[3], s->auth_id[4], s->auth_id[5],
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+    	0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
+    	// Local SID (8-11)
+    	(s->common.local_sid >> 24) & 0xff, (s->common.local_sid >> 16) & 0xff,
+    	(s->common.local_sid >> 8) & 0xff, s->common.local_sid & 0xff,
+    	// Remote SID (12-15)
+    	(s->common.remote_sid >> 24) & 0xff, (s->common.remote_sid >> 16) & 0xff,
+    	(s->common.remote_sid >> 8) & 0xff, s->common.remote_sid & 0xff,
+    
+    	// Bytes 16-19: Should be 00 00 00 30
+    	0x00, 0x00, 0x00, 0x30,
+    
+    	// Payload starts at byte 20
+    	0x01, magic, 0x00, 
+    	s->auth_inner_send_seq & 0xff, (s->auth_inner_send_seq >> 8) & 0xff,
+    	0x00,
+    	// Auth ID (26-31)
+    	s->auth_id[0], s->auth_id[1], s->auth_id[2], 
+    	s->auth_id[3], s->auth_id[4], s->auth_id[5],
+    
+    	// Rest zeros (32-63)
+    	0x00, 0x00, 0x00, 0x00,
+    	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    	0x00, 0x00, 0x00, 0x00
     };
+
+    
+    log_debug("Auth packet bytes 16-23: %02x %02x %02x %02x %02x %02x %02x %02x",
+              pkt[16], pkt[17], pkt[18], pkt[19], pkt[20], pkt[21], pkt[22], pkt[23]);
     
     if (stream_common_send(&s->common, pkt, sizeof(pkt)) != 0) {
         return -1;
@@ -181,13 +189,13 @@ int control_stream_send_request_serial_and_audio(control_stream_t* s) {
     
     // Add "IC-705" identifier (64-71)
     memcpy(&pkt[64], "IC-705", 6);
-    memset(&pkt[70], 0, 26); // Zero fill rest
+    memset(&pkt[70], 0, 26);
     
     // Copy encoded username (96-111)
     memcpy(&pkt[96], username_encoded, 16);
     
     // Audio/serial configuration (112-143)
-    pkt[112] = 0x01; // ???
+    pkt[112] = 0x01;
     pkt[113] = 0x01;
     pkt[114] = 0x04;
     pkt[115] = 0x04;
@@ -235,23 +243,31 @@ static void send_request_serial_and_audio_if_possible(control_stream_t* s) {
 
 // Handle received packets
 int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t len) {
+    uint16_t pkt_type = 0;
+    if (len >= 1) {
+        pkt_type = data[0];
+    }
+    log_debug("RX: len=%zu type=0x%04x", len, pkt_type);
+    
     switch (len) {
         case 168:
             // 0xa8 packet - contains a8_reply_id
             if (memcmp(data, "\xa8\x00\x00\x00\x00\x00", 6) == 0) {
+                log_debug("got 0xa8 packet");
                 memcpy(s->a8_reply_id, &data[66], 16);
                 s->got_a8_reply_id = true;
+                send_request_serial_and_audio_if_possible(s);
             }
             break;
             
         case 64:
             // 0x40 packet - auth response
             if (memcmp(data, "\x40\x00\x00\x00\x00\x00", 6) == 0) {
-                // Stop reauth timeout
+                log_debug("got auth response: magic=0x%02x", data[21]);
                 s->reauth_timeout = 0;
-                log_debug("auth ok");
                 
-                if (data[21] == 0x05) { // Answer for second auth
+                if (data[21] == 0x05) {
+                    log_debug("auth complete");
                     s->auth_ok = true;
                     send_request_serial_and_audio_if_possible(s);
                 }
@@ -259,36 +275,32 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
             break;
             
         case 80:
-            // 0x50 packet - error/disconnect notification
+            // 0x50 packet - error/disconnect
             if (memcmp(data, "\x50\x00\x00\x00\x00\x00", 6) == 0) {
                 if (memcmp(&data[48], "\xff\xff\xff", 3) == 0) {
-                    if (!s->serial_and_audio_stream_opened) {
-                        return ERR_AUTH_FAILED; // "auth failed, try rebooting the radio"
-                    }
-                    return ERR_AUTH_FAILED; // "auth failed"
+                    return ERR_AUTH_FAILED;
                 }
-                
                 if (memcmp(&data[48], "\x00\x00\x00", 3) == 0 && data[64] == 0x01) {
-                    return ERR_NETWORK; // "got radio disconnected"
+                    return ERR_NETWORK;
                 }
             }
             break;
-            
-        case 144:
-            // 0x90 packet - serial/audio stream success
-            if (!s->serial_and_audio_stream_opened && 
-                memcmp(data, "\x90\x00\x00\x00\x00\x00", 6) == 0 && 
-                data[96] == 1) {
+
+               
+	   case 144:
+    	   // 0x90 packet - serial/audio success
+           log_debug("Got 144-byte packet: type=0x%02x data[96]=%d opened=%d",
+              data[0], data[96], s->serial_and_audio_stream_opened);
+    	   if (!s->serial_and_audio_stream_opened &&
+	        memcmp(data, "\x90\x00\x00\x00\x00\x00", 6) == 0 &&
+        	data[96] == 0) {
+
+	    s->request_serial_audio_timeout = 0;
                 
-                // Stop timeout
-                s->request_serial_audio_timeout = 0;
-                
-                // Parse device name
                 char* dev_name = parse_null_terminated_string(&data[64], 32);
                 if (dev_name) {
                     log_print("got serial and audio request success, device name: %s", dev_name);
                     
-                    // Update SIDs from response (radio may have changed them)
                     s->common.remote_sid = ((uint32_t)data[8] << 24) | 
                                           ((uint32_t)data[9] << 16) | 
                                           ((uint32_t)data[10] << 8) | 
@@ -298,34 +310,29 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
                                          ((uint32_t)data[14] << 8) | 
                                          data[15];
                     
-                    // Update auth ID
                     memcpy(s->auth_id, &data[26], 6);
                     s->got_auth_id = true;
                     
-                    // Start periodic status log
                     status_log_start_periodic_print();
                     
-                    // Initialize serial and audio streams
                     if (serial_stream_init(dev_name) != 0) {
                         free(dev_name);
-                        return ERR_GENERIC; // "serial/init failed"
+                        return ERR_GENERIC;
                     }
                     
                     if (audio_stream_init(dev_name) != 0) {
                         free(dev_name);
-                        return ERR_GENERIC; // "audio/init failed"
+                        return ERR_GENERIC;
                     }
                     
                     s->serial_and_audio_stream_opened = true;
                     
-                    // Start command runners
                     run_cmd_runner_start_if_needed(args_run_cmd);
                     
                     if (args_enable_serial_device) {
                         serial_cmd_runner_start_if_needed(args_run_cmd_on_serial_port_created);
                     }
                     
-                    // Initialize rigctld
                     if (rigctld_init_if_needed() != 0) {
                         free(dev_name);
                         return ERR_GENERIC;
@@ -372,10 +379,9 @@ static void* control_stream_loop(void* arg) {
     time_t last_reauth = time(NULL);
     
     while (!s->deinit_needed) {
-        // Check for reauth interval
         time_t now = time(NULL);
         if (difftime(now, last_reauth) >= REAUTH_INTERVAL_SEC) {
-            log_debug("sending auth");
+            log_debug("sending reauth");
             s->reauth_timeout = now + REAUTH_TIMEOUT_SEC;
             
             if (control_stream_send_pkt_auth(s, 0x05) != 0) {
@@ -385,20 +391,17 @@ static void* control_stream_loop(void* arg) {
             last_reauth = now;
         }
         
-        // Check for reauth timeout
         if (s->reauth_timeout != 0 && now >= s->reauth_timeout) {
             log_error("auth timeout, audio/serial stream may stop");
             s->reauth_timeout = 0;
         }
         
-        // Check for serial/audio request timeout
         if (s->request_serial_audio_timeout != 0 && now >= s->request_serial_audio_timeout) {
             report_error("login/serial/audio request timeout", true);
             s->request_serial_audio_timeout = 0;
         }
         
-        // Sleep for a bit
-        usleep(100000); // 100ms
+        usleep(100000);
     }
     
     s->deinit_finished = true;
@@ -409,28 +412,23 @@ static void* control_stream_loop(void* arg) {
 int control_stream_init(control_stream_t* s) {
     log_debug("init");
     
-    // Initialize common stream
     if (stream_common_init(&s->common, "control", CONTROL_STREAM_PORT) != 0) {
         return ERR_GENERIC;
     }
     
-    // Set read callback
     s->common.read_callback = control_stream_read_callback;
     s->common.read_callback_user_data = s;
     
-    // Start the stream
     if (stream_common_start(&s->common) != 0) {
         return ERR_GENERIC;
     }
     
-    // Send login packet
     if (control_stream_send_pkt_login(s) != 0) {
         return ERR_GENERIC;
     }
     
     log_debug("expecting login answer");
     
-    // Wait for login response (0x60 packet, 96 bytes)
     uint8_t response[96];
     uint8_t expected_prefix[] = {0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00};
     
@@ -438,33 +436,27 @@ int control_stream_init(control_stream_t* s) {
         return ERR_GENERIC;
     }
     
-    // Check for auth failure
     if (memcmp(&response[48], "\xff\xff\xff\xfe", 4) == 0) {
-        return ERR_AUTH_FAILED; // Invalid username/password
+        return ERR_AUTH_FAILED;
     }
     
-    // Extract auth ID
     memcpy(s->auth_id, &response[26], 6);
     s->got_auth_id = true;
     
-    // Send first auth
     if (control_stream_send_pkt_auth(s, 0x02) != 0) {
         return ERR_GENERIC;
     }
     
     log_debug("login ok, first auth sent...");
     
-    // Send second auth
     if (control_stream_send_pkt_auth(s, 0x05) != 0) {
         return ERR_GENERIC;
     }
     
     log_debug("second auth sent...");
     
-    // Set timeout for serial/audio request
-    s->request_serial_audio_timeout = time(NULL) + 5; // 5 second timeout
+    s->request_serial_audio_timeout = time(NULL) + 5;
     
-    // Start the main loop thread
     s->deinit_needed = false;
     s->deinit_finished = false;
     
@@ -485,33 +477,24 @@ void control_stream_deinit(control_stream_t* s) {
     s->deinitializing = true;
     s->serial_and_audio_stream_opened = false;
     
-    // Stop periodic status log
     status_log_stop_periodic_print();
     
-    // Signal loop thread to stop
     s->deinit_needed = true;
     
-    // Wait for loop thread to finish
     if (s->loop_thread) {
         pthread_join(s->loop_thread, NULL);
     }
     
-    // Reset timers
     s->request_serial_audio_timeout = 0;
     
-    // Send deauth if we're properly connected
     if (s->got_auth_id && s->common.got_remote_sid) {
         log_debug("sending deauth");
         control_stream_send_pkt_auth(s, 0x01);
-        
-        // Wait a bit for radio to process
-        usleep(500000); // 500ms
+        usleep(500000);
     }
     
-    // Deinitialize common stream
     stream_common_deinit(&s->common);
     
-    // Deinitialize serial and audio
     serial_stream_deinit();
     audio_stream_deinit();
 }
