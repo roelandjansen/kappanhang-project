@@ -13,7 +13,7 @@ bool args_quiet_log = false;
 char* args_connect_address = NULL;
 char* args_username = NULL;
 char* args_password = NULL;
-uint8_t args_civ_address = 0xa4;  // Default for IC-705
+uint8_t args_civ_address = 0x8e;  // Default for IC-7851
 uint16_t args_serial_tcp_port = 4531;
 bool args_enable_serial_device = false;
 uint16_t args_rigctld_port = 4532;
@@ -35,7 +35,7 @@ void print_usage(const char* program_name) {
     printf("  -a, --address ADDR          Connect to address (ip address/hostname)\n");
     printf("  -u, --username USER         Username (default: beer)\n");
     printf("  -p, --password PASS         Password (default: beerbeer)\n");
-    printf("  -c, --civ-address ADDR      CI-V address in hex (default: 0xa4)\n");
+    printf("  -c, --civ-address ADDR      CI-V address in hex (default: 0x8e)\n");
     printf("  -t, --serial-tcp-port PORT  Expose radio's serial port on TCP (default: 4531)\n");
     printf("  -s, --enable-serial-device  Expose radio's serial port as virtual serial port\n");
     printf("  -r, --rigctld-port PORT     TCP port for internal rigctld (default: 4532)\n");
