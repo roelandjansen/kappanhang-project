@@ -1,5 +1,5 @@
-#ifndef KAPPANHANG_CIVCONTROL_H
-#define KAPPANHANG_CIVCONTROL_H
+#ifndef KAPPANHANG_CIV_CONTROL_H
+#define KAPPANHANG_CIV_CONTROL_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -9,7 +9,6 @@
 // Forward declaration
 typedef struct serial_stream serial_stream_t;
 
-#define CIV_ADDRESS 0x94  // IC-705 default address
 #define STATUS_POLL_INTERVAL_SEC 1
 #define COMMAND_RETRY_TIMEOUT_MS 500
 #define PTT_TIMEOUT_SEC (3 * 60)
@@ -54,17 +53,17 @@ typedef struct {
 // CI-V control state
 typedef struct civ_control {
     serial_stream_t* stream;
-    
+
     pthread_t thread;
     pthread_mutex_t mutex;
     bool running;
     bool stop_requested;
-    
+
     // Pending commands
     civ_cmd_t* pending_cmds;
     size_t pending_cmds_count;
     size_t pending_cmds_capacity;
-    
+
     // State
     uint32_t freq;
     uint32_t sub_freq;
@@ -88,7 +87,7 @@ typedef struct civ_control {
     uint32_t ts;
     bool vfo_b_active;
     split_mode_t split_mode;
-    
+
     // Timers
     time_t last_s_received_at;
     time_t last_ovf_received_at;
@@ -96,7 +95,7 @@ typedef struct civ_control {
     time_t last_vfo_freq_received_at;
     time_t ptt_timeout_at;
     time_t tune_timeout_at;
-    
+
 } civ_control_t;
 
 // Global CIV control
@@ -109,7 +108,7 @@ void civ_control_deinit(void);
 // Decode received CI-V data
 bool civ_control_decode(const uint8_t* data, size_t len);
 
-// Control functions (called by hotkeys)
+// Control functions
 int civ_control_set_ptt(bool enable);
 int civ_control_toggle_tune(void);
 int civ_control_set_pwr(int percent);
@@ -143,4 +142,4 @@ int civ_control_set_sub_vfo_freq(uint32_t freq);
 int civ_control_set_vfo(uint8_t vfo);
 int civ_control_set_split(int mode);
 
-#endif // KAPPANHANG_CIVCONTROL_H
+#endif // KAPPANHANG_CIV_CONTROL_H

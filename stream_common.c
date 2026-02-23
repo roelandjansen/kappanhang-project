@@ -83,16 +83,18 @@ static void* stream_common_reader(void* arg) {
             continue;
         }
         // pkt0 (keepalives, retransmit requests): handle and discard.
-        // Must not flood the read queue - high-frequency control packets,
-        // not application-layer data.
         if (pkt0_is_pkt0(buf, len)) {
             if (sc->pkt0 && pkt0_handle(sc->pkt0, sc, buf, len) != 0)
                 log_error("%s: pkt0 handle error", sc->name);
             continue;
         }
-        // Application-layer packet: deliver to callback and enqueue for expect()
-        if (sc->read_callback) sc->read_callback(sc->read_callback_user_data, buf, len);
-        stream_common_enqueue(sc, buf, len);
+        // Application-layer packet: if callback is registered, deliver directly.
+        // Otherwise enqueue for stream_common_expect() during handshake.
+        if (sc->read_callback) {
+            sc->read_callback(sc->read_callback_user_data, buf, len);
+        } else {
+            stream_common_enqueue(sc, buf, len);
+        }
     }
     return NULL;
 }

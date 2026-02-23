@@ -12,12 +12,15 @@
 #include <pulse/simple.h>
 #include <pulse/error.h>
 #include <time.h>
+
 #define AUDIO_STREAM_PORT 50003
 #define AUDIO_RX_SEQ_BUF_LENGTH_MS 100
 #define AUDIO_SAMPLE_RATE 48000
 #define AUDIO_CHANNELS 1
 #define AUDIO_SAMPLE_BYTES 2
+
 static pa_simple *playback_stream = NULL;
+
 static int audio_init_if_needed(const char* device_name) {
     log_print("audio_init_if_needed called");
     if (playback_stream != NULL) {
@@ -49,12 +52,14 @@ static int audio_init_if_needed(const char* device_name) {
     log_print("PulseAudio output initialized successfully on device: %s", device_name);
     return 0;
 }
+
 static void audio_queue_play(const uint8_t* data, size_t len) {
     if (!playback_stream) return;
     int error;
     if (pa_simple_write(playback_stream, data, len, &error) < 0)
         log_error("PulseAudio write failed: %s", pa_strerror(error));
 }
+
 static void audio_cleanup(void) {
     if (playback_stream) {
         pa_simple_drain(playback_stream, NULL);
@@ -62,6 +67,7 @@ static void audio_cleanup(void) {
         playback_stream = NULL;
     }
 }
+
 static int audio_stream_send_part1(audio_stream_t* s, const uint8_t* pcm_data, size_t len) {
     if (len != AUDIO_PART1_PCM_SIZE) return -1;
     uint8_t pkt[24 + AUDIO_PART1_PCM_SIZE];
@@ -87,6 +93,7 @@ static int audio_stream_send_part1(audio_stream_t* s, const uint8_t* pcm_data, s
     if (result == 0) s->audio_send_seq++;
     return result;
 }
+
 static int audio_stream_send_part2(audio_stream_t* s, const uint8_t* pcm_data, size_t len) {
     if (len != AUDIO_PART2_PCM_SIZE) return -1;
     uint8_t pkt[24 + AUDIO_PART2_PCM_SIZE];
@@ -112,6 +119,7 @@ static int audio_stream_send_part2(audio_stream_t* s, const uint8_t* pcm_data, s
     if (result == 0) s->audio_send_seq++;
     return result;
 }
+
 static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* data, size_t len) {
     if (len < 24) return 0;
     pthread_mutex_lock(&s->mutex);
@@ -121,6 +129,7 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
     audio_queue_play(&data[24], len - 24);
     return 0;
 }
+
 static void audio_read_callback(void* user_data, const uint8_t* data, size_t len) {
     audio_stream_t* s = (audio_stream_t*)user_data;
     if (len >= 580 &&
@@ -130,6 +139,7 @@ static void audio_read_callback(void* user_data, const uint8_t* data, size_t len
         audio_stream_handle_audio_packet(s, data, len);
     }
 }
+
 static void* audio_stream_loop(void* arg) {
     audio_stream_t* s = (audio_stream_t*)arg;
     uint8_t silent_audio_part1[AUDIO_PART1_PCM_SIZE];
@@ -157,6 +167,7 @@ static void* audio_stream_loop(void* arg) {
     }
     return NULL;
 }
+
 static int audio_stream_init_internal(audio_stream_t* s, const char* device_name) {
     if (!s || !device_name) return -1;
     memset(s, 0, sizeof(audio_stream_t));
@@ -164,14 +175,15 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
     if (stream_common_init(&s->common, "audio", AUDIO_STREAM_PORT) != 0) {
         free(s->device_name); return -1;
     }
-    s->common.read_callback = audio_read_callback;
-    s->common.read_callback_user_data = s;
     if (audio_init_if_needed(device_name) != 0) {
         stream_common_deinit(&s->common); free(s->device_name); return -1;
     }
     if (stream_common_start(&s->common) != 0) {
         stream_common_deinit(&s->common); free(s->device_name); return -1;
     }
+    // Set callback only after handshake is complete
+    s->common.read_callback = audio_read_callback;
+    s->common.read_callback_user_data = s;
     if (s->common.pkt7)
         pkt7_start_periodic_send(s->common.pkt7, &s->common, 1, false);
     s->audio_send_seq = 1;
@@ -188,6 +200,7 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
     log_print("audio stream initialized on device: %s", device_name);
     return 0;
 }
+
 static void audio_stream_deinit_internal(audio_stream_t* s) {
     if (!s || !s->initialized) return;
     if (s->thread_running) {
@@ -204,10 +217,13 @@ static void audio_stream_deinit_internal(audio_stream_t* s) {
     pthread_cond_destroy(&s->cond);
     s->initialized = false;
 }
+
 audio_stream_t g_audio_stream = {0};
+
 int audio_stream_init(const char* device_name) {
     return audio_stream_init_internal(&g_audio_stream, device_name);
 }
+
 void audio_stream_deinit(void) {
     audio_stream_deinit_internal(&g_audio_stream);
 }

@@ -1,6 +1,6 @@
 #include "rigctld.h"
 #include <stdio.h>
-#include "civcontrol.h"
+#include "civ_control.h"
 #include "log.h"
 #include <stdlib.h>
 #include <string.h>

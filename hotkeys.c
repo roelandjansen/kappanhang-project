@@ -38,6 +38,7 @@ extern int civ_control_toggle_split(void);
 extern volatile sig_atomic_t g_quit_requested;
 
 void handle_hotkey(char key) {
+    log_debug("hotkey: got key 0x%02x '%c'", (uint8_t)key, key >= 32 ? key : '.');
     int result;
     
     switch (key) {
