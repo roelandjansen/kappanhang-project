@@ -32,7 +32,7 @@ void print_usage(const char* program_name) {
     printf("  -h, --help                  Display this help message\n");
     printf("  -v, --verbose               Enable verbose (debug) logging\n");
     printf("  -q, --quiet                 Disable logging\n");
-    printf("  -a, --address ADDR          Connect to address (required, e.g., IC-705)\n");
+    printf("  -a, --address ADDR          Connect to address (ip address/hostname)\n");
     printf("  -u, --username USER         Username (default: beer)\n");
     printf("  -p, --password PASS         Password (default: beerbeer)\n");
     printf("  -c, --civ-address ADDR      CI-V address in hex (default: 0xa4)\n");
