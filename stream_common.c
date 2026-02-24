@@ -13,23 +13,34 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <time.h>
-#define EXPECT_TIMEOUT_MS 1000
+
+#define EXPECT_TIMEOUT_MS                   1000
 #define MAX_RETRANSMIT_REQUEST_PACKET_COUNT 10
-#define READ_QUEUE_SIZE 64
+#define READ_QUEUE_SIZE                     64
+
 extern bool pkt7_is_pkt7(const uint8_t* data, size_t len);
-extern int pkt7_handle(pkt7_t* pkt, stream_common_t* sc, const uint8_t* data, size_t len);
+extern int  pkt7_handle(pkt7_t* pkt, stream_common_t* sc, const uint8_t* data, size_t len);
+
 uint16_t seq_num_range_get_diff(seq_num_range_t range, uint16_t wrap_at) {
     if (range.start <= range.end) return range.end - range.start;
     return (wrap_at - range.start) + range.end + 1;
 }
+
 int stream_common_send_raw(stream_common_t* sc, const uint8_t* data, size_t len) {
     if (!sc || !data || !sc->connected) return -1;
     ssize_t sent = send(sc->sock_fd, data, len, 0);
-    if (sent < 0) { log_error("%s: send error: %s", sc->name, strerror(errno)); return -1; }
-    if ((size_t)sent != len) { log_error("%s: partial send (%zd/%zu bytes)", sc->name, sent, len); return -1; }
+    if (sent < 0) {
+        log_error("%s: send error: %s", sc->name, strerror(errno));
+        return -1;
+    }
+    if ((size_t)sent != len) {
+        log_error("%s: partial send (%zd/%zu bytes)", sc->name, sent, len);
+        return -1;
+    }
     netstat_add_tx_bytes(len);
     return 0;
 }
+
 int stream_common_send(stream_common_t* sc, const uint8_t* data, size_t len) {
     if (!sc || !data || !sc->connected) return -1;
     if (sc->pkt0 && sc->pkt0->thread_running) {
@@ -42,14 +53,21 @@ int stream_common_send(stream_common_t* sc, const uint8_t* data, size_t len) {
     }
     return stream_common_send_raw(sc, data, len);
 }
-static int stream_common_read_packet(stream_common_t* sc, uint8_t* buf, size_t buf_size, size_t* out_len) {
+
+static int stream_common_read_packet(stream_common_t* sc, uint8_t* buf,
+                                      size_t buf_size, size_t* out_len) {
     ssize_t n = recv(sc->sock_fd, buf, buf_size, 0);
-    if (n < 0) { if (errno == EINTR || errno == EAGAIN) return 0; return -1; }
-    else if (n == 0) return -1;
+    if (n < 0) {
+        if (errno == EINTR || errno == EAGAIN) return 0;
+        return -1;
+    } else if (n == 0) {
+        return -1;
+    }
     *out_len = (size_t)n;
     netstat_add_rx_bytes(n);
     return 1;
 }
+
 static void stream_common_enqueue(stream_common_t* sc, const uint8_t* data, size_t len) {
     pthread_mutex_lock(&sc->read_mutex);
     size_t next = (sc->read_queue_tail + 1) % sc->read_queue_capacity;
@@ -59,84 +77,107 @@ static void stream_common_enqueue(stream_common_t* sc, const uint8_t* data, size
         return;
     }
     sc->read_queue[sc->read_queue_tail] = malloc(len);
-    if (!sc->read_queue[sc->read_queue_tail]) { pthread_mutex_unlock(&sc->read_mutex); return; }
+    if (!sc->read_queue[sc->read_queue_tail]) {
+        pthread_mutex_unlock(&sc->read_mutex);
+        return;
+    }
     memcpy(sc->read_queue[sc->read_queue_tail], data, len);
     sc->read_queue_lens[sc->read_queue_tail] = len;
     sc->read_queue_tail = next;
     pthread_cond_signal(&sc->read_queue_cond);
     pthread_mutex_unlock(&sc->read_mutex);
 }
+
 static void* stream_common_reader(void* arg) {
     stream_common_t* sc = (stream_common_t*)arg;
     uint8_t buf[1500];
     size_t len;
+
     while (!sc->reader_close_needed) {
         int result = stream_common_read_packet(sc, buf, sizeof(buf), &len);
         if (result < 0) {
-            if (!sc->reader_close_needed) log_error("%s: read error: %s", sc->name, strerror(errno));
+            if (!sc->reader_close_needed)
+                log_error("%s: read error: %s", sc->name, strerror(errno));
             break;
-        } else if (result == 0) { usleep(1000); continue; }
-        // pkt7: handle and discard
+        } else if (result == 0) {
+            usleep(1000);
+            continue;
+        }
+
         if (pkt7_is_pkt7(buf, len)) {
             if (sc->pkt7 && pkt7_handle(sc->pkt7, sc, buf, len) != 0)
                 log_error("%s: pkt7 handle error", sc->name);
             continue;
         }
-        // pkt0 (keepalives, retransmit requests): handle and discard.
+
         if (pkt0_is_pkt0(buf, len)) {
             if (sc->pkt0 && pkt0_handle(sc->pkt0, sc, buf, len) != 0)
                 log_error("%s: pkt0 handle error", sc->name);
             continue;
         }
-        // Application-layer packet: if callback is registered, deliver directly.
-        // Otherwise enqueue for stream_common_expect() during handshake.
+
         if (sc->read_callback) {
             sc->read_callback(sc->read_callback_user_data, buf, len);
         } else {
             stream_common_enqueue(sc, buf, len);
         }
     }
+
+    log_debug("%s: reader thread exiting", sc->name);
     return NULL;
 }
-static uint8_t* stream_common_dequeue(stream_common_t* sc, size_t* out_len, uint32_t timeout_ms) {
+
+static uint8_t* stream_common_dequeue(stream_common_t* sc, size_t* out_len,
+                                       uint32_t timeout_ms) {
     pthread_mutex_lock(&sc->read_mutex);
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += timeout_ms / 1000;
+    ts.tv_sec  += timeout_ms / 1000;
     ts.tv_nsec += (timeout_ms % 1000) * 1000000;
     if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+
     while (sc->read_queue_head == sc->read_queue_tail && !sc->reader_close_needed) {
         int r = pthread_cond_timedwait(&sc->read_queue_cond, &sc->read_mutex, &ts);
         if (r == ETIMEDOUT) { pthread_mutex_unlock(&sc->read_mutex); return NULL; }
     }
     if (sc->reader_close_needed) { pthread_mutex_unlock(&sc->read_mutex); return NULL; }
+
     uint8_t* data = sc->read_queue[sc->read_queue_head];
     *out_len = sc->read_queue_lens[sc->read_queue_head];
     sc->read_queue_head = (sc->read_queue_head + 1) % sc->read_queue_capacity;
     pthread_mutex_unlock(&sc->read_mutex);
     return data;
 }
+
 uint8_t* stream_common_try_receive_packet(stream_common_t* sc, uint32_t timeout_ms,
-                                          size_t packet_length, size_t match_start_byte,
-                                          const uint8_t* match_bytes, size_t match_len) {
+                                           size_t packet_length,
+                                           size_t match_start_byte,
+                                           const uint8_t* match_bytes,
+                                           size_t match_len) {
     time_t start = time(NULL);
     while ((time(NULL) - start) * 1000 < timeout_ms) {
         size_t len;
         uint8_t* data = stream_common_dequeue(sc, &len, timeout_ms);
         if (!data) return NULL;
-        if (len == packet_length && memcmp(data + match_start_byte, match_bytes, match_len) == 0)
+        if (len == packet_length &&
+            memcmp(data + match_start_byte, match_bytes, match_len) == 0)
             return data;
         stream_common_enqueue(sc, data, len);
         free(data);
     }
     return NULL;
 }
+
 int stream_common_expect(stream_common_t* sc, size_t expected_len,
-                         const uint8_t* expected_prefix, size_t prefix_len,
-                         uint8_t* out_buf, size_t out_buf_size) {
-    uint8_t* data = stream_common_try_receive_packet(sc, EXPECT_TIMEOUT_MS, expected_len,
-                                                     0, expected_prefix, prefix_len);
-    if (!data) { log_error("%s: expect timeout - server did not answer", sc->name); return -1; }
+                          const uint8_t* expected_prefix, size_t prefix_len,
+                          uint8_t* out_buf, size_t out_buf_size) {
+    uint8_t* data = stream_common_try_receive_packet(sc, EXPECT_TIMEOUT_MS,
+                                                      expected_len, 0,
+                                                      expected_prefix, prefix_len);
+    if (!data) {
+        log_error("%s: expect timeout - server did not answer", sc->name);
+        return -1;
+    }
     size_t copy_len = expected_len < out_buf_size ? expected_len : out_buf_size;
     memcpy(out_buf, data, copy_len);
     if (expected_len >= 16) {
@@ -147,93 +188,128 @@ int stream_common_expect(stream_common_t* sc, size_t expected_len,
     free(data);
     return 0;
 }
+
 int stream_common_send_pkt3(stream_common_t* sc) {
-    uint8_t pkt[16] = { 0x10,0x00,0x00,0x00,0x03,0x00,0x00,0x00,
-        (sc->local_sid>>24)&0xff,(sc->local_sid>>16)&0xff,(sc->local_sid>>8)&0xff,sc->local_sid&0xff,
-        (sc->remote_sid>>24)&0xff,(sc->remote_sid>>16)&0xff,(sc->remote_sid>>8)&0xff,sc->remote_sid&0xff };
-    if (stream_common_send_raw(sc,pkt,sizeof(pkt))!=0) return -1;
-    if (stream_common_send_raw(sc,pkt,sizeof(pkt))!=0) return -1;
+    uint8_t pkt[16] = {
+        0x10,0x00,0x00,0x00,0x03,0x00,0x00,0x00,
+        (sc->local_sid>>24)&0xff,(sc->local_sid>>16)&0xff,
+        (sc->local_sid>>8)&0xff,sc->local_sid&0xff,
+        (sc->remote_sid>>24)&0xff,(sc->remote_sid>>16)&0xff,
+        (sc->remote_sid>>8)&0xff,sc->remote_sid&0xff
+    };
+    if (stream_common_send_raw(sc, pkt, sizeof(pkt)) != 0) return -1;
+    if (stream_common_send_raw(sc, pkt, sizeof(pkt)) != 0) return -1;
     return 0;
 }
+
 int stream_common_wait_for_pkt4_answer(stream_common_t* sc) {
     log_debug("%s: expecting pkt4 answer", sc->name);
     uint8_t buf[16], expected[] = {0x10,0x00,0x00,0x00,0x04,0x00,0x00,0x00};
     return stream_common_expect(sc, 16, expected, 8, buf, sizeof(buf));
 }
+
 int stream_common_send_pkt6(stream_common_t* sc) {
-    uint8_t pkt[16] = { 0x10,0x00,0x00,0x00,0x06,0x00,0x01,0x00,
-        (sc->local_sid>>24)&0xff,(sc->local_sid>>16)&0xff,(sc->local_sid>>8)&0xff,sc->local_sid&0xff,
-        (sc->remote_sid>>24)&0xff,(sc->remote_sid>>16)&0xff,(sc->remote_sid>>8)&0xff,sc->remote_sid&0xff };
-    if (stream_common_send_raw(sc,pkt,sizeof(pkt))!=0) return -1;
-    if (stream_common_send_raw(sc,pkt,sizeof(pkt))!=0) return -1;
+    uint8_t pkt[16] = {
+        0x10,0x00,0x00,0x00,0x06,0x00,0x01,0x00,
+        (sc->local_sid>>24)&0xff,(sc->local_sid>>16)&0xff,
+        (sc->local_sid>>8)&0xff,sc->local_sid&0xff,
+        (sc->remote_sid>>24)&0xff,(sc->remote_sid>>16)&0xff,
+        (sc->remote_sid>>8)&0xff,sc->remote_sid&0xff
+    };
+    if (stream_common_send_raw(sc, pkt, sizeof(pkt)) != 0) return -1;
+    if (stream_common_send_raw(sc, pkt, sizeof(pkt)) != 0) return -1;
     return 0;
 }
+
 int stream_common_wait_for_pkt6_answer(stream_common_t* sc) {
     log_debug("%s: expecting pkt6 answer", sc->name);
     uint8_t buf[16], expected[] = {0x10,0x00,0x00,0x00,0x06,0x00,0x01,0x00};
     return stream_common_expect(sc, 16, expected, 8, buf, sizeof(buf));
 }
+
 int stream_common_send_retransmit_request(stream_common_t* sc, uint16_t seq_num) {
-    uint8_t pkt[16] = { 0x10,0x00,0x00,0x00,0x01,0x00, seq_num&0xff,(seq_num>>8)&0xff,
-        (sc->local_sid>>24)&0xff,(sc->local_sid>>16)&0xff,(sc->local_sid>>8)&0xff,sc->local_sid&0xff,
-        (sc->remote_sid>>24)&0xff,(sc->remote_sid>>16)&0xff,(sc->remote_sid>>8)&0xff,sc->remote_sid&0xff };
-    if (stream_common_send_raw(sc,pkt,sizeof(pkt))!=0) return -1;
-    if (stream_common_send_raw(sc,pkt,sizeof(pkt))!=0) return -1;
+    uint8_t pkt[16] = {
+        0x10,0x00,0x00,0x00,0x01,0x00,seq_num&0xff,(seq_num>>8)&0xff,
+        (sc->local_sid>>24)&0xff,(sc->local_sid>>16)&0xff,
+        (sc->local_sid>>8)&0xff,sc->local_sid&0xff,
+        (sc->remote_sid>>24)&0xff,(sc->remote_sid>>16)&0xff,
+        (sc->remote_sid>>8)&0xff,sc->remote_sid&0xff
+    };
+    if (stream_common_send_raw(sc, pkt, sizeof(pkt)) != 0) return -1;
+    if (stream_common_send_raw(sc, pkt, sizeof(pkt)) != 0) return -1;
     return 0;
 }
+
 int stream_common_send_retransmit_request_for_ranges(stream_common_t* sc,
-                                                     const seq_num_range_t* ranges, size_t range_count) {
+                                                      const seq_num_range_t* ranges,
+                                                      size_t range_count) {
     size_t pkt_len = 16 + (range_count * 4);
     uint8_t* pkt = malloc(pkt_len);
     if (!pkt) return -1;
-    pkt[0]=0x18; memset(&pkt[1],0,7); pkt[4]=0x01;
-    pkt[8]=(sc->local_sid>>24)&0xff; pkt[9]=(sc->local_sid>>16)&0xff;
-    pkt[10]=(sc->local_sid>>8)&0xff; pkt[11]=sc->local_sid&0xff;
-    pkt[12]=(sc->remote_sid>>24)&0xff; pkt[13]=(sc->remote_sid>>16)&0xff;
-    pkt[14]=(sc->remote_sid>>8)&0xff; pkt[15]=sc->remote_sid&0xff;
-    for (size_t i=0;i<range_count;i++) {
-        size_t o=16+(i*4);
-        pkt[o]=ranges[i].start&0xff; pkt[o+1]=(ranges[i].start>>8)&0xff;
-        pkt[o+2]=ranges[i].end&0xff; pkt[o+3]=(ranges[i].end>>8)&0xff;
+    pkt[0] = 0x18; memset(&pkt[1], 0, 7); pkt[4] = 0x01;
+    pkt[8]  = (sc->local_sid>>24)&0xff; pkt[9]  = (sc->local_sid>>16)&0xff;
+    pkt[10] = (sc->local_sid>>8)&0xff;  pkt[11] = sc->local_sid&0xff;
+    pkt[12] = (sc->remote_sid>>24)&0xff; pkt[13] = (sc->remote_sid>>16)&0xff;
+    pkt[14] = (sc->remote_sid>>8)&0xff;  pkt[15] = sc->remote_sid&0xff;
+    for (size_t i = 0; i < range_count; i++) {
+        size_t o = 16 + (i * 4);
+        pkt[o]   = ranges[i].start & 0xff; pkt[o+1] = (ranges[i].start >> 8) & 0xff;
+        pkt[o+2] = ranges[i].end   & 0xff; pkt[o+3] = (ranges[i].end   >> 8) & 0xff;
     }
-    int result=0;
-    if (stream_common_send_raw(sc,pkt,pkt_len)!=0) result=-1;
-    if (result==0 && stream_common_send_raw(sc,pkt,pkt_len)!=0) result=-1;
+    int result = 0;
+    if (stream_common_send_raw(sc, pkt, pkt_len) != 0) result = -1;
+    if (result == 0 && stream_common_send_raw(sc, pkt, pkt_len) != 0) result = -1;
     free(pkt);
     return result;
 }
+
 int stream_common_request_retransmit(stream_common_t* sc, seq_num_range_t range) {
     uint16_t diff = seq_num_range_get_diff(range, 0xffff);
-    if (diff > MAX_RETRANSMIT_REQUEST_PACKET_COUNT) { log_error("%s: retransmit range too large", sc->name); return -1; }
+    if (diff > MAX_RETRANSMIT_REQUEST_PACKET_COUNT) {
+        log_error("%s: retransmit range too large", sc->name);
+        return -1;
+    }
     if (diff == 0) {
         log_debug("%s: requesting pkt #%u retransmit", sc->name, range.start);
         netstat_add_retransmit();
         return stream_common_send_retransmit_request(sc, range.start);
     } else {
         log_debug("%s: requesting pkt #%u-#%u retransmit", sc->name, range.start, range.end);
-        for (uint16_t i=0;i<=diff;i++) netstat_add_retransmit();
+        for (uint16_t i = 0; i <= diff; i++) netstat_add_retransmit();
         return stream_common_send_retransmit_request_for_ranges(sc, &range, 1);
     }
 }
+
 int stream_common_send_disconnect(stream_common_t* sc) {
     log_print("%s: disconnecting", sc->name);
-    uint8_t pkt[16] = { 0x10,0x00,0x00,0x00,0x05,0x00,0x00,0x00,
-        (sc->local_sid>>24)&0xff,(sc->local_sid>>16)&0xff,(sc->local_sid>>8)&0xff,sc->local_sid&0xff,
-        (sc->remote_sid>>24)&0xff,(sc->remote_sid>>16)&0xff,(sc->remote_sid>>8)&0xff,sc->remote_sid&0xff };
-    stream_common_send_raw(sc,pkt,sizeof(pkt));
-    stream_common_send_raw(sc,pkt,sizeof(pkt));
+    uint8_t pkt[16] = {
+        0x10,0x00,0x00,0x00,0x05,0x00,0x00,0x00,
+        (sc->local_sid>>24)&0xff,(sc->local_sid>>16)&0xff,
+        (sc->local_sid>>8)&0xff,sc->local_sid&0xff,
+        (sc->remote_sid>>24)&0xff,(sc->remote_sid>>16)&0xff,
+        (sc->remote_sid>>8)&0xff,sc->remote_sid&0xff
+    };
+    // Use raw send — pkt0 may already be stopping
+    stream_common_send_raw(sc, pkt, sizeof(pkt));
+    stream_common_send_raw(sc, pkt, sizeof(pkt));
     return 0;
 }
+
 int stream_common_init(stream_common_t* sc, const char* name, int port) {
     if (!sc || !name) return -1;
     memset(sc, 0, sizeof(stream_common_t));
-    sc->name = strdup(name); sc->port = port; sc->sock_fd = -1;
+    sc->name = strdup(name);
+    sc->port = port;
+    sc->sock_fd = -1;
     sc->local_sid = rand() | (rand() << 16);
     sc->read_queue_capacity = READ_QUEUE_SIZE;
     sc->read_queue = calloc(READ_QUEUE_SIZE, sizeof(uint8_t*));
     sc->read_queue_lens = calloc(READ_QUEUE_SIZE, sizeof(size_t));
     if (!sc->read_queue || !sc->read_queue_lens) {
-        free(sc->name); free(sc->read_queue); free(sc->read_queue_lens); return -1;
+        free(sc->name);
+        free(sc->read_queue);
+        free(sc->read_queue_lens);
+        return -1;
     }
     pthread_mutex_init(&sc->read_mutex, NULL);
     pthread_cond_init(&sc->read_queue_cond, NULL);
@@ -243,49 +319,78 @@ int stream_common_init(stream_common_t* sc, const char* name, int port) {
     if (sc->pkt7) pkt7_init(sc->pkt7);
     return 0;
 }
+
 int stream_common_start(stream_common_t* sc) {
     if (!sc) return -1;
     char port_str[16];
     snprintf(port_str, sizeof(port_str), "%d", sc->port);
+
     struct addrinfo hints, *res;
     memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET; hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_family   = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+
     int err = getaddrinfo(args_connect_address, port_str, &hints, &res);
-    if (err != 0) { log_error("%s: failed to resolve %s: %s", sc->name, args_connect_address, gai_strerror(err)); return -1; }
+    if (err != 0) {
+        log_error("%s: failed to resolve %s: %s", sc->name, args_connect_address, gai_strerror(err));
+        return -1;
+    }
+
     sc->sock_fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    if (sc->sock_fd < 0) { log_error("%s: failed to create socket: %s", sc->name, strerror(errno)); freeaddrinfo(res); return -1; }
+    if (sc->sock_fd < 0) {
+        log_error("%s: failed to create socket: %s", sc->name, strerror(errno));
+        freeaddrinfo(res);
+        return -1;
+    }
+
     if (connect(sc->sock_fd, res->ai_addr, res->ai_addrlen) < 0) {
         log_error("%s: failed to connect: %s", sc->name, strerror(errno));
-        close(sc->sock_fd); sc->sock_fd = -1; freeaddrinfo(res); return -1;
+        close(sc->sock_fd); sc->sock_fd = -1;
+        freeaddrinfo(res);
+        return -1;
     }
+
     memcpy(&sc->server_addr, res->ai_addr, sizeof(sc->server_addr));
     freeaddrinfo(res);
+
     struct sockaddr_in local_addr;
     socklen_t addr_len = sizeof(local_addr);
-    if (getsockname(sc->sock_fd, (struct sockaddr*)&local_addr, &addr_len) == 0) {
+    if (getsockname(sc->sock_fd, (struct sockaddr*)&local_addr, &addr_len) == 0)
         sc->local_sid = (ntohl(local_addr.sin_addr.s_addr) << 16) | ntohs(local_addr.sin_port);
-    }
+
     sc->connected = true;
     log_print("%s: connecting to %s:%d", sc->name, args_connect_address, sc->port);
+
     sc->read_thread_running = true;
     if (pthread_create(&sc->read_thread, NULL, stream_common_reader, sc) != 0) {
         log_error("%s: failed to create read thread", sc->name);
-        close(sc->sock_fd); sc->sock_fd = -1; sc->connected = false; return -1;
+        close(sc->sock_fd); sc->sock_fd = -1;
+        sc->connected = false;
+        return -1;
     }
-    // Handshake uses raw send - pkt0 not yet started
+
+    // Handshake uses raw send — pkt0 not yet started
     if (stream_common_send_pkt3(sc) != 0) return -1;
     if (stream_common_wait_for_pkt4_answer(sc) != 0) return -1;
     if (stream_common_send_pkt6(sc) != 0) return -1;
     if (stream_common_wait_for_pkt6_answer(sc) != 0) return -1;
-    // Re-init pkt0 with final remote_sid, then start it.
-    // From this point stream_common_send() routes through pkt0 tracking.
+
+    // Re-init pkt0 with final remote_sid, then start periodic send
     pkt0_init(sc->pkt0, sc);
     pkt0_start_periodic_send(sc->pkt0, sc);
+
     log_debug("%s: connection handshake complete", sc->name);
     return 0;
 }
+
 void stream_common_deinit(stream_common_t* sc) {
     if (!sc) return;
+
+    // 1. Send disconnect while socket is still open
+    if (sc->got_remote_sid && sc->connected)
+        stream_common_send_disconnect(sc);
+
+    // 2. Stop pkt0
     if (sc->pkt0) {
         pkt0_stop_periodic_send(sc->pkt0);
         tx_seq_buf_deinit(&sc->pkt0->tx_seq_buf);
@@ -293,35 +398,61 @@ void stream_common_deinit(stream_common_t* sc) {
         pthread_cond_destroy(&sc->pkt0->cond);
         free(sc->pkt0); sc->pkt0 = NULL;
     }
+
+    // 3. Stop pkt7
     if (sc->pkt7) {
         pkt7_stop_periodic_send(sc->pkt7);
         pthread_mutex_destroy(&sc->pkt7->mutex);
         pthread_cond_destroy(&sc->pkt7->cond);
         free(sc->pkt7); sc->pkt7 = NULL;
     }
-    if (sc->got_remote_sid && sc->connected) stream_common_send_disconnect(sc);
+
+    // 4. Signal reader to stop, then close socket to unblock recv()
+    sc->reader_close_needed = true;   // set BEFORE close so reader sees it on wakeup
+    sc->connected = false;
+    if (sc->sock_fd >= 0) {
+        close(sc->sock_fd);
+        sc->sock_fd = -1;
+    }
+    pthread_cond_broadcast(&sc->read_queue_cond);
+
+    // 5. Join reader thread — exits immediately now that socket is closed
     if (sc->read_thread_running) {
-        sc->reader_close_needed = true;
-        pthread_cond_broadcast(&sc->read_queue_cond);
         pthread_join(sc->read_thread, NULL);
         sc->read_thread_running = false;
     }
-    if (sc->sock_fd >= 0) { close(sc->sock_fd); sc->sock_fd = -1; }
+
+    // 6. Free read queue
     if (sc->read_queue) {
-        for (size_t i=0;i<sc->read_queue_capacity;i++)
+        for (size_t i = 0; i < sc->read_queue_capacity; i++)
             if (sc->read_queue[i]) free(sc->read_queue[i]);
         free(sc->read_queue);
+        sc->read_queue = NULL;
     }
-    if (sc->read_queue_lens) free(sc->read_queue_lens);
+    if (sc->read_queue_lens) {
+        free(sc->read_queue_lens);
+        sc->read_queue_lens = NULL;
+    }
     if (sc->name) { free(sc->name); sc->name = NULL; }
+
+    pthread_mutex_destroy(&sc->read_mutex);
+    pthread_cond_destroy(&sc->read_queue_cond);
 }
+
 int stream_common_read_queue_get(stream_common_t* sc, uint8_t* buffer,
-                                  size_t max_len, size_t* out_len, uint32_t timeout_ms) {
+                                  size_t max_len, size_t* out_len,
+                                  uint32_t timeout_ms) {
     (void)timeout_ms;
     pthread_mutex_lock(&sc->read_mutex);
-    if (sc->read_queue_head == sc->read_queue_tail) { pthread_mutex_unlock(&sc->read_mutex); return -1; }
+    if (sc->read_queue_head == sc->read_queue_tail) {
+        pthread_mutex_unlock(&sc->read_mutex);
+        return -1;
+    }
     size_t len = sc->read_queue_lens[sc->read_queue_head];
-    if (len > max_len) { pthread_mutex_unlock(&sc->read_mutex); return -1; }
+    if (len > max_len) {
+        pthread_mutex_unlock(&sc->read_mutex);
+        return -1;
+    }
     memcpy(buffer, sc->read_queue[sc->read_queue_head], len);
     *out_len = len;
     free(sc->read_queue[sc->read_queue_head]);

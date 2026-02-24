@@ -133,9 +133,8 @@ static void send_request_serial_and_audio_if_possible(control_stream_t* s) {
     log_debug("check request: opened=%d auth_ok=%d got_a8=%d",
         s->serial_and_audio_stream_opened, s->auth_ok, s->got_a8_reply_id);
     if (!s->serial_and_audio_stream_opened && s->auth_ok && s->got_a8_reply_id) {
-        if (control_stream_send_request_serial_and_audio(s) != 0) {
+        if (control_stream_send_request_serial_and_audio(s) != 0)
             report_error("failed to send serial/audio request", true);
-        }
     }
 }
 
@@ -162,7 +161,6 @@ static int control_stream_init_audio(control_stream_t* s, const char* dev_name) 
         log_error("serial_stream_init failed");
         return ERR_GENERIC;
     }
-
     if (audio_stream_init(dev_name) != 0) {
         log_error("audio_stream_init failed");
         return ERR_GENERIC;
@@ -172,9 +170,8 @@ static int control_stream_init_audio(control_stream_t* s, const char* dev_name) 
 
     run_cmd_runner_start_if_needed(args_run_cmd);
 
-    if (args_enable_serial_device) {
+    if (args_enable_serial_device)
         serial_cmd_runner_start_if_needed(args_run_cmd_on_serial_port_created);
-    }
 
     if (rigctld_init_if_needed() != 0) return ERR_GENERIC;
 
@@ -182,9 +179,9 @@ static int control_stream_init_audio(control_stream_t* s, const char* dev_name) 
 }
 
 int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t len) {
-    uint16_t pkt_type = 0;
-    if (len >= 1) pkt_type = data[0];
+    uint16_t pkt_type = len >= 1 ? data[0] : 0;
     log_debug("RX: len=%zu type=0x%04x", len, pkt_type);
+
     switch (len) {
         case 168:
             if (memcmp(data, "\xa8\x00\x00\x00\x00\x00", 6) == 0) {
@@ -215,15 +212,16 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
             break;
         case 144:
             if (memcmp(data, "\x90\x00\x00\x00\x00\x00", 6) == 0) {
-                log_debug("Got 144-byte packet: data[96]=%d opened=%d", data[96], s->serial_and_audio_stream_opened);
+                log_debug("Got 144-byte packet: data[96]=%d opened=%d",
+                          data[96], s->serial_and_audio_stream_opened);
                 if (data[96] == 0 && !s->serial_and_audio_stream_opened) {
                     log_debug("Rig session offer (data[96]=0) - sending reply");
                     s->common.remote_sid = ((uint32_t)data[8] << 24) |
-                                          ((uint32_t)data[9] << 16) |
-                                          ((uint32_t)data[10] << 8) | data[11];
+                                           ((uint32_t)data[9] << 16) |
+                                           ((uint32_t)data[10] << 8) | data[11];
                     s->common.local_sid  = ((uint32_t)data[12] << 24) |
-                                          ((uint32_t)data[13] << 16) |
-                                          ((uint32_t)data[14] << 8) | data[15];
+                                           ((uint32_t)data[13] << 16) |
+                                           ((uint32_t)data[14] << 8) | data[15];
                     memcpy(s->auth_id, &data[26], 6);
                     s->got_auth_id = true;
                     control_stream_send_144_reply(s, data);
@@ -233,7 +231,7 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
                     if (err != 0) return err;
                 } else {
                     log_debug("ignoring 144-byte packet (data[96]=%d opened=%d)",
-                        data[96], s->serial_and_audio_stream_opened);
+                              data[96], s->serial_and_audio_stream_opened);
                 }
             }
             break;
@@ -260,6 +258,7 @@ static void control_stream_read_callback(void* user_data, const uint8_t* data, s
 static void* control_stream_loop(void* arg) {
     control_stream_t* s = (control_stream_t*)arg;
     time_t last_reauth = time(NULL);
+
     while (!s->deinit_needed) {
         time_t now = time(NULL);
         if (difftime(now, last_reauth) >= REAUTH_INTERVAL_SEC) {
@@ -273,12 +272,14 @@ static void* control_stream_loop(void* arg) {
             log_error("auth timeout, audio/serial stream may stop");
             s->reauth_timeout = 0;
         }
-        if (s->request_serial_audio_timeout != 0 && now >= s->request_serial_audio_timeout) {
+        if (s->request_serial_audio_timeout != 0 &&
+            now >= s->request_serial_audio_timeout) {
             report_error("login/serial/audio request timeout", true);
             s->request_serial_audio_timeout = 0;
         }
         usleep(100000);
     }
+
     s->deinit_finished = true;
     return NULL;
 }
@@ -293,7 +294,8 @@ int control_stream_init(control_stream_t* s) {
     log_debug("expecting login answer");
     uint8_t response[96];
     uint8_t expected_prefix[] = {0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00};
-    if (stream_common_expect(&s->common, 96, expected_prefix, 8, response, sizeof(response)) != 0)
+    if (stream_common_expect(&s->common, 96, expected_prefix, 8,
+                              response, sizeof(response)) != 0)
         return ERR_GENERIC;
     if (memcmp(&response[48], "\xff\xff\xff\xfe", 4) == 0)
         return ERR_AUTH_FAILED;
@@ -321,18 +323,36 @@ int control_stream_init(control_stream_t* s) {
 
 void control_stream_deinit(control_stream_t* s) {
     if (!s) return;
+    log_debug("control_stream_deinit: start");
+
     s->deinitializing = true;
     s->serial_and_audio_stream_opened = false;
     status_log_stop_periodic_print();
+
     s->deinit_needed = true;
+    log_debug("control_stream_deinit: joining loop thread");
     if (s->loop_thread) pthread_join(s->loop_thread, NULL);
+    log_debug("control_stream_deinit: loop thread joined");
+
     s->request_serial_audio_timeout = 0;
+
     if (s->got_auth_id && s->common.got_remote_sid) {
-        log_debug("sending deauth");
+        log_debug("control_stream_deinit: sending deauth");
         control_stream_send_pkt_auth(s, 0x01);
         usleep(500000);
     }
+
+    log_debug("control_stream_deinit: stream_common_deinit");
     stream_common_deinit(&s->common);
+    log_debug("control_stream_deinit: stream_common_deinit done");
+
+    log_debug("control_stream_deinit: serial_stream_deinit");
     serial_stream_deinit();
+    log_debug("control_stream_deinit: serial_stream_deinit done");
+
+    log_debug("control_stream_deinit: audio_stream_deinit");
     audio_stream_deinit();
+    log_debug("control_stream_deinit: audio_stream_deinit done");
+
+    log_debug("control_stream_deinit: done");
 }

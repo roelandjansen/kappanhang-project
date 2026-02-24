@@ -1,10 +1,8 @@
 #include "audio_stream.h"
-#include "seqbuf.h"
 #include "pkt0.h"
 #include "control_stream.h"
 #include <unistd.h>
 #include "log.h"
-#include "netstat.h"
 #include "pkt7.h"
 #include <stdlib.h>
 #include <string.h>
@@ -13,11 +11,12 @@
 #include <pulse/error.h>
 #include <time.h>
 
-#define AUDIO_STREAM_PORT 50003
-#define AUDIO_RX_SEQ_BUF_LENGTH_MS 100
-#define AUDIO_SAMPLE_RATE 48000
-#define AUDIO_CHANNELS 1
-#define AUDIO_SAMPLE_BYTES 2
+#define AUDIO_STREAM_PORT  50003
+#define AUDIO_SAMPLE_RATE  48000
+#define AUDIO_CHANNELS     1
+
+// Trigger main loop shutdown on fatal errors
+extern void report_error(const char* error_msg, bool need_wait);
 
 static pa_simple *playback_stream = NULL;
 
@@ -28,8 +27,8 @@ static int audio_init_if_needed(const char* device_name) {
         return 0;
     }
     pa_sample_spec ss = {
-        .format = PA_SAMPLE_S16LE,
-        .rate = AUDIO_SAMPLE_RATE,
+        .format   = PA_SAMPLE_S16LE,
+        .rate     = AUDIO_SAMPLE_RATE,
         .channels = AUDIO_CHANNELS
     };
     int error;
@@ -60,9 +59,9 @@ static void audio_queue_play(const uint8_t* data, size_t len) {
         log_error("PulseAudio write failed: %s", pa_strerror(error));
 }
 
+// Free PulseAudio immediately without draining — drain blocks on dead connections
 static void audio_cleanup(void) {
     if (playback_stream) {
-        pa_simple_drain(playback_stream, NULL);
         pa_simple_free(playback_stream);
         playback_stream = NULL;
     }
@@ -125,7 +124,6 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
     pthread_mutex_lock(&s->mutex);
     s->timeout_at = time(NULL) + (AUDIO_TIMEOUT_DURATION_MS / 1000);
     pthread_mutex_unlock(&s->mutex);
-    // Play directly - bypass seqbuf, audio gaps are acceptable
     audio_queue_play(&data[24], len - 24);
     return 0;
 }
@@ -146,25 +144,34 @@ static void* audio_stream_loop(void* arg) {
     uint8_t silent_audio_part2[AUDIO_PART2_PCM_SIZE];
     memset(silent_audio_part1, 0, sizeof(silent_audio_part1));
     memset(silent_audio_part2, 0, sizeof(silent_audio_part2));
+
     uint64_t last_tx_time = 0;
     const uint64_t TX_INTERVAL_US = 20000;
+
     while (!s->stop_requested) {
         pthread_mutex_lock(&s->mutex);
         if (s->timeout_at != 0 && time(NULL) >= s->timeout_at) {
-            log_error("audio stream timeout");
             s->timeout_at = 0;
+            pthread_mutex_unlock(&s->mutex);
+            log_error("audio stream timeout");
+            report_error("audio stream timeout", false);
+            break;
         }
         pthread_mutex_unlock(&s->mutex);
+
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t now_us = (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+
         if (now_us - last_tx_time >= TX_INTERVAL_US) {
             audio_stream_send_part1(s, silent_audio_part1, sizeof(silent_audio_part1));
             audio_stream_send_part2(s, silent_audio_part2, sizeof(silent_audio_part2));
             last_tx_time = now_us;
         }
+
         usleep(5000);
     }
+
     return NULL;
 }
 
@@ -172,6 +179,7 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
     if (!s || !device_name) return -1;
     memset(s, 0, sizeof(audio_stream_t));
     s->device_name = strdup(device_name);
+
     if (stream_common_init(&s->common, "audio", AUDIO_STREAM_PORT) != 0) {
         free(s->device_name); return -1;
     }
@@ -181,21 +189,26 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
     if (stream_common_start(&s->common) != 0) {
         stream_common_deinit(&s->common); free(s->device_name); return -1;
     }
+
     // Set callback only after handshake is complete
     s->common.read_callback = audio_read_callback;
     s->common.read_callback_user_data = s;
+
     if (s->common.pkt7)
         pkt7_start_periodic_send(s->common.pkt7, &s->common, 1, false);
+
     s->audio_send_seq = 1;
     pthread_mutex_init(&s->mutex, NULL);
     pthread_cond_init(&s->cond, NULL);
     s->timeout_at = time(NULL) + (AUDIO_TIMEOUT_DURATION_MS / 1000);
     s->stop_requested = false;
     s->thread_running = true;
+
     if (pthread_create(&s->thread, NULL, audio_stream_loop, s) != 0) {
         log_error("failed to create audio stream thread");
         s->thread_running = false;
     }
+
     s->initialized = true;
     log_print("audio stream initialized on device: %s", device_name);
     return 0;
@@ -203,15 +216,19 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
 
 static void audio_stream_deinit_internal(audio_stream_t* s) {
     if (!s || !s->initialized) return;
+
     if (s->thread_running) {
         s->stop_requested = true;
         pthread_cond_signal(&s->cond);
         pthread_join(s->thread, NULL);
         s->thread_running = false;
     }
+
+    // Free PulseAudio without draining — drain blocks on dead connections
     audio_cleanup();
+
     stream_common_deinit(&s->common);
-    if (s->rx_seq_buf) { seq_buf_destroy(s->rx_seq_buf); s->rx_seq_buf = NULL; }
+
     if (s->device_name) { free(s->device_name); s->device_name = NULL; }
     pthread_mutex_destroy(&s->mutex);
     pthread_cond_destroy(&s->cond);
