@@ -587,6 +587,11 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
             }
             break;
 
+	// 0xfb: all ok
+	case 0xfb:
+	    log_debug("civ: OK ack");
+    	    break;
+
         default:
             log_debug("civ: unhandled cmd=0x%02x payload_len=%zu", cmd, payload_len);
             break;
