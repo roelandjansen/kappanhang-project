@@ -1,7 +1,6 @@
 #include "audio_stream.h"
 #include "pkt0.h"
 #include "control_stream.h"
-#include <unistd.h>
 #include "log.h"
 #include "pkt7.h"
 #include <stdlib.h>
@@ -12,59 +11,66 @@
 #include <time.h>
 
 #define AUDIO_STREAM_PORT  50003
-#define AUDIO_SAMPLE_RATE  48000
 #define AUDIO_CHANNELS     1
 
-// Trigger main loop shutdown on fatal errors
 extern void report_error(const char* error_msg, bool need_wait);
 
-static pa_simple *playback_stream = NULL;
+audio_stream_t g_audio_stream = {0};
 
-static int audio_init_if_needed(const char* device_name) {
-    log_print("audio_init_if_needed called");
-    if (playback_stream != NULL) {
-        log_print("audio already initialized");
-        return 0;
-    }
+// Initialize PulseAudio playback stream
+static int audio_pa_init(audio_stream_t* s, const char* device_name) {
     pa_sample_spec ss = {
         .format   = PA_SAMPLE_S16LE,
         .rate     = AUDIO_SAMPLE_RATE,
         .channels = AUDIO_CHANNELS
     };
     int error;
-    playback_stream = pa_simple_new(
+
+    pthread_mutex_lock(&s->pa_mutex);
+
+    s->playback_stream = pa_simple_new(
         NULL, "kappanhang", PA_STREAM_PLAYBACK,
         device_name, "Radio Audio", &ss, NULL, NULL, &error);
-    if (!playback_stream) {
+
+    if (!s->playback_stream) {
         log_error("PulseAudio init failed for device '%s': %s", device_name, pa_strerror(error));
         log_print("Falling back to default PulseAudio device");
-        playback_stream = pa_simple_new(
+        s->playback_stream = pa_simple_new(
             NULL, "kappanhang", PA_STREAM_PLAYBACK,
             NULL, "Radio Audio", &ss, NULL, NULL, &error);
-        if (!playback_stream) {
+        if (!s->playback_stream) {
             log_error("PulseAudio init failed on default device too: %s", pa_strerror(error));
+            pthread_mutex_unlock(&s->pa_mutex);
             return -1;
         }
         log_print("PulseAudio output initialized on default device");
-        return 0;
+    } else {
+        log_print("PulseAudio output initialized on device: %s", device_name);
     }
-    log_print("PulseAudio output initialized successfully on device: %s", device_name);
+
+    pthread_mutex_unlock(&s->pa_mutex);
     return 0;
 }
 
-static void audio_queue_play(const uint8_t* data, size_t len) {
-    if (!playback_stream) return;
-    int error;
-    if (pa_simple_write(playback_stream, data, len, &error) < 0)
-        log_error("PulseAudio write failed: %s", pa_strerror(error));
+// Free PulseAudio without draining — drain blocks on dead connections
+static void audio_pa_cleanup(audio_stream_t* s) {
+    pthread_mutex_lock(&s->pa_mutex);
+    if (s->playback_stream) {
+        pa_simple_free(s->playback_stream);
+        s->playback_stream = NULL;
+    }
+    pthread_mutex_unlock(&s->pa_mutex);
 }
 
-// Free PulseAudio immediately without draining — drain blocks on dead connections
-static void audio_cleanup(void) {
-    if (playback_stream) {
-        pa_simple_free(playback_stream);
-        playback_stream = NULL;
+// Play audio — protected by pa_mutex to prevent use-after-free
+static void audio_queue_play(audio_stream_t* s, const uint8_t* data, size_t len) {
+    pthread_mutex_lock(&s->pa_mutex);
+    if (s->playback_stream) {
+        int error;
+        if (pa_simple_write(s->playback_stream, data, len, &error) < 0)
+            log_error("PulseAudio write failed: %s", pa_strerror(error));
     }
+    pthread_mutex_unlock(&s->pa_mutex);
 }
 
 static int audio_stream_send_part1(audio_stream_t* s, const uint8_t* pcm_data, size_t len) {
@@ -124,7 +130,7 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
     pthread_mutex_lock(&s->mutex);
     s->timeout_at = time(NULL) + (AUDIO_TIMEOUT_DURATION_MS / 1000);
     pthread_mutex_unlock(&s->mutex);
-    audio_queue_play(&data[24], len - 24);
+    audio_queue_play(s, &data[24], len - 24);
     return 0;
 }
 
@@ -180,17 +186,22 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
     memset(s, 0, sizeof(audio_stream_t));
     s->device_name = strdup(device_name);
 
+    // Init pa_mutex early — audio_pa_init and audio_pa_cleanup need it
+    pthread_mutex_init(&s->pa_mutex, NULL);
+    pthread_mutex_init(&s->mutex, NULL);
+    pthread_cond_init(&s->cond, NULL);
+
     if (stream_common_init(&s->common, "audio", AUDIO_STREAM_PORT) != 0) {
         free(s->device_name); return -1;
     }
-    if (audio_init_if_needed(device_name) != 0) {
+    if (audio_pa_init(s, device_name) != 0) {
         stream_common_deinit(&s->common); free(s->device_name); return -1;
     }
     if (stream_common_start(&s->common) != 0) {
+        audio_pa_cleanup(s);
         stream_common_deinit(&s->common); free(s->device_name); return -1;
     }
 
-    // Set callback only after handshake is complete
     s->common.read_callback = audio_read_callback;
     s->common.read_callback_user_data = s;
 
@@ -198,8 +209,6 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
         pkt7_start_periodic_send(s->common.pkt7, &s->common, 1, false);
 
     s->audio_send_seq = 1;
-    pthread_mutex_init(&s->mutex, NULL);
-    pthread_cond_init(&s->cond, NULL);
     s->timeout_at = time(NULL) + (AUDIO_TIMEOUT_DURATION_MS / 1000);
     s->stop_requested = false;
     s->thread_running = true;
@@ -217,6 +226,7 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
 static void audio_stream_deinit_internal(audio_stream_t* s) {
     if (!s || !s->initialized) return;
 
+    // Stop loop thread first — it may be calling audio_queue_play
     if (s->thread_running) {
         s->stop_requested = true;
         pthread_cond_signal(&s->cond);
@@ -224,18 +234,17 @@ static void audio_stream_deinit_internal(audio_stream_t* s) {
         s->thread_running = false;
     }
 
-    // Free PulseAudio without draining — drain blocks on dead connections
-    audio_cleanup();
+    // Now safe to free PulseAudio — loop thread is gone
+    audio_pa_cleanup(s);
 
     stream_common_deinit(&s->common);
 
     if (s->device_name) { free(s->device_name); s->device_name = NULL; }
     pthread_mutex_destroy(&s->mutex);
     pthread_cond_destroy(&s->cond);
+    pthread_mutex_destroy(&s->pa_mutex);
     s->initialized = false;
 }
-
-audio_stream_t g_audio_stream = {0};
 
 int audio_stream_init(const char* device_name) {
     return audio_stream_init_internal(&g_audio_stream, device_name);
@@ -243,4 +252,13 @@ int audio_stream_init(const char* device_name) {
 
 void audio_stream_deinit(void) {
     audio_stream_deinit_internal(&g_audio_stream);
+}
+
+// Hotkey handlers — playback is always on for now, recording not yet implemented
+void audio_stream_toggle_playback(void) {
+    log_print("audio playback toggle: not yet implemented");
+}
+
+void audio_stream_toggle_recording(void) {
+    log_print("audio recording toggle: not yet implemented");
 }

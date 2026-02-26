@@ -8,7 +8,6 @@
 #include <pthread.h>
 #include "log.h"
 #include "control_stream.h"
-#include "audio.h"
 #include "rigctld.h"
 #include "serial_port.h"
 #include "serial_tcp_server.h"
@@ -144,9 +143,6 @@ static void do_cleanup(void) {
     log_debug("cleanup: cmdrunners");
     cmdrunner_stop(&g_run_cmd_runner);
     cmdrunner_stop(&g_serial_cmd_runner);
-
-    log_debug("cleanup: audio");
-    audio_deinit();
 
     log_debug("cleanup: args");
     args_cleanup();
