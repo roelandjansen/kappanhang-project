@@ -9,15 +9,13 @@
 #include <time.h>
 #include <pulse/simple.h>
 
-// Audio constants
 #define AUDIO_SAMPLE_RATE          48000
 #define AUDIO_TIMEOUT_DURATION_MS  5000
 #define AUDIO_RX_SEQ_BUF_LENGTH_MS 100
 
-// Audio packet sizes
 #define AUDIO_PART1_PCM_SIZE  1364
 #define AUDIO_PART2_PCM_SIZE  556
-#define AUDIO_TOTAL_PCM_SIZE  1920   // 1364 + 556
+#define AUDIO_TOTAL_PCM_SIZE  1920
 
 typedef struct audio_stream {
     stream_common_t common;
@@ -40,8 +38,9 @@ typedef struct audio_stream {
     char* device_name;
     bool initialized;
 
-    // PulseAudio playback stream — protected by pa_mutex
+    // PulseAudio playback — protected by pa_mutex
     pa_simple* playback_stream;
+    bool playback_enabled;
     pthread_mutex_t pa_mutex;
 
 } audio_stream_t;
@@ -52,11 +51,8 @@ struct seq_buf_entry {
     size_t len;
 };
 
-// Init/deinit
 int audio_stream_init(const char* dev_name);
 void audio_stream_deinit(void);
-
-// Hotkey handlers
 void audio_stream_toggle_playback(void);
 void audio_stream_toggle_recording(void);
 

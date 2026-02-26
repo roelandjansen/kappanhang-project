@@ -9,6 +9,7 @@
 #include <termios.h>
 #include <errno.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 
 serial_port_t g_serial_port = {0};
 
@@ -59,20 +60,29 @@ static void* serial_port_read_loop(void* arg) {
     uint8_t buffer[MAX_SERIAL_FRAME_LENGTH];
 
     while (!port->stop_requested) {
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(port->master_fd, &rfds);
+
+        struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };  // 200ms
+
+        int ret = select(port->master_fd + 1, &rfds, NULL, NULL, &tv);
+        if (ret < 0) {
+            if (errno == EINTR) continue;
+            if (!port->stop_requested)
+                log_error("PTY select error: %s", strerror(errno));
+            break;
+        }
+        if (ret == 0) continue;  // timeout, check stop_requested
+
         ssize_t n = read(port->master_fd, buffer, sizeof(buffer));
         if (n < 0) {
-            if (errno == EAGAIN || errno == EINTR) {
-                usleep(5000);  // non-blocking: brief sleep before retry
-                continue;
-            }
+            if (errno == EAGAIN || errno == EINTR) continue;
             if (!port->stop_requested)
                 log_error("PTY read error: %s", strerror(errno));
             break;
         }
-        if (n == 0) {
-            usleep(5000);
-            continue;
-        }
+        if (n == 0) continue;
 
         pthread_mutex_lock(&port->read_mutex);
         if (port->read_buffer_len + (size_t)n > port->read_buffer_size) {
@@ -98,12 +108,10 @@ static void* serial_port_write_loop(void* arg) {
         pthread_mutex_lock(&port->write_mutex);
         while (port->write_buffer_len == 0 && !port->stop_requested)
             pthread_cond_wait(&port->write_cond, &port->write_mutex);
-
         if (port->stop_requested) {
             pthread_mutex_unlock(&port->write_mutex);
             break;
         }
-
         size_t to_write = port->write_buffer_len;
         uint8_t* data = malloc(to_write);
         memcpy(data, port->write_buffer, to_write);
@@ -114,10 +122,7 @@ static void* serial_port_write_loop(void* arg) {
         while (written < to_write && !port->stop_requested) {
             ssize_t n = write(port->master_fd, data + written, to_write - written);
             if (n < 0) {
-                if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                    usleep(1000);  // non-blocking: buffer full, retry shortly
-                    continue;
-                }
+                if (errno == EAGAIN || errno == EWOULDBLOCK) { usleep(1000); continue; }
                 if (errno == EINTR) continue;
                 break;  // EBADF or fatal — fd closed
             }
@@ -242,7 +247,7 @@ void serial_port_deinit(void) {
     pthread_cond_broadcast(&port->read_cond);
     pthread_mutex_unlock(&port->read_mutex);
 
-    // Close fds — unblocks read() (EIO) and write() (EBADF) in threads
+    // Close fds — unblocks select() and read() in read thread (EBADF)
     log_debug("serial_port_deinit: closing fds master=%d slave=%d",
               port->master_fd, port->slave_fd);
     if (port->master_fd >= 0) { close(port->master_fd); port->master_fd = -1; }
