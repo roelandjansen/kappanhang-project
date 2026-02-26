@@ -4,6 +4,7 @@
 #include "log.h"
 #include "pkt7.h"
 #include "status_log.h"
+#include "args.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -11,7 +12,6 @@
 #include <pulse/error.h>
 #include <time.h>
 
-#define AUDIO_STREAM_PORT  50003
 #define AUDIO_CHANNELS     1
 
 extern void report_error(const char* error_msg, bool need_wait);
@@ -202,7 +202,7 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
     pthread_mutex_init(&s->mutex, NULL);
     pthread_cond_init(&s->cond, NULL);
 
-    if (stream_common_init(&s->common, "audio", AUDIO_STREAM_PORT) != 0) {
+    if (stream_common_init(&s->common, "audio", args_base_port + 2) != 0) {
         free(s->device_name);
         pthread_mutex_destroy(&s->pa_mutex);
         pthread_mutex_destroy(&s->mutex);

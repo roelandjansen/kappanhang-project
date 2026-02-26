@@ -117,10 +117,10 @@ int control_stream_send_request_serial_and_audio(control_stream_t* s) {
     pkt[119] = AUDIO_SAMPLE_RATE & 0xff;
     pkt[122] = (AUDIO_SAMPLE_RATE >> 8) & 0xff;
     pkt[123] = AUDIO_SAMPLE_RATE & 0xff;
-    pkt[126] = (SERIAL_STREAM_PORT >> 8) & 0xff;
-    pkt[127] = SERIAL_STREAM_PORT & 0xff;
-    pkt[130] = (AUDIO_STREAM_PORT >> 8) & 0xff;
-    pkt[131] = AUDIO_STREAM_PORT & 0xff;
+    pkt[126] = ((args_base_port + 1) >> 8) & 0xff;
+    pkt[127] = (args_base_port + 1) & 0xff;
+    pkt[130] = ((args_base_port + 2) >> 8) & 0xff;
+    pkt[131] = (args_base_port + 2) & 0xff;
     pkt[134] = (tx_seq_buf_length_ms >> 8) & 0xff;
     pkt[135] = tx_seq_buf_length_ms & 0xff;
     pkt[136] = 0x01;
@@ -218,11 +218,14 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
                     memcpy(s->auth_id, &data[26], 6);
                     s->got_auth_id = true;
                     control_stream_send_144_reply(s, data);
-                } else if (data[96] == 1 && !s->serial_and_audio_stream_opened) {
-                    log_print("got serial and audio request success, device name: IC-7851");
-                    int err = control_stream_init_audio(s, "IC-7851");
-                    if (err != 0) return err;
-                } else {
+
+		} else if (data[96] == 1 && !s->serial_and_audio_stream_opened) {
+    		    char dev_name[32] = {0};
+    		    strncpy(dev_name, (const char*)&data[64], 31);
+    		    log_print("got serial and audio request success, device name: %s", dev_name);
+    		    int err = control_stream_init_audio(s, dev_name);    
+
+		} else {
                     log_debug("ignoring 144-byte packet (data[96]=%d opened=%d)",
                               data[96], s->serial_and_audio_stream_opened);
                 }
@@ -240,8 +243,14 @@ static void control_stream_read_callback(void* user_data, const uint8_t* data, s
             const char* msg = "unknown error";
             bool need_wait = true;
             switch (err) {
-                case ERR_AUTH_FAILED: msg = "auth failed"; break;
-                case ERR_NETWORK: msg = "got radio disconnected"; need_wait = false; break;
+                case ERR_AUTH_FAILED: 
+		    msg = "authentication failed - check username/password (-u/-p)"; 
+		    need_wait = false;
+		    break;
+                case ERR_NETWORK: 
+		    msg = "got radio disconnected"; 
+		    need_wait = false; 
+		    break;
             }
             report_error(msg, need_wait);
         }
@@ -278,15 +287,15 @@ static void* control_stream_loop(void* arg) {
 
 int control_stream_init(control_stream_t* s) {
     log_debug("init");
-    if (stream_common_init(&s->common, "control", CONTROL_STREAM_PORT) != 0)
+    if (stream_common_init(&s->common, "control", args_base_port) != 0)
         return ERR_GENERIC;
     if (stream_common_start(&s->common) != 0) return ERR_GENERIC;
     if (control_stream_send_pkt_login(s) != 0) return ERR_GENERIC;
 
     log_debug("expecting login answer");
     uint8_t response[96];
-    uint8_t expected_prefix[] = {0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00};
-    if (stream_common_expect(&s->common, 96, expected_prefix, 8,
+    uint8_t expected_prefix[] = {0x60, 0x00, 0x00, 0x00};
+    if (stream_common_expect(&s->common, 96, expected_prefix, 4,
                               response, sizeof(response)) != 0)
         return ERR_GENERIC;
     if (memcmp(&response[48], "\xff\xff\xff\xfe", 4) == 0)

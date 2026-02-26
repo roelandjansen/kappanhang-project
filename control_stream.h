@@ -10,11 +10,6 @@
 #include <pthread.h>
 #include <time.h>
 
-// Port definitions
-#define CONTROL_STREAM_PORT 50001
-#define SERIAL_STREAM_PORT  50002
-#define AUDIO_STREAM_PORT   50003
-
 // Timing constants
 #define REAUTH_INTERVAL_SEC 60  // 1 minute
 #define REAUTH_TIMEOUT_SEC  3   // 3 seconds

@@ -118,7 +118,11 @@ static void* stream_common_reader(void* arg) {
                 log_error("%s: pkt0 handle error", sc->name);
             continue;
         }
-        if (sc->read_callback) {
+
+	log_debug("%s: got packet len=%zu bytes=%02x%02x%02x%02x%02x%02x",
+          sc->name, len, buf[0], buf[1], buf[2], buf[3], buf[4], buf[5]);
+	
+	if (sc->read_callback) {
             sc->read_callback(sc->read_callback_user_data, buf, len);
         } else {
             stream_common_enqueue(sc, buf, len);
@@ -164,18 +168,27 @@ uint8_t* stream_common_try_receive_packet(stream_common_t* sc, uint32_t timeout_
                                            size_t match_start_byte,
                                            const uint8_t* match_bytes,
                                            size_t match_len) {
-    time_t start = time(NULL);
-    while ((time(NULL) - start) * 1000 < timeout_ms) {
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+
+    while (1) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        int64_t elapsed_ms = (now.tv_sec - start.tv_sec) * 1000 +
+                             (now.tv_nsec - start.tv_nsec) / 1000000;
+        int64_t remaining_ms = (int64_t)timeout_ms - elapsed_ms;
+        if (remaining_ms <= 0) return NULL;
+
         size_t len;
-        uint8_t* data = stream_common_dequeue(sc, &len, timeout_ms);
+        uint8_t* data = stream_common_dequeue(sc, &len, (uint32_t)remaining_ms);
         if (!data) return NULL;
         if (len == packet_length &&
             memcmp(data + match_start_byte, match_bytes, match_len) == 0)
             return data;
+        // Not a match — put back and keep waiting
         stream_common_enqueue(sc, data, len);
         free(data);
     }
-    return NULL;
 }
 
 int stream_common_expect(stream_common_t* sc, size_t expected_len,
@@ -184,6 +197,7 @@ int stream_common_expect(stream_common_t* sc, size_t expected_len,
     uint8_t* data = stream_common_try_receive_packet(sc, EXPECT_TIMEOUT_MS,
                                                       expected_len, 0,
                                                       expected_prefix, prefix_len);
+    log_debug("%s: expect got data=%p", sc->name, (void*)data);
     if (!data) {
         log_error("%s: expect timeout - server did not answer", sc->name);
         return -1;

@@ -7,7 +7,6 @@
 #include <time.h>
 
 #define MAX_SERIAL_FRAME_LENGTH 80
-#define SERIAL_STREAM_PORT      50002
 
 typedef struct serial_stream {
     stream_common_t common;

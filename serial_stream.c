@@ -1,3 +1,4 @@
+#include "args.h"
 #include "serial_stream.h"
 #include "serial_port.h"
 #include "serial_tcp_server.h"
@@ -236,7 +237,7 @@ int serial_stream_init(const char* dev_name) {
 
     memset(s, 0, sizeof(serial_stream_t));
 
-    if (stream_common_init(&s->common, "serial", SERIAL_STREAM_PORT) != 0)
+    if (stream_common_init(&s->common, "serial", args_base_port + 1) != 0)
         return -1;
 
     if (serial_port_init_if_needed(dev_name) != 0)
