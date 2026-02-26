@@ -25,7 +25,6 @@ static void cmdrunner_kill_process(pid_t pid) {
     if (pid <= 0)
         return;
 
-    // Try graceful termination first
     if (kill(pid, SIGTERM) == 0) {
         for (int i = 0; i < 10; i++) {
             int status;
@@ -35,7 +34,6 @@ static void cmdrunner_kill_process(pid_t pid) {
         }
     }
 
-    // Force kill
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);
 }
@@ -43,22 +41,29 @@ static void cmdrunner_kill_process(pid_t pid) {
 // Parse command line into argv array
 // Note: simple space-separated parsing, does not handle quotes
 static char** parse_cmdline(const char* cmdline, int* argc) {
+    *argc = 0;
+
     char* copy = strdup(cmdline);
     if (!copy)
         return NULL;
 
     // Count arguments
-    *argc = 0;
     char* token = strtok(copy, " ");
     while (token) {
         (*argc)++;
         token = strtok(NULL, " ");
     }
 
+    if (*argc == 0) {
+        free(copy);
+        return NULL;
+    }
+
     // Allocate argv (argc + 1 for NULL terminator)
     char** argv = calloc(*argc + 1, sizeof(char*));
     if (!argv) {
         free(copy);
+        *argc = 0;
         return NULL;
     }
 
@@ -69,7 +74,6 @@ static char** parse_cmdline(const char* cmdline, int* argc) {
     while (token && i < *argc) {
         argv[i] = strdup(token);
         if (!argv[i]) {
-            // strdup failed mid-way, clean up what we have
             for (int j = 0; j < i; j++)
                 free(argv[j]);
             free(argv);
@@ -105,10 +109,10 @@ static void* cmdrunner_loop(void* arg) {
         if (runner->stop_requested)
             break;
 
-        // Parse command line
-        int argc;
+        // Parse command line — argc is set to 0 inside parse_cmdline on any error
+        int argc = 0;
         char** argv = parse_cmdline(runner->cmdline, &argc);
-        if (!argv || argc == 0) {
+        if (!argv || argc == 0 || !argv[0]) {
             log_error("failed to parse command: %s", runner->cmdline);
             free_argv(argv, argc);
             break;
@@ -124,7 +128,7 @@ static void* cmdrunner_loop(void* arg) {
         } else if (pid == 0) {
             // Child process
             execvp(argv[0], argv);
-            // exec failed — free before exit
+            // exec failed
             fprintf(stderr, "failed to exec: %s\n", argv[0]);
             free_argv(argv, argc);
             exit(1);
