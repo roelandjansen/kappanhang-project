@@ -38,7 +38,7 @@ static volatile sig_atomic_t require_wait = 0;
 volatile sig_atomic_t g_quit_requested = 0;
 static pthread_mutex_t error_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t error_cond = PTHREAD_COND_INITIALIZER;
-static control_stream_t g_control_stream;
+control_stream_t g_control_stream;
 // Function prototypes
 const char* get_about_str(void);
 static void signal_handler(int signum);

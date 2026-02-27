@@ -4,6 +4,9 @@
 #include "status_log.h"
 #include "args.h"
 #include "log.h"
+// g_control_stream is defined as static in main.c but we need the device_name.
+// Declared extern here so the linker resolves it at link time.
+extern control_stream_t g_control_stream;
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -124,6 +127,7 @@ int civ_control_power_off(void) {
     init_cmd(&cmd_set_power, "powerOff", packet, sizeof(packet));
     const char* name = g_control_stream.device_name[0] ? g_control_stream.device_name : "rig";
     log_print("CI-V: sending power-off/standby to %s (0x%02x)", name, civ_addr());
+    g_civ_control.power_off_sent = true;
     return send_cmd(&cmd_set_power);
 }
 //=============================================================================
@@ -386,6 +390,8 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
         } else {
             civ_control_query_state();
         }
+    }
+    uint8_t cmd = data[4];
     const uint8_t* payload = data + 5;
     size_t payload_len = len - 6;
     pthread_mutex_lock(&civ->mutex);

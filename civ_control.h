@@ -81,6 +81,10 @@ typedef struct civ_control {
     // main() checks civ_power_cmd_sent to know when to exit cleanly.
     int  power_cmd;          // 1 = send power-on, -1 = send power-off, 0 = none
     bool power_cmd_sent;     // set to true after the command has been sent
+
+    // Set whenever power-off/standby is sent (CLI or hotkey).
+    // Used to suppress the audio timeout error that follows normally.
+    bool power_off_sent;
 } civ_control_t;
 extern civ_control_t g_civ_control;
 int civ_control_init(serial_stream_t* stream);

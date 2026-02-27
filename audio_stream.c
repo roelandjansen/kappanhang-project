@@ -149,7 +149,7 @@ static void* audio_stream_loop(void* arg) {
             pthread_mutex_unlock(&s->mutex);
             // Suppress the error if power-off was intentionally sent —
             // the rig stopping audio is expected in that case.
-            if (g_civ_control.power_cmd_sent && g_civ_control.power_cmd < 0) {
+            if (g_civ_control.power_off_sent) {
                 log_print("audio stream stopped after power-off (expected)");
             } else {
                 log_error("audio stream timeout");

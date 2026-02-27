@@ -57,6 +57,4 @@ int control_stream_send_pkt_auth(control_stream_t* s, uint8_t magic);
 int control_stream_send_request_serial_and_audio(control_stream_t* s);
 // Packet handling
 int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t len);
-// Global control stream instance (defined in main.c)
-extern control_stream_t g_control_stream;
 #endif // KAPPANHANG_CONTROL_STREAM_H
