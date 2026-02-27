@@ -116,9 +116,22 @@ static void civ_control_query_state(void) {
 // POWER ON/OFF (CI-V command 0x18)
 //=============================================================================
 int civ_control_power_on(void) {
+    civ_control_t* civ = &g_civ_control;
+    const char* name = g_control_stream.device_name[0] ? g_control_stream.device_name : "rig";
+
+    if (civ->standby_wait) {
+        // Address not yet known — send broadcast ID query to provoke a response,
+        // then the power-on will fire from civ_control_decode() on address detect.
+        log_print("CI-V: probing for rig address before power-on...");
+        civ->power_cmd = 1;
+        civ->power_cmd_sent = false;
+        uint8_t q[] = {0xFE, 0xFE, 0x00, 0xE0, 0x19, 0x00, 0xFD};
+        serial_stream_send(&g_serial_stream, q, sizeof(q));
+        return 0;
+    }
+
     uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x18, 0x01, 0xFD};
     init_cmd(&cmd_set_power, "powerOn", packet, sizeof(packet));
-    const char* name = g_control_stream.device_name[0] ? g_control_stream.device_name : "rig";
     log_print("CI-V: sending power-on to %s (0x%02x)", name, civ_addr());
     return send_cmd(&cmd_set_power);
 }
@@ -374,6 +387,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
         src != 0x00 && src != 0xE0 &&
         args_civ_address == 0x00) {
         civ->radio_address = src;
+        civ->standby_wait = false;  // rig is alive, clear standby state
         log_print("CI-V: auto-detected radio address 0x%02x", src);
         // If we're in power command mode, send it now that we have the address.
         // Skip the normal query_state since we're about to disconnect anyway.
@@ -383,9 +397,11 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
             else
                 civ_control_power_off();
             civ->power_cmd_sent = true;
+            int cmd_was = civ->power_cmd;
+            civ->power_cmd = 0;  // clear so subsequent packets don't re-trigger
             // For power-on, continue with normal state query so the session
             // initializes fully. For power-off we'll be disconnecting shortly.
-            if (civ->power_cmd > 0)
+            if (cmd_was > 0)
                 civ_control_query_state();
         } else {
             civ_control_query_state();
@@ -399,24 +415,34 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
         case 0x00:
         case 0x03:
             if (payload_len >= 5) {
-                civ->freq = decode_freq_data(payload, 5);
-                civ->band_idx = find_band_idx(civ->freq);
+                uint32_t new_freq = decode_freq_data(payload, 5);
+                civ->band_idx = find_band_idx(new_freq);
                 civ->last_vfo_freq_received_at = time(NULL);
-                log_print("freq: %u Hz  mode: %s  filter: %s",
-                    civ->freq,
-                    civ_operating_modes[civ->operating_mode_idx].name,
-                    civ_filters[civ->filter_idx].name);
+                if (new_freq > 0 && new_freq != civ->freq) {
+                    civ->freq = new_freq;
+                    log_print("freq: %u Hz  mode: %s  filter: %s",
+                        civ->freq,
+                        civ_operating_modes[civ->operating_mode_idx].name,
+                        civ_filters[civ->filter_idx].name);
+                } else {
+                    civ->freq = new_freq;
+                }
             }
             break;
         case 0x04:
         case 0x06:
             if (payload_len >= 2) {
-                civ->operating_mode_idx = find_mode_idx(payload[0]);
-                civ->filter_idx = find_filter_idx(payload[1]);
-                log_print("freq: %u Hz  mode: %s  filter: %s",
-                    civ->freq,
-                    civ_operating_modes[civ->operating_mode_idx].name,
-                    civ_filters[civ->filter_idx].name);
+                int new_mode_idx   = find_mode_idx(payload[0]);
+                int new_filter_idx = find_filter_idx(payload[1]);
+                bool changed = (new_mode_idx != civ->operating_mode_idx ||
+                                new_filter_idx != civ->filter_idx);
+                civ->operating_mode_idx = new_mode_idx;
+                civ->filter_idx = new_filter_idx;
+                if (changed && civ->freq > 0)
+                    log_print("freq: %u Hz  mode: %s  filter: %s",
+                        civ->freq,
+                        civ_operating_modes[civ->operating_mode_idx].name,
+                        civ_filters[civ->filter_idx].name);
             }
             break;
         case 0x0F:
@@ -484,13 +510,15 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
             if (payload_len >= 6) {
                 uint32_t freq = decode_freq_data(payload + 1, 5);
                 if (payload[0] == 0x00) {
+                    bool changed = (freq != civ->freq && freq > 0);
                     civ->freq = freq;
                     civ->band_idx = find_band_idx(freq);
                     civ->last_vfo_freq_received_at = time(NULL);
-                    log_print("freq: %u Hz  mode: %s  filter: %s",
-                        civ->freq,
-                        civ_operating_modes[civ->operating_mode_idx].name,
-                        civ_filters[civ->filter_idx].name);
+                    if (changed)
+                        log_print("freq: %u Hz  mode: %s  filter: %s",
+                            civ->freq,
+                            civ_operating_modes[civ->operating_mode_idx].name,
+                            civ_filters[civ->filter_idx].name);
                 } else if (payload[0] == 0x01) {
                     civ->sub_freq = freq;
                 }
@@ -554,7 +582,9 @@ int civ_control_init(serial_stream_t* stream) {
             else
                 civ_control_power_off();
             civ->power_cmd_sent = true;
-            if (civ->power_cmd > 0)
+            int cmd_was = civ->power_cmd;
+            civ->power_cmd = 0;
+            if (cmd_was > 0)
                 civ_control_query_state();
         } else {
             civ_control_query_state();

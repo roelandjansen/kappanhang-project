@@ -171,6 +171,7 @@ static void* serial_stream_loop(void* arg) {
     uint8_t network_buffer[2048];
     uint8_t serial_buffer[MAX_SERIAL_FRAME_LENGTH];
     uint8_t tcp_buffer[MAX_SERIAL_FRAME_LENGTH];
+    s->ready = true;  // signal that we're ready to receive
     while (!s->stop_requested) {
         size_t net_len;
         if (stream_common_read_queue_get(&s->common, network_buffer,
@@ -214,21 +215,21 @@ int serial_stream_init(const char* dev_name) {
     civ_control_deinit();
     if (civ_control_init(s) != 0)
         log_error("failed to initialize CI-V control");
-    // Power command mode: send a broadcast CI-V transceiver ID query (cmd 0x19)
-    // to provoke a response from the rig even when in standby. Without this,
-    // auto-detection waits passively for CI-V traffic that never arrives because
-    // the rig is not transmitting anything while in standby.
-    if (args_power_on || args_power_off) {
-        uint8_t q[] = {0xFE, 0xFE, 0x00, 0xE0, 0x19, 0x00, 0xFD};
-        serial_stream_send(s, q, sizeof(q));
-        log_print("CI-V: sent broadcast ID query for address discovery");
-    }
     s->stop_requested = false;
     s->running = true;
     if (pthread_create(&s->thread, NULL, serial_stream_loop, s) != 0) {
         log_error("failed to create serial stream thread");
         serial_stream_deinit();
         return -1;
+    }
+    // Power command mode: wait until the loop thread signals it's ready to
+    // receive, then send the broadcast CI-V ID query. Using a ready flag
+    // avoids the race condition that a fixed sleep causes.
+    if (args_power_on || args_power_off) {
+        while (!s->ready) usleep(5000);
+        uint8_t q[] = {0xFE, 0xFE, 0x00, 0xE0, 0x19, 0x00, 0xFD};
+        serial_stream_send(s, q, sizeof(q));
+        log_print("CI-V: sent broadcast ID query for address discovery");
     }
     return 0;
 }

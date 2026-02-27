@@ -147,17 +147,23 @@ static void* audio_stream_loop(void* arg) {
         if (s->timeout_at != 0 && time(NULL) >= s->timeout_at) {
             s->timeout_at = 0;
             pthread_mutex_unlock(&s->mutex);
-            // Suppress the error if power-off was intentionally sent —
-            // the rig stopping audio is expected in that case.
             if (g_civ_control.power_off_sent) {
+                // Expected — rig went to standby, audio stopped normally.
                 log_print("audio stream stopped after power-off (expected)");
+                break;
             } else {
-                log_error("audio stream timeout");
-                report_error("audio stream timeout", false);
+                // Rig is reachable but not sending audio — probably in standby.
+                // Enter standby-wait: keep sending silent keepalives so the
+                // network session stays alive, and wait for P to wake the rig.
+                g_civ_control.standby_wait = true;
+                g_civ_control.radio_address = 0;  // reset so auto-detect fires on wake
+                log_print("radio available but not powered on");
+                log_print("press P to power on, q to quit");
+                // timeout_at already cleared above — loop continues normally
             }
-            break;
+        } else {
+            pthread_mutex_unlock(&s->mutex);
         }
-        pthread_mutex_unlock(&s->mutex);
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t now_us = (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;

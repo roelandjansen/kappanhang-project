@@ -85,6 +85,10 @@ typedef struct civ_control {
     // Set whenever power-off/standby is sent (CLI or hotkey).
     // Used to suppress the audio timeout error that follows normally.
     bool power_off_sent;
+
+    // Set when audio timeout fires without power_off_sent — rig is reachable
+    // on the network but not powered on. Only P and q are accepted in this state.
+    bool standby_wait;
 } civ_control_t;
 extern civ_control_t g_civ_control;
 int civ_control_init(serial_stream_t* stream);
