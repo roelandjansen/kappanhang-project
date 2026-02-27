@@ -402,7 +402,10 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
                 civ->freq = decode_freq_data(payload, 5);
                 civ->band_idx = find_band_idx(civ->freq);
                 civ->last_vfo_freq_received_at = time(NULL);
-                log_debug("civ: freq=%u Hz", civ->freq);
+                log_print("freq: %u Hz  mode: %s  filter: %s",
+                    civ->freq,
+                    civ_operating_modes[civ->operating_mode_idx].name,
+                    civ_filters[civ->filter_idx].name);
             }
             break;
         case 0x04:
@@ -410,7 +413,10 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
             if (payload_len >= 2) {
                 civ->operating_mode_idx = find_mode_idx(payload[0]);
                 civ->filter_idx = find_filter_idx(payload[1]);
-                log_debug("civ: mode=%d filter=%d", civ->operating_mode_idx, civ->filter_idx);
+                log_print("freq: %u Hz  mode: %s  filter: %s",
+                    civ->freq,
+                    civ_operating_modes[civ->operating_mode_idx].name,
+                    civ_filters[civ->filter_idx].name);
             }
             break;
         case 0x0F:
@@ -481,6 +487,10 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
                     civ->freq = freq;
                     civ->band_idx = find_band_idx(freq);
                     civ->last_vfo_freq_received_at = time(NULL);
+                    log_print("freq: %u Hz  mode: %s  filter: %s",
+                        civ->freq,
+                        civ_operating_modes[civ->operating_mode_idx].name,
+                        civ_filters[civ->filter_idx].name);
                 } else if (payload[0] == 0x01) {
                     civ->sub_freq = freq;
                 }
