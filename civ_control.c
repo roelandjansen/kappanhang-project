@@ -13,6 +13,7 @@ extern control_stream_t g_control_stream;
 #include <math.h>
 #include <stdio.h>
 civ_control_t g_civ_control = {0};
+static struct timespec g_last_freqmode_log = {0};
 static const civ_operating_mode_t civ_operating_modes[] = {
     {"LSB",    0x00}, {"USB",    0x01}, {"AM",     0x02}, {"CW",     0x03},
     {"RTTY",   0x04}, {"FM",     0x05}, {"WFM",    0x06}, {"CW-R",   0x07},
@@ -79,6 +80,25 @@ static int find_band_idx(uint32_t freq) {
         if (freq >= civ_bands[i].freq_from && freq <= civ_bands[i].freq_to) return i;
     return 0;
 }
+// Log freq/mode/filter — debounced to 500ms to suppress rapid successive updates
+// (e.g. freq packet followed immediately by mode packet on startup).
+static void log_freqmode(const civ_control_t* civ) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    long ms = (now.tv_sec - g_last_freqmode_log.tv_sec) * 1000 +
+              (now.tv_nsec - g_last_freqmode_log.tv_nsec) / 1000000;
+    if (g_last_freqmode_log.tv_sec != 0 && ms < 500) {
+        // Too soon — schedule a deferred print by just updating the timestamp
+        // so the next change or the next non-debounced call will show current state.
+        return;
+    }
+    g_last_freqmode_log = now;
+    log_print("freq: %u Hz  mode: %s  filter: %s",
+        civ->freq,
+        civ_operating_modes[civ->operating_mode_idx].name,
+        civ_filters[civ->filter_idx].name);
+}
+
 static void init_cmd(civ_cmd_t* cmd, const char* name, const uint8_t* data, size_t len) {
     memset(cmd, 0, sizeof(civ_cmd_t));
     strncpy(cmd->name, name, sizeof(cmd->name) - 1);
@@ -392,6 +412,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
         // If we're in power command mode, send it now that we have the address.
         // Skip the normal query_state since we're about to disconnect anyway.
         if (civ->power_cmd != 0) {
+            civ->standby_wait = false;  // clear before power_on so it takes the normal path
             if (civ->power_cmd > 0)
                 civ_control_power_on();
             else
@@ -420,10 +441,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
                 civ->last_vfo_freq_received_at = time(NULL);
                 if (new_freq > 0 && new_freq != civ->freq) {
                     civ->freq = new_freq;
-                    log_print("freq: %u Hz  mode: %s  filter: %s",
-                        civ->freq,
-                        civ_operating_modes[civ->operating_mode_idx].name,
-                        civ_filters[civ->filter_idx].name);
+                    log_freqmode(civ);
                 } else {
                     civ->freq = new_freq;
                 }
@@ -439,10 +457,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
                 civ->operating_mode_idx = new_mode_idx;
                 civ->filter_idx = new_filter_idx;
                 if (changed && civ->freq > 0)
-                    log_print("freq: %u Hz  mode: %s  filter: %s",
-                        civ->freq,
-                        civ_operating_modes[civ->operating_mode_idx].name,
-                        civ_filters[civ->filter_idx].name);
+                    log_freqmode(civ);
             }
             break;
         case 0x0F:
@@ -498,10 +513,12 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
                     case 0x00:
                         civ->ptt = (payload[1] != 0);
                         if (!civ->ptt) civ->ptt_timeout_at = 0;
+                        log_debug("civ: PTT=%d ptt_timeout_at=%ld", civ->ptt, civ->ptt_timeout_at);
                         break;
                     case 0x01:
                         civ->tune = (payload[1] != 0);
                         if (!civ->tune) civ->tune_timeout_at = 0;
+                        log_debug("civ: tune=%d tune_timeout_at=%ld", civ->tune, civ->tune_timeout_at);
                         break;
                 }
             }
@@ -515,10 +532,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
                     civ->band_idx = find_band_idx(freq);
                     civ->last_vfo_freq_received_at = time(NULL);
                     if (changed)
-                        log_print("freq: %u Hz  mode: %s  filter: %s",
-                            civ->freq,
-                            civ_operating_modes[civ->operating_mode_idx].name,
-                            civ_filters[civ->filter_idx].name);
+                        log_freqmode(civ);
                 } else if (payload[0] == 0x01) {
                     civ->sub_freq = freq;
                 }
@@ -539,17 +553,32 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 //=============================================================================
 static void* civ_control_loop(void* arg) {
     civ_control_t* civ = (civ_control_t*)arg;
+    time_t last_tune_poll = 0;
     while (!civ->stop_requested) {
         time_t now = time(NULL);
-        if (civ->ptt && civ->ptt_timeout_at > 0 && now >= civ->ptt_timeout_at) {
-            log_print("PTT timeout, releasing");
+        if (civ->ptt_timeout_at > 0 && now >= civ->ptt_timeout_at) {
             civ->ptt_timeout_at = 0;
-            civ_control_set_ptt(false);
+            if (civ->ptt) {
+                log_print("PTT timeout, releasing");
+                civ_control_set_ptt(false);
+            }
         }
-        if (civ->tune && civ->tune_timeout_at > 0 && now >= civ->tune_timeout_at) {
-            log_print("Tune timeout, stopping");
-            civ->tune_timeout_at = 0;  // clear before sending so decode ack doesn't race
-            civ_control_toggle_tune();
+        if (civ->tune_timeout_at > 0 && now >= civ->tune_timeout_at) {
+            civ->tune_timeout_at = 0;
+            log_debug("civ: tune timeout fired, tune=%d — forcing tune off", civ->tune);
+            if (civ->tune) {
+                log_print("Tune timeout, assuming done");
+                civ->tune = false;
+            }
+        }
+        // Poll tune state every 2s while tuning — IC-7851 doesn't broadcast
+        // tune completion, so we must poll to detect when it finishes.
+        if (civ->tune && now - last_tune_poll >= 2) {
+            last_tune_poll = now;
+            uint8_t addr = civ->radio_address ? civ->radio_address : args_civ_address;
+            uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x1C, 0x01, 0xFD};
+            init_cmd(&cmd_query, "queryTune", q, sizeof(q));
+            send_cmd(&cmd_query);
         }
         sleep(1);
     }
