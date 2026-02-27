@@ -95,9 +95,16 @@ static control_stream_result_t run_control_stream(void) {
     pthread_mutex_unlock(&error_mutex);
 
     memset(&g_control_stream, 0, sizeof(g_control_stream));
-    if (control_stream_init(&g_control_stream) != 0) {
-        log_error("control stream init failed");
-        result.require_wait = true;
+
+    int init_err = control_stream_init(&g_control_stream);
+    if (init_err != 0) {
+        if (init_err == ERR_AUTH_FAILED) {
+            log_error("authentication failed - check username/password (-u/-p)");
+            result.should_exit = true;
+        } else {
+            log_error("control stream init failed");
+            result.require_wait = true;
+        }
         return result;
     }
 

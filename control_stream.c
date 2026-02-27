@@ -218,14 +218,13 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
                     memcpy(s->auth_id, &data[26], 6);
                     s->got_auth_id = true;
                     control_stream_send_144_reply(s, data);
-
-		} else if (data[96] == 1 && !s->serial_and_audio_stream_opened) {
-    		    char dev_name[32] = {0};
-    		    strncpy(dev_name, (const char*)&data[64], 31);
-    		    log_print("got serial and audio request success, device name: %s", dev_name);
-    		    int err = control_stream_init_audio(s, dev_name);    
-
-		} else {
+                } else if (data[96] == 1 && !s->serial_and_audio_stream_opened) {
+                    char dev_name[32] = {0};
+                    strncpy(dev_name, (const char*)&data[64], 31);
+                    log_print("got serial and audio request success, device name: %s", dev_name);
+                    int err = control_stream_init_audio(s, dev_name);
+                    if (err != 0) return err;
+                } else {
                     log_debug("ignoring 144-byte packet (data[96]=%d opened=%d)",
                               data[96], s->serial_and_audio_stream_opened);
                 }
@@ -243,14 +242,8 @@ static void control_stream_read_callback(void* user_data, const uint8_t* data, s
             const char* msg = "unknown error";
             bool need_wait = true;
             switch (err) {
-                case ERR_AUTH_FAILED: 
-		    msg = "authentication failed - check username/password (-u/-p)"; 
-		    need_wait = false;
-		    break;
-                case ERR_NETWORK: 
-		    msg = "got radio disconnected"; 
-		    need_wait = false; 
-		    break;
+                case ERR_AUTH_FAILED: msg = "auth failed"; break;
+                case ERR_NETWORK: msg = "got radio disconnected"; need_wait = false; break;
             }
             report_error(msg, need_wait);
         }
@@ -294,8 +287,8 @@ int control_stream_init(control_stream_t* s) {
 
     log_debug("expecting login answer");
     uint8_t response[96];
-    uint8_t expected_prefix[] = {0x60, 0x00, 0x00, 0x00};
-    if (stream_common_expect(&s->common, 96, expected_prefix, 4,
+    uint8_t expected_prefix[] = {0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00};
+    if (stream_common_expect(&s->common, 96, expected_prefix, 8,
                               response, sizeof(response)) != 0)
         return ERR_GENERIC;
     if (memcmp(&response[48], "\xff\xff\xff\xfe", 4) == 0)
