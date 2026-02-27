@@ -1,4 +1,5 @@
 #include "audio_stream.h"
+#include "civ_control.h"
 #include "pkt0.h"
 #include "control_stream.h"
 #include "log.h"
@@ -11,13 +12,9 @@
 #include <pulse/simple.h>
 #include <pulse/error.h>
 #include <time.h>
-
 #define AUDIO_CHANNELS     1
-
 extern void report_error(const char* error_msg, bool need_wait);
-
 audio_stream_t g_audio_stream = {0};
-
 // Open a PulseAudio playback stream — caller must hold pa_mutex
 static pa_simple* audio_pa_open(const char* device_name) {
     pa_sample_spec ss = {
@@ -26,11 +23,9 @@ static pa_simple* audio_pa_open(const char* device_name) {
         .channels = AUDIO_CHANNELS
     };
     int error;
-
     pa_simple* s = pa_simple_new(
         NULL, "kappanhang", PA_STREAM_PLAYBACK,
         device_name, "Radio Audio", &ss, NULL, NULL, &error);
-
     if (!s) {
         log_error("PulseAudio init failed for device '%s': %s", device_name, pa_strerror(error));
         log_print("Falling back to default PulseAudio device");
@@ -45,10 +40,8 @@ static pa_simple* audio_pa_open(const char* device_name) {
     } else {
         log_print("PulseAudio output initialized on device: %s", device_name);
     }
-
     return s;
 }
-
 static int audio_pa_init(audio_stream_t* s, const char* device_name) {
     pthread_mutex_lock(&s->pa_mutex);
     s->playback_stream = audio_pa_open(device_name);
@@ -56,7 +49,6 @@ static int audio_pa_init(audio_stream_t* s, const char* device_name) {
     pthread_mutex_unlock(&s->pa_mutex);
     return s->playback_enabled ? 0 : -1;
 }
-
 static void audio_pa_cleanup(audio_stream_t* s) {
     pthread_mutex_lock(&s->pa_mutex);
     if (s->playback_stream) {
@@ -65,7 +57,6 @@ static void audio_pa_cleanup(audio_stream_t* s) {
     }
     pthread_mutex_unlock(&s->pa_mutex);
 }
-
 // Play audio — protected by pa_mutex to prevent use-after-free
 static void audio_queue_play(audio_stream_t* s, const uint8_t* data, size_t len) {
     pthread_mutex_lock(&s->pa_mutex);
@@ -76,7 +67,6 @@ static void audio_queue_play(audio_stream_t* s, const uint8_t* data, size_t len)
     }
     pthread_mutex_unlock(&s->pa_mutex);
 }
-
 static int audio_stream_send_part1(audio_stream_t* s, const uint8_t* pcm_data, size_t len) {
     if (len != AUDIO_PART1_PCM_SIZE) return -1;
     uint8_t pkt[24 + AUDIO_PART1_PCM_SIZE];
@@ -102,7 +92,6 @@ static int audio_stream_send_part1(audio_stream_t* s, const uint8_t* pcm_data, s
     if (result == 0) s->audio_send_seq++;
     return result;
 }
-
 static int audio_stream_send_part2(audio_stream_t* s, const uint8_t* pcm_data, size_t len) {
     if (len != AUDIO_PART2_PCM_SIZE) return -1;
     uint8_t pkt[24 + AUDIO_PART2_PCM_SIZE];
@@ -128,7 +117,6 @@ static int audio_stream_send_part2(audio_stream_t* s, const uint8_t* pcm_data, s
     if (result == 0) s->audio_send_seq++;
     return result;
 }
-
 static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* data, size_t len) {
     if (len < 24) return 0;
     pthread_mutex_lock(&s->mutex);
@@ -137,7 +125,6 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
     audio_queue_play(s, &data[24], len - 24);
     return 0;
 }
-
 static void audio_read_callback(void* user_data, const uint8_t* data, size_t len) {
     audio_stream_t* s = (audio_stream_t*)user_data;
     if (len >= 580 &&
@@ -147,61 +134,55 @@ static void audio_read_callback(void* user_data, const uint8_t* data, size_t len
         audio_stream_handle_audio_packet(s, data, len);
     }
 }
-
 static void* audio_stream_loop(void* arg) {
     audio_stream_t* s = (audio_stream_t*)arg;
     uint8_t silent_audio_part1[AUDIO_PART1_PCM_SIZE];
     uint8_t silent_audio_part2[AUDIO_PART2_PCM_SIZE];
     memset(silent_audio_part1, 0, sizeof(silent_audio_part1));
     memset(silent_audio_part2, 0, sizeof(silent_audio_part2));
-
     uint64_t last_tx_time = 0;
     const uint64_t TX_INTERVAL_US = 20000;
-
     while (!s->stop_requested) {
         pthread_mutex_lock(&s->mutex);
         if (s->timeout_at != 0 && time(NULL) >= s->timeout_at) {
             s->timeout_at = 0;
             pthread_mutex_unlock(&s->mutex);
-            log_error("audio stream timeout");
-            report_error("audio stream timeout", false);
+            // Suppress the error if power-off was intentionally sent —
+            // the rig stopping audio is expected in that case.
+            if (g_civ_control.power_cmd_sent && g_civ_control.power_cmd < 0) {
+                log_print("audio stream stopped after power-off (expected)");
+            } else {
+                log_error("audio stream timeout");
+                report_error("audio stream timeout", false);
+            }
             break;
         }
         pthread_mutex_unlock(&s->mutex);
-
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t now_us = (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
-
         if (now_us - last_tx_time >= TX_INTERVAL_US) {
             audio_stream_send_part1(s, silent_audio_part1, sizeof(silent_audio_part1));
             audio_stream_send_part2(s, silent_audio_part2, sizeof(silent_audio_part2));
             last_tx_time = now_us;
         }
-
         usleep(5000);
     }
-
     return NULL;
 }
-
 static int audio_stream_init_internal(audio_stream_t* s, const char* device_name) {
     if (!s || !device_name) return -1;
-
     // Guard against double-init (e.g. on retry after timeout)
     if (s->initialized) {
         log_debug("audio_stream already initialized, skipping");
         return 0;
     }
-
     memset(s, 0, sizeof(audio_stream_t));
     s->device_name = strdup(device_name);
-
     // Init mutexes early — audio_pa_init needs pa_mutex
     pthread_mutex_init(&s->pa_mutex, NULL);
     pthread_mutex_init(&s->mutex, NULL);
     pthread_cond_init(&s->cond, NULL);
-
     if (stream_common_init(&s->common, "audio", args_base_port + 2) != 0) {
         free(s->device_name);
         pthread_mutex_destroy(&s->pa_mutex);
@@ -226,31 +207,29 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
         pthread_cond_destroy(&s->cond);
         return -1;
     }
-
     s->common.read_callback = audio_read_callback;
     s->common.read_callback_user_data = s;
-
     if (s->common.pkt7)
         pkt7_start_periodic_send(s->common.pkt7, &s->common, 1, false);
-
     s->audio_send_seq = 1;
-    s->timeout_at = time(NULL) + (AUDIO_TIMEOUT_DURATION_MS / 1000);
+    // In power command mode we don't expect any audio from the rig (it may be
+    // in standby), so disable the timeout to avoid a spurious disconnect before
+    // the CI-V command has been sent.
+    s->timeout_at = (args_power_on || args_power_off)
+                    ? 0
+                    : time(NULL) + (AUDIO_TIMEOUT_DURATION_MS / 1000);
     s->stop_requested = false;
     s->thread_running = true;
-
     if (pthread_create(&s->thread, NULL, audio_stream_loop, s) != 0) {
         log_error("failed to create audio stream thread");
         s->thread_running = false;
     }
-
     s->initialized = true;
     log_print("audio stream initialized on device: %s", device_name);
     return 0;
 }
-
 static void audio_stream_deinit_internal(audio_stream_t* s) {
     if (!s || !s->initialized) return;
-
     // Stop loop thread first — it may be calling audio_queue_play
     if (s->thread_running) {
         s->stop_requested = true;
@@ -258,33 +237,26 @@ static void audio_stream_deinit_internal(audio_stream_t* s) {
         pthread_join(s->thread, NULL);
         s->thread_running = false;
     }
-
     // Now safe to free PulseAudio — loop thread is gone
     audio_pa_cleanup(s);
-
     stream_common_deinit(&s->common);
-
     if (s->device_name) { free(s->device_name); s->device_name = NULL; }
     pthread_mutex_destroy(&s->mutex);
     pthread_cond_destroy(&s->cond);
     pthread_mutex_destroy(&s->pa_mutex);
     s->initialized = false;
 }
-
 int audio_stream_init(const char* device_name) {
     return audio_stream_init_internal(&g_audio_stream, device_name);
 }
-
 void audio_stream_deinit(void) {
     audio_stream_deinit_internal(&g_audio_stream);
 }
-
 // Toggle audio monitor (playback) on/off
 // pa_simple has no pause — free to stop, recreate to start
 void audio_stream_toggle_playback(void) {
     audio_stream_t* s = &g_audio_stream;
     if (!s->initialized) return;
-
     pthread_mutex_lock(&s->pa_mutex);
     if (s->playback_stream) {
         // Turn off
@@ -308,7 +280,6 @@ void audio_stream_toggle_playback(void) {
         }
     }
 }
-
 // Toggle TX recording — PTT + recording not yet implemented
 void audio_stream_toggle_recording(void) {
     log_print("audio recording (TX) toggle: not yet implemented");

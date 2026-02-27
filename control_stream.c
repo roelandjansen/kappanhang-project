@@ -10,11 +10,8 @@
 #include <unistd.h>
 #include <errno.h>
 #include <arpa/inet.h>
-
 extern void report_error(const char* error_msg, bool need_wait);
-
 #define TX_SEQ_BUF_LENGTH_MS 100
-
 control_stream_t* control_stream_create(void) {
     control_stream_t* s = calloc(1, sizeof(control_stream_t));
     if (!s) return NULL;
@@ -27,7 +24,6 @@ control_stream_t* control_stream_create(void) {
     }
     return s;
 }
-
 void control_stream_destroy(control_stream_t* s) {
     if (!s) return;
     if (s->serial) free(s->serial);
@@ -35,7 +31,6 @@ void control_stream_destroy(control_stream_t* s) {
     pthread_mutex_destroy(&s->mutex);
     free(s);
 }
-
 int control_stream_send_pkt_login(control_stream_t* s) {
     uint8_t auth_start_id[2];
     if (get_random_bytes(auth_start_id, 2) != 0) return -1;
@@ -63,7 +58,6 @@ int control_stream_send_pkt_login(control_stream_t* s) {
     s->auth_inner_send_seq++;
     return 0;
 }
-
 int control_stream_send_pkt_auth(control_stream_t* s, uint8_t magic) {
     log_debug("sending auth: magic=0x%02x seq=%d", magic, s->auth_inner_send_seq);
     uint8_t pkt[64] = {
@@ -84,7 +78,6 @@ int control_stream_send_pkt_auth(control_stream_t* s, uint8_t magic) {
     s->auth_inner_send_seq++;
     return 0;
 }
-
 int control_stream_send_request_serial_and_audio(control_stream_t* s) {
     log_debug("requesting serial and audio stream");
     uint16_t tx_seq_buf_length_ms = TX_SEQ_BUF_LENGTH_MS;
@@ -109,7 +102,10 @@ int control_stream_send_request_serial_and_audio(control_stream_t* s) {
     pkt[26] = s->auth_id[0]; pkt[27] = s->auth_id[1]; pkt[28] = s->auth_id[2];
     pkt[29] = s->auth_id[3]; pkt[30] = s->auth_id[4]; pkt[31] = s->auth_id[5];
     memcpy(&pkt[32], s->a8_reply_id, 16);
-    memcpy(&pkt[64], "IC-7851", 7);
+    // Use discovered device name if available, otherwise fall back to a generic name.
+    // This replaces the previous hardcoded "IC-7851".
+    const char* name = s->device_name[0] ? s->device_name : "ICOM";
+    memcpy(&pkt[64], name, strlen(name));
     memcpy(&pkt[96], username_encoded, 16);
     pkt[112] = 0x01; pkt[113] = 0x01;
     pkt[114] = 0x04; pkt[115] = 0x04;
@@ -128,7 +124,6 @@ int control_stream_send_request_serial_and_audio(control_stream_t* s) {
     s->auth_inner_send_seq++;
     return 0;
 }
-
 static void send_request_serial_and_audio_if_possible(control_stream_t* s) {
     log_debug("check request: opened=%d auth_ok=%d got_a8=%d",
         s->serial_and_audio_stream_opened, s->auth_ok, s->got_a8_reply_id);
@@ -137,7 +132,6 @@ static void send_request_serial_and_audio_if_possible(control_stream_t* s) {
             report_error("failed to send serial/audio request", true);
     }
 }
-
 static void control_stream_send_144_reply(control_stream_t* s, const uint8_t* data) {
     uint8_t reply[144];
     memcpy(reply, data, 144);
@@ -153,7 +147,6 @@ static void control_stream_send_144_reply(control_stream_t* s, const uint8_t* da
     stream_common_send(&s->common, reply, sizeof(reply));
     s->auth_inner_send_seq++;
 }
-
 static int control_stream_init_audio(control_stream_t* s, const char* dev_name) {
     s->request_serial_audio_timeout = 0;
     if (serial_stream_init(dev_name) != 0) {
@@ -171,7 +164,6 @@ static int control_stream_init_audio(control_stream_t* s, const char* dev_name) 
     if (rigctld_init_if_needed() != 0) return ERR_GENERIC;
     return 0;
 }
-
 int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t len) {
     uint16_t pkt_type = len >= 1 ? data[0] : 0;
     log_debug("RX: len=%zu type=0x%04x", len, pkt_type);
@@ -217,12 +209,16 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
                                            ((uint32_t)data[14] << 8) | data[15];
                     memcpy(s->auth_id, &data[26], 6);
                     s->got_auth_id = true;
+                    // Store the device name from the offer packet for later use
+                    memset(s->device_name, 0, sizeof(s->device_name));
+                    strncpy(s->device_name, (const char*)&data[64], sizeof(s->device_name) - 1);
                     control_stream_send_144_reply(s, data);
                 } else if (data[96] == 1 && !s->serial_and_audio_stream_opened) {
-                    char dev_name[32] = {0};
-                    strncpy(dev_name, (const char*)&data[64], 31);
-                    log_print("got serial and audio request success, device name: %s", dev_name);
-                    int err = control_stream_init_audio(s, dev_name);
+                    // Confirm device name from success packet
+                    memset(s->device_name, 0, sizeof(s->device_name));
+                    strncpy(s->device_name, (const char*)&data[64], sizeof(s->device_name) - 1);
+                    log_print("got serial and audio request success, device name: %s", s->device_name);
+                    int err = control_stream_init_audio(s, s->device_name);
                     if (err != 0) return err;
                 } else {
                     log_debug("ignoring 144-byte packet (data[96]=%d opened=%d)",
@@ -233,7 +229,6 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
     }
     return 0;
 }
-
 static void control_stream_read_callback(void* user_data, const uint8_t* data, size_t len) {
     control_stream_t* s = (control_stream_t*)user_data;
     if (!s->deinitializing) {
@@ -249,11 +244,9 @@ static void control_stream_read_callback(void* user_data, const uint8_t* data, s
         }
     }
 }
-
 static void* control_stream_loop(void* arg) {
     control_stream_t* s = (control_stream_t*)arg;
     time_t last_reauth = time(NULL);
-
     while (!s->deinit_needed) {
         time_t now = time(NULL);
         if (difftime(now, last_reauth) >= REAUTH_INTERVAL_SEC) {
@@ -274,17 +267,14 @@ static void* control_stream_loop(void* arg) {
         }
         usleep(100000);
     }
-
     return NULL;
 }
-
 int control_stream_init(control_stream_t* s) {
     log_debug("init");
     if (stream_common_init(&s->common, "control", args_base_port) != 0)
         return ERR_GENERIC;
     if (stream_common_start(&s->common) != 0) return ERR_GENERIC;
     if (control_stream_send_pkt_login(s) != 0) return ERR_GENERIC;
-
     log_debug("expecting login answer");
     uint8_t response[96];
     uint8_t expected_prefix[] = {0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00};
@@ -295,35 +285,28 @@ int control_stream_init(control_stream_t* s) {
         return ERR_AUTH_FAILED;
     memcpy(s->auth_id, &response[26], 6);
     s->got_auth_id = true;
-
     if (control_stream_send_pkt_auth(s, 0x02) != 0) return ERR_GENERIC;
     log_debug("login ok, first auth sent...");
     if (control_stream_send_pkt_auth(s, 0x05) != 0) return ERR_GENERIC;
     log_debug("second auth sent...");
-
     s->auth_ok = true;
     s->request_serial_audio_timeout = time(NULL) + 5;
     s->deinit_needed = false;
-
     s->common.read_callback = control_stream_read_callback;
     s->common.read_callback_user_data = s;
-
     if (pthread_create(&s->loop_thread, NULL, control_stream_loop, s) != 0) {
         log_error("failed to create control stream loop thread");
         return ERR_GENERIC;
     }
     return 0;
 }
-
 void control_stream_deinit(control_stream_t* s) {
     if (!s) return;
     log_debug("control_stream_deinit: start");
-
     // Stop accepting new callbacks
     s->deinitializing = true;
     s->serial_and_audio_stream_opened = false;
     status_log_stop_periodic_print();
-
     // Stop control loop thread
     s->deinit_needed = true;
     if (s->loop_thread) {
@@ -331,30 +314,24 @@ void control_stream_deinit(control_stream_t* s) {
         s->loop_thread = 0;
     }
     log_debug("control_stream_deinit: loop thread joined");
-
     s->request_serial_audio_timeout = 0;
-
     // Send deauth before closing socket
     if (s->got_auth_id && s->common.got_remote_sid) {
         log_debug("control_stream_deinit: sending deauth");
         control_stream_send_pkt_auth(s, 0x01);
-        usleep(200000);  // 200ms is enough — was 500ms
+        usleep(200000);
     }
-
     // Deinit audio and serial streams first — they have their own sockets
     // Must happen before control stream_common_deinit
     log_debug("control_stream_deinit: audio_stream_deinit");
     audio_stream_deinit();
     log_debug("control_stream_deinit: audio_stream_deinit done");
-
     log_debug("control_stream_deinit: serial_stream_deinit");
     serial_stream_deinit();
     log_debug("control_stream_deinit: serial_stream_deinit done");
-
     // Now deinit control stream socket/threads
     log_debug("control_stream_deinit: stream_common_deinit");
     stream_common_deinit(&s->common);
     log_debug("control_stream_deinit: stream_common_deinit done");
-
     log_debug("control_stream_deinit: done");
 }

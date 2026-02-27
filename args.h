@@ -1,9 +1,7 @@
 #ifndef KAPPANHANG_ARGS_H
 #define KAPPANHANG_ARGS_H
-
 #include <stdint.h>
 #include <stdbool.h>
-
 extern bool args_verbose_log;
 extern bool args_quiet_log;
 extern char* args_connect_address;
@@ -18,9 +16,11 @@ extern char* args_run_cmd;
 extern char* args_run_cmd_on_serial_port_created;
 extern uint32_t args_status_log_interval_ms;
 extern bool args_set_data_mode_on_tx;
-
+// Power control: connect, send power-on or power-off command, then exit.
+// Mutually exclusive. CI-V address is auto-discovered unless -c is given.
+extern bool args_power_on;
+extern bool args_power_off;
 int parse_args(int argc, char** argv);
 void print_usage(const char* program_name);
 void args_cleanup(void);
-
 #endif // KAPPANHANG_ARGS_H

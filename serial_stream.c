@@ -8,24 +8,19 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
 serial_stream_t g_serial_stream = {0};
-
 // Forward declarations
 extern int civ_control_init(serial_stream_t* stream);
 extern void civ_control_deinit(void);
 extern bool civ_control_decode(const uint8_t* data, size_t len);
-
 // Send serial data packet
 int serial_stream_send(serial_stream_t* s, const uint8_t* data, size_t len) {
     if (len > MAX_SERIAL_FRAME_LENGTH) {
         log_error("serial tx: payload too large (%zu > %d)", len, MAX_SERIAL_FRAME_LENGTH);
         return -1;
     }
-
     uint8_t l = (uint8_t)len;
     uint8_t packet[256];
-
     packet[0]  = 0x15 + l;
     packet[1]  = 0x00;
     packet[2]  = 0x00;
@@ -34,44 +29,35 @@ int serial_stream_send(serial_stream_t* s, const uint8_t* data, size_t len) {
     packet[5]  = 0x00;
     packet[6]  = 0x00;
     packet[7]  = 0x00;
-
     packet[8]  = (uint8_t)(s->common.local_sid >> 24);
     packet[9]  = (uint8_t)(s->common.local_sid >> 16);
     packet[10] = (uint8_t)(s->common.local_sid >> 8);
     packet[11] = (uint8_t)(s->common.local_sid);
-
     packet[12] = (uint8_t)(s->common.remote_sid >> 24);
     packet[13] = (uint8_t)(s->common.remote_sid >> 16);
     packet[14] = (uint8_t)(s->common.remote_sid >> 8);
     packet[15] = (uint8_t)(s->common.remote_sid);
-
     packet[16] = 0xc1;
     packet[17] = l;
     packet[18] = 0x00;
     packet[19] = (uint8_t)(s->send_seq >> 8);
     packet[20] = (uint8_t)(s->send_seq);
-
     memcpy(&packet[21], data, len);
-
     log_debug("serial tx: send_seq=%u len=%zu payload:", s->send_seq, len);
     for (size_t i = 0; i < len; i++)
         log_debug("  [%zu]=0x%02x", i, data[i]);
-
     if (pkt0_send_tracked_packet(s->common.pkt0, &s->common, packet, 21 + len) != 0) {
         log_error("serial tx: pkt0_send_tracked_packet failed");
         return -1;
     }
-
     s->send_seq++;
     return 0;
 }
-
 // Send open/close command
 static int serial_stream_send_open_close(serial_stream_t* s, bool close_connection) {
     uint8_t magic = close_connection ? 0x00 : 0x05;
     log_debug("serial: sending %s command (magic=0x%02x)",
               close_connection ? "close" : "open", magic);
-
     uint8_t packet[22];
     packet[0]  = 0x16;
     packet[1]  = 0x00;
@@ -81,86 +67,69 @@ static int serial_stream_send_open_close(serial_stream_t* s, bool close_connecti
     packet[5]  = 0x00;
     packet[6]  = 0x00;
     packet[7]  = 0x00;
-
     packet[8]  = (uint8_t)(s->common.local_sid >> 24);
     packet[9]  = (uint8_t)(s->common.local_sid >> 16);
     packet[10] = (uint8_t)(s->common.local_sid >> 8);
     packet[11] = (uint8_t)(s->common.local_sid);
-
     packet[12] = (uint8_t)(s->common.remote_sid >> 24);
     packet[13] = (uint8_t)(s->common.remote_sid >> 16);
     packet[14] = (uint8_t)(s->common.remote_sid >> 8);
     packet[15] = (uint8_t)(s->common.remote_sid);
-
     packet[16] = 0xc0;
     packet[17] = 0x01;
     packet[18] = 0x00;
     packet[19] = (uint8_t)(s->send_seq >> 8);
     packet[20] = (uint8_t)(s->send_seq);
     packet[21] = magic;
-
     if (pkt0_send_tracked_packet(s->common.pkt0, &s->common, packet, 22) != 0) {
         log_error("serial: failed to send open/close packet");
         return -1;
     }
-
     s->send_seq++;
     return 0;
 }
-
 // Handle incoming serial data packet — decode and forward directly, no seqbuf
 static void serial_stream_handle_rx_data(const uint8_t* data, size_t len) {
     if (len < 22) {
         log_debug("serial rx: packet too short (%zu), discarding", len);
         return;
     }
-
     const uint8_t* serial_data = data + 21;
     size_t serial_len = len - 21;
-
     log_debug("serial rx data: serial_len=%zu", serial_len);
     for (size_t i = 0; i < serial_len && i < 16; i++)
         log_debug("  [%zu]=0x%02x", i, serial_data[i]);
-
     civ_control_decode(serial_data, serial_len);
     serial_port_write(serial_data, serial_len);
-
     if (serial_tcp_server_is_client_connected())
         serial_tcp_server_write_to_client(serial_data, serial_len);
 }
-
 // Dispatch incoming network packet
 static void serial_stream_handle_read(const uint8_t* data, size_t len) {
     // Idle pkt0 — discard
     if (pkt0_is_idle_pkt0(data, len))
         return;
-
     // Serial data packet: 0xc1 command
     if (len >= 22 && data[16] == 0xc1 && (data[0] - 0x15) == data[17]) {
         serial_stream_handle_rx_data(data, len);
         return;
     }
-
     // Open/close ack: 0xc0 command
     if (len >= 22 && data[16] == 0xc0) {
         log_debug("serial rx: open/close ack (magic=0x%02x)", len > 21 ? data[21] : 0);
         return;
     }
-
     log_debug("serial rx: unhandled packet len=%zu data[16]=0x%02x",
               len, len > 16 ? data[16] : 0);
 }
-
 // Process data from serial port or TCP — assemble CI-V frames and send to radio
 static void serial_stream_got_data_for_radio(serial_stream_t* s,
                                               const uint8_t* data, size_t len) {
     for (size_t i = 0; i < len; i++) {
         uint8_t b = data[i];
-
         if (!s->read_from_serial_port.frame_started) {
             if (s->read_from_serial_port.buffer_len > 1)
                 s->read_from_serial_port.buffer_len = 0;
-
             if (s->read_from_serial_port.buffer_len == 0) {
                 if (b == 0xfe) {
                     s->read_from_serial_port.buffer[0] = b;
@@ -178,10 +147,8 @@ static void serial_stream_got_data_for_radio(serial_stream_t* s,
             }
             continue;
         }
-
         if (s->read_from_serial_port.buffer_len < MAX_SERIAL_FRAME_LENGTH)
             s->read_from_serial_port.buffer[s->read_from_serial_port.buffer_len++] = b;
-
         if (b == 0xfd || s->read_from_serial_port.buffer_len >= MAX_SERIAL_FRAME_LENGTH) {
             log_debug("serial port->radio: frame len=%zu", s->read_from_serial_port.buffer_len);
             serial_stream_send(s, s->read_from_serial_port.buffer,
@@ -190,7 +157,6 @@ static void serial_stream_got_data_for_radio(serial_stream_t* s,
             s->read_from_serial_port.frame_started = false;
         }
     }
-
     if (s->read_from_serial_port.frame_started) {
         if ((time(NULL) - s->read_from_serial_port.frame_timeout) > 0) {
             log_debug("serial port: frame timeout, resetting");
@@ -199,100 +165,83 @@ static void serial_stream_got_data_for_radio(serial_stream_t* s,
         }
     }
 }
-
 // Main loop
 static void* serial_stream_loop(void* arg) {
     serial_stream_t* s = (serial_stream_t*)arg;
-
     uint8_t network_buffer[2048];
     uint8_t serial_buffer[MAX_SERIAL_FRAME_LENGTH];
     uint8_t tcp_buffer[MAX_SERIAL_FRAME_LENGTH];
-
     while (!s->stop_requested) {
         size_t net_len;
         if (stream_common_read_queue_get(&s->common, network_buffer,
                                          sizeof(network_buffer), &net_len, 10) == 0) {
             serial_stream_handle_read(network_buffer, net_len);
         }
-
         int n = serial_port_read(serial_buffer, sizeof(serial_buffer), 10);
         if (n > 0)
             serial_stream_got_data_for_radio(s, serial_buffer, n);
-
         if (serial_tcp_server_is_client_connected()) {
             n = serial_tcp_server_read_from_client(tcp_buffer, sizeof(tcp_buffer), 10);
             if (n > 0)
                 serial_stream_got_data_for_radio(s, tcp_buffer, n);
         }
-
         usleep(1000);
     }
-
     return NULL;
 }
-
 // Initialize serial stream
 int serial_stream_init(const char* dev_name) {
     serial_stream_t* s = &g_serial_stream;
-
     memset(s, 0, sizeof(serial_stream_t));
-
     if (stream_common_init(&s->common, "serial", args_base_port + 1) != 0)
         return -1;
-
     if (serial_port_init_if_needed(dev_name) != 0)
         log_error("failed to initialize serial port");
-
     if (serial_tcp_server_init_if_needed() != 0)
         log_error("failed to initialize serial TCP server");
-
     // stream_common_start() handles pkt0 — do NOT call pkt0_init() separately
     if (stream_common_start(&s->common) != 0) {
         stream_common_deinit(&s->common);
         return -1;
     }
-
     pkt7_start_periodic_send(s->common.pkt7, &s->common, 1, false);
-
     if (serial_stream_send_open_close(s, false) != 0) {
         log_error("failed to send serial open command");
         stream_common_deinit(&s->common);
         return -1;
     }
-
     log_print("serial stream started");
-
     civ_control_deinit();
     if (civ_control_init(s) != 0)
         log_error("failed to initialize CI-V control");
-
+    // Power command mode: send a broadcast CI-V transceiver ID query (cmd 0x19)
+    // to provoke a response from the rig even when in standby. Without this,
+    // auto-detection waits passively for CI-V traffic that never arrives because
+    // the rig is not transmitting anything while in standby.
+    if (args_power_on || args_power_off) {
+        uint8_t q[] = {0xFE, 0xFE, 0x00, 0xE0, 0x19, 0x00, 0xFD};
+        serial_stream_send(s, q, sizeof(q));
+        log_print("CI-V: sent broadcast ID query for address discovery");
+    }
     s->stop_requested = false;
     s->running = true;
-
     if (pthread_create(&s->thread, NULL, serial_stream_loop, s) != 0) {
         log_error("failed to create serial stream thread");
         serial_stream_deinit();
         return -1;
     }
-
     return 0;
 }
-
 // Deinitialize serial stream
 void serial_stream_deinit(void) {
     serial_stream_t* s = &g_serial_stream;
-
     if (!s->running) return;
-
     if (s->common.connected)
         serial_stream_send_open_close(s, true);
-
     s->stop_requested = true;
     if (s->thread)
         pthread_join(s->thread, NULL);
-
     civ_control_deinit();
     stream_common_deinit(&s->common);
-
     s->running = false;
 }

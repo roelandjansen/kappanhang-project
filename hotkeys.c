@@ -4,7 +4,6 @@
 #include "status_log.h"
 #include <signal.h>
 #include <stdio.h>
-
 extern int civ_control_toggle_tune(void);
 extern int civ_control_inc_pwr(void);
 extern int civ_control_dec_pwr(void);
@@ -32,11 +31,10 @@ extern int civ_control_toggle_preamp(void);
 extern int civ_control_toggle_agc(void);
 extern int civ_control_toggle_vfo(void);
 extern int civ_control_toggle_split(void);
-
+extern int civ_control_power_on(void);
+extern int civ_control_power_off(void);
 extern volatile sig_atomic_t g_quit_requested;
-
 #define HOTKEY_CMD(call, errmsg) do { if ((call) != 0) log_error(errmsg); } while(0)
-
 void handle_hotkey(char key) {
     log_debug("hotkey: got key 0x%02x '%c'", (uint8_t)key, key >= 32 ? key : '.');
     switch (key) {
@@ -87,6 +85,11 @@ void handle_hotkey(char key) {
     case 'a':   HOTKEY_CMD(civ_control_toggle_agc(),            "can't change agc");   break;
     case 'o':   HOTKEY_CMD(civ_control_toggle_vfo(),            "can't change vfo");   break;
     case 's':   HOTKEY_CMD(civ_control_toggle_split(),          "can't change split"); break;
+    // Power control hotkeys
+    // 'P' = power on (wake from standby)
+    // 'X' = power off (send to standby)
+    case 'P':   HOTKEY_CMD(civ_control_power_on(),              "can't send power-on");  break;
+    case 'X':   HOTKEY_CMD(civ_control_power_off(),             "can't send power-off"); break;
     case '\n':
     case '\r':
         if (status_log_is_realtime()) {
