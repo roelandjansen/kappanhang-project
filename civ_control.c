@@ -157,7 +157,7 @@ int civ_control_set_ptt(bool enable) {
 int civ_control_toggle_tune(void) {
     civ_control_t* civ = &g_civ_control;
     if (civ->ptt) return 0;
-    uint8_t b = civ->tune ? 1 : 2;
+    uint8_t b = civ->tune ? 0x02 : 0x01;  // 0x01=start, 0x02=stop
     uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1C, 0x01, b, 0xFD};
     init_cmd(&cmd_set_tune, "setTune", packet, sizeof(packet));
     if (!civ->tune) civ->tune_timeout_at = time(NULL) + TUNE_TIMEOUT_SEC;
@@ -543,10 +543,12 @@ static void* civ_control_loop(void* arg) {
         time_t now = time(NULL);
         if (civ->ptt && civ->ptt_timeout_at > 0 && now >= civ->ptt_timeout_at) {
             log_print("PTT timeout, releasing");
+            civ->ptt_timeout_at = 0;
             civ_control_set_ptt(false);
         }
         if (civ->tune && civ->tune_timeout_at > 0 && now >= civ->tune_timeout_at) {
             log_print("Tune timeout, stopping");
+            civ->tune_timeout_at = 0;  // clear before sending so decode ack doesn't race
             civ_control_toggle_tune();
         }
         sleep(1);
