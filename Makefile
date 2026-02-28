@@ -15,7 +15,8 @@ TARGET  = kappanhang
 PREFIX      = /usr/local
 INSTALL_DIR = $(PREFIX)/bin
 
-.PHONY: all clean install uninstall
+TARBALL = kappanhang-project.tar.gz
+.PHONY: all clean install uninstall dist
 
 all: $(TARGET)
 
@@ -37,5 +38,7 @@ uninstall:
 	sudo rm -f $(INSTALL_DIR)/$(TARGET)
 	@echo "Removed $(INSTALL_DIR)/$(TARGET)"
 
+dist:
+	tar zcvf $(TARBALL) *.c *.h LICENSE Makefile
 clean:
-	rm -f $(OBJECTS) $(DEPS) $(TARGET)
+	rm -f $(OBJECTS) $(DEPS) $(TARGET) $(TARBALL)
