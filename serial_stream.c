@@ -222,15 +222,13 @@ int serial_stream_init(const char* dev_name) {
         serial_stream_deinit();
         return -1;
     }
-    // Power command mode: wait until the loop thread signals it's ready to
-    // receive, then send the broadcast CI-V ID query. Using a ready flag
-    // avoids the race condition that a fixed sleep causes.
-    if (args_power_on || args_power_off) {
-        while (!s->ready) usleep(5000);
-        uint8_t q[] = {0xFE, 0xFE, 0x00, 0xE0, 0x19, 0x00, 0xFD};
-        serial_stream_send(s, q, sizeof(q));
-        log_print("CI-V: sent broadcast ID query for address discovery");
-    }
+    // Always send a broadcast CI-V ID query after the thread is ready.
+    // This probes the rig for its address immediately on connect, so we get
+    // freq/mode logged at startup rather than waiting for the rig to broadcast.
+    while (!s->ready) usleep(5000);
+    uint8_t q[] = {0xFE, 0xFE, 0x00, 0xE0, 0x19, 0x00, 0xFD};
+    serial_stream_send(s, q, sizeof(q));
+    log_print("CI-V: sent broadcast ID query for address discovery");
     return 0;
 }
 // Deinitialize serial stream
