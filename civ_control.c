@@ -14,6 +14,9 @@ extern control_stream_t g_control_stream;
 #include <stdio.h>
 civ_control_t g_civ_control = {0};
 static struct timespec g_last_freqmode_log = {0};
+static uint32_t g_last_printed_freq = 0;
+static int      g_last_printed_mode_idx = -1;
+static int      g_last_printed_filter_idx = -1;
 static const civ_operating_mode_t civ_operating_modes[] = {
     {"LSB",    0x00}, {"USB",    0x01}, {"AM",     0x02}, {"CW",     0x03},
     {"RTTY",   0x04}, {"FM",     0x05}, {"WFM",    0x06}, {"CW-R",   0x07},
@@ -87,12 +90,17 @@ static void log_freqmode(const civ_control_t* civ) {
     clock_gettime(CLOCK_MONOTONIC, &now);
     long ms = (now.tv_sec - g_last_freqmode_log.tv_sec) * 1000 +
               (now.tv_nsec - g_last_freqmode_log.tv_nsec) / 1000000;
-    if (g_last_freqmode_log.tv_sec != 0 && ms < 500) {
-        // Too soon — schedule a deferred print by just updating the timestamp
-        // so the next change or the next non-debounced call will show current state.
+    if (g_last_freqmode_log.tv_sec != 0 && ms < 1000)
         return;
-    }
+    // Skip if nothing changed since last print
+    if (civ->freq == g_last_printed_freq &&
+        civ->operating_mode_idx == g_last_printed_mode_idx &&
+        civ->filter_idx == g_last_printed_filter_idx)
+        return;
     g_last_freqmode_log = now;
+    g_last_printed_freq = civ->freq;
+    g_last_printed_mode_idx = civ->operating_mode_idx;
+    g_last_printed_filter_idx = civ->filter_idx;
     log_print("freq: %u Hz  mode: %s  filter: %s",
         civ->freq,
         civ_operating_modes[civ->operating_mode_idx].name,
@@ -585,7 +593,7 @@ static void* civ_control_loop(void* arg) {
         // Periodic status print every 30s when connected and freq known
         if (!civ->standby_wait && civ->freq > 0 && now - last_status_print >= 30) {
             last_status_print = now;
-            g_last_freqmode_log.tv_sec = 0;  // bypass debounce
+            g_last_freqmode_log.tv_sec = 0;  // bypass debounce for periodic print
             log_freqmode(civ);
         }
         sleep(1);
