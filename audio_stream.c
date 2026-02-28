@@ -12,6 +12,7 @@
 #include <pulse/simple.h>
 #include <pulse/error.h>
 #include <time.h>
+#include <stdio.h>
 #define AUDIO_CHANNELS     1
 extern void report_error(const char* error_msg, bool need_wait);
 audio_stream_t g_audio_stream = {0};
@@ -23,22 +24,39 @@ static pa_simple* audio_pa_open(const char* device_name) {
         .channels = AUDIO_CHANNELS
     };
     int error;
+    // Check if the named sink exists before trying to open it.
+    // On native PulseAudio (non-PipeWire), passing a non-existent sink name
+    // to pa_simple_new can trigger an internal assertion in libpulse.
+    const char* use_device = NULL;  // NULL = default
+    if (device_name) {
+        char cmd[256];
+        snprintf(cmd, sizeof(cmd),
+            "pactl list sinks short 2>/dev/null | grep -qF '%s'", device_name);
+        if (system(cmd) == 0) {
+            use_device = device_name;
+        } else {
+            log_print("PulseAudio sink '%s' not found, using default device", device_name);
+        }
+    }
     pa_simple* s = pa_simple_new(
         NULL, "kappanhang", PA_STREAM_PLAYBACK,
-        device_name, "Radio Audio", &ss, NULL, NULL, &error);
+        use_device, "Radio Audio", &ss, NULL, NULL, &error);
     if (!s) {
-        log_error("PulseAudio init failed for device '%s': %s", device_name, pa_strerror(error));
-        log_print("Falling back to default PulseAudio device");
-        s = pa_simple_new(
-            NULL, "kappanhang", PA_STREAM_PLAYBACK,
-            NULL, "Radio Audio", &ss, NULL, NULL, &error);
-        if (!s) {
-            log_error("PulseAudio init failed on default device too: %s", pa_strerror(error));
-            return NULL;
+        log_error("PulseAudio init failed for device '%s': %s",
+            use_device ? use_device : "default", pa_strerror(error));
+        if (use_device) {
+            log_print("Falling back to default PulseAudio device");
+            s = pa_simple_new(
+                NULL, "kappanhang", PA_STREAM_PLAYBACK,
+                NULL, "Radio Audio", &ss, NULL, NULL, &error);
+            if (!s)
+                log_error("PulseAudio init failed on default device too: %s", pa_strerror(error));
+            else
+                log_print("PulseAudio output initialized on default device");
         }
-        log_print("PulseAudio output initialized on default device");
     } else {
-        log_print("PulseAudio output initialized on device: %s", device_name);
+        log_print("PulseAudio output initialized on device: %s",
+            use_device ? use_device : "default");
     }
     return s;
 }
