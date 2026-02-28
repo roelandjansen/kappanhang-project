@@ -433,9 +433,15 @@ int civ_control_toggle_agc(void) {
     return send_cmd(&cmd_set_agc);
 }
 static int civ_control_set_ts(uint8_t ts_value) {
-    uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x10, ts_value, 0xFD};
+    uint8_t addr = civ_addr();
+    uint8_t packet[] = {0xFE, 0xFE, addr, 0xE0, 0x10, ts_value, 0xFD};
     init_cmd(&cmd_set_ts, "setTS", packet, sizeof(packet));
-    return send_cmd(&cmd_set_ts);
+    int r = send_cmd(&cmd_set_ts);
+    // Query back — rig may not broadcast TS changes via transceive
+    uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x10, 0xFD};
+    init_cmd(&cmd_query, "queryTS", q, sizeof(q));
+    send_cmd(&cmd_query);
+    return r;
 }
 int civ_control_inc_ts(void) {
     uint8_t val = (g_civ_control.ts_value == 13) ? 0 : g_civ_control.ts_value + 1;
@@ -575,9 +581,14 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
                     1, 10, 100, 500, 1000, 2500, 5000,
                     9000, 10000, 12500, 20000, 25000, 50000, 100000
                 };
-                civ->ts_value = payload[0];
-                if (payload[0] < sizeof(ts_hz) / sizeof(ts_hz[0]))
-                    civ->ts = ts_hz[payload[0]];
+                uint8_t new_ts_value = payload[0];
+                if (new_ts_value < sizeof(ts_hz) / sizeof(ts_hz[0])) {
+                    uint32_t new_ts = ts_hz[new_ts_value];
+                    if (new_ts != civ->ts)
+                        log_print("TS step changed from %u Hz to %u Hz", civ->ts, new_ts);
+                    civ->ts = new_ts;
+                }
+                civ->ts_value = new_ts_value;
             }
             break;
         case 0x14:
