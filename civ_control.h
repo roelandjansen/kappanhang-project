@@ -57,7 +57,7 @@ typedef struct civ_control {
     int nr_percent;
     bool nr_enabled;
     int operating_mode_idx;
-    bool data_mode;
+    int  data_mode;       // 0=off, 1=D1, 2=D2, 3=D3
     int filter_idx;
     int sub_operating_mode_idx;
     bool sub_data_mode;

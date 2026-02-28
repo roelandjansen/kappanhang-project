@@ -24,6 +24,7 @@ static struct timespec g_pending_at = {0};
 static uint32_t g_last_printed_freq = 0;
 static int      g_last_printed_mode_idx = -1;
 static int      g_last_printed_filter_idx = -1;
+static int      g_last_printed_data_mode = -1;
 static const civ_operating_mode_t civ_operating_modes[] = {
     {"LSB",    0x00}, {"USB",    0x01}, {"AM",     0x02}, {"CW",     0x03},
     {"RTTY",   0x04}, {"FM",     0x05}, {"WFM",    0x06}, {"CW-R",   0x07},
@@ -113,17 +114,25 @@ static void format_freq(uint32_t freq, char* buf, size_t buf_size) {
 static void do_print_freqmode(const civ_control_t* civ) {
     if (civ->freq == g_last_printed_freq &&
         civ->operating_mode_idx == g_last_printed_mode_idx &&
-        civ->filter_idx == g_last_printed_filter_idx)
+        civ->filter_idx == g_last_printed_filter_idx &&
+        civ->data_mode == g_last_printed_data_mode)
         return;
     g_last_printed_freq = civ->freq;
     g_last_printed_mode_idx = civ->operating_mode_idx;
     g_last_printed_filter_idx = civ->filter_idx;
+    g_last_printed_data_mode = civ->data_mode;
     char freq_str[16];
     format_freq(civ->freq, freq_str, sizeof(freq_str));
-    log_print("freq: %s Hz  mode: %-5s  filter: %s",
+    char filter_str[12];
+    if (civ->data_mode > 0)
+        snprintf(filter_str, sizeof(filter_str), "DATA %d", civ->data_mode & 0x0f);
+    else
+        snprintf(filter_str, sizeof(filter_str), "FIL  %d",
+            civ_filters[civ->filter_idx].code);  // code is 1/2/3
+    log_print("freq: %s Hz  mode: %-6s  filter: %s",
         freq_str,
         civ_operating_modes[civ->operating_mode_idx].name,
-        civ_filters[civ->filter_idx].name);
+        filter_str);
 }
 
 // Schedule a freq/mode/filter log. Any further changes within 200ms will
@@ -187,7 +196,22 @@ static void civ_control_query_state(void) {
     uint8_t q_ptt[] = {0xFE, 0xFE, addr, 0xE0, 0x1C, 0x00, 0xFD};
     init_cmd(&cmd_query, "queryPTT", q_ptt, sizeof(q_ptt));
     send_cmd(&cmd_query);
+    uint8_t q_data[] = {0xFE, 0xFE, addr, 0xE0, 0x1A, 0x06, 0xFD};
+    init_cmd(&cmd_query, "queryDataMode", q_data, sizeof(q_data));
+    send_cmd(&cmd_query);
 }
+
+// Queries things that aren't broadcast by transceive but change with mode.
+// Called whenever a mode broadcast (0x01) is received.
+// Extend this list as needed for other non-broadcast state we care about.
+static void query_on_mode_change(void) {
+    uint8_t addr = civ_addr();
+    // Data mode (D1/D2/D3) — not broadcast, changes with mode
+    uint8_t q_data[] = {0xFE, 0xFE, addr, 0xE0, 0x1A, 0x06, 0xFD};
+    init_cmd(&cmd_query, "queryDataMode", q_data, sizeof(q_data));
+    send_cmd(&cmd_query);
+}
+
 //=============================================================================
 // POWER ON/OFF (CI-V command 0x18)
 //=============================================================================
@@ -512,10 +536,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
                 payload_len > 1 ? payload[1] : 0);
             if (payload_len >= 1) {
                 int new_mode_idx   = find_mode_idx(payload[0]);
-                // Filter byte may be present even when payload_len==1 due to
-                // off-by-one in length calculation for 0x01 broadcasts.
-                // Read it if the raw data has it (before 0xFD terminator).
-                int new_filter_idx = civ->filter_idx;  // default: no change
+                int new_filter_idx = civ->filter_idx;
                 if (payload_len >= 2)
                     new_filter_idx = find_filter_idx(payload[1]);
                 else if (payload[1] != 0x00)
@@ -526,6 +547,9 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
                 civ->filter_idx = new_filter_idx;
                 if (cmd == 0x04 || cmd == 0x06)
                     civ->waiting_for_full_state = false;
+                if (cmd == 0x01)
+                    if (!civ->waiting_for_full_state)
+                        query_on_mode_change();
                 if (changed && civ->freq > 0)
                     log_freqmode(civ);
             }
@@ -574,15 +598,21 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
             }
             break;
         case 0x1A:
-            if (payload_len >= 2 && payload[0] == 0x06)
-                civ->data_mode = (payload[1] != 0);
-            else
+            if (payload_len >= 2 && payload[0] == 0x06) {
+                int new_data_mode = payload[1] & 0x0f;
+                civ->waiting_for_full_state = false;
+                if (new_data_mode != civ->data_mode) {
+                    civ->data_mode = new_data_mode;
+                    log_freqmode(civ);
+                }
+            } else {
                 log_debug("civ: 0x1A subcode=0x%02x payload_len=%zu bytes=%02x %02x %02x %02x",
                     payload[0], payload_len,
                     payload_len > 0 ? payload[0] : 0,
                     payload_len > 1 ? payload[1] : 0,
                     payload_len > 2 ? payload[2] : 0,
                     payload_len > 3 ? payload[3] : 0);
+            }
             break;
         case 0x1C:
             if (payload_len >= 2) {
