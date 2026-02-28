@@ -6,6 +6,8 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#include <stdbool.h>
 extern volatile sig_atomic_t g_quit_requested;
 #define HOTKEY_CMD(call, errmsg) do { if ((call) != 0) log_error(errmsg); } while(0)
 static void print_hotkey_help(void) {
@@ -37,7 +39,7 @@ static void print_hotkey_help(void) {
            "  \" / :      Squelch +/-\n"
            "  . / ,      Noise reduction +/-\n"
            "  /          Toggle noise reduction\n"
-           "  Enter      Refresh status display\n"
+           "  F <freq> Enter  Set frequency in Hz (e.g. F 14200000)\n"
            "\n");
 }
 
@@ -62,8 +64,53 @@ static void handle_escape_sequence(void) {
     memset(esc_buf, 0, sizeof(esc_buf));
 }
 
+//
+// Frequency command mode — F <digits> Enter sets frequency in Hz
+//
+
+static char freq_buf[16] = {0};
+static int  freq_len     = 0;
+static bool freq_mode    = false;
+
+static void freq_cmd_reset(void) {
+    freq_len  = 0;
+    freq_mode = false;
+    memset(freq_buf, 0, sizeof(freq_buf));
+}
+
+static void freq_cmd_handle(char key) {
+    if (key == '\x1b') {
+        printf("\n");
+        freq_cmd_reset();
+        return;
+    }
+    if (key == '\n' || key == '\r') {
+        printf("\n");
+        if (freq_len > 0) {
+            uint32_t freq = (uint32_t)atol(freq_buf);
+            if (freq > 0)
+                HOTKEY_CMD(civ_control_set_main_vfo_freq(freq), "can't set freq");
+            else
+                log_print("invalid frequency: %s", freq_buf);
+        }
+        freq_cmd_reset();
+        return;
+    }
+    if (key >= '0' && key <= '9' && freq_len < (int)sizeof(freq_buf) - 1) {
+        freq_buf[freq_len++] = key;
+        putchar(key);
+        fflush(stdout);
+    }
+}
+
 void handle_hotkey(char key) {
     log_debug("hotkey: got key 0x%02x '%c'", (uint8_t)key, key >= 32 ? key : '.');
+
+    // Frequency command mode — accumulate digits until Enter
+    if (freq_mode) {
+        freq_cmd_handle(key);
+        return;
+    }
 
     // Accumulate escape sequences for arrow keys
     if (esc_len > 0) {
@@ -147,8 +194,11 @@ void handle_hotkey(char key) {
     case 'a':   HOTKEY_CMD(civ_control_toggle_agc(),            "can't change agc");   break;
     case 'o':   HOTKEY_CMD(civ_control_toggle_vfo(),            "can't change vfo");   break;
     case 's':   HOTKEY_CMD(civ_control_toggle_split(),          "can't change split"); break;
-    case '\n':
-    case '\r':
+    case 'F':
+        freq_mode = true;
+        printf("F ");
+        fflush(stdout);
+        break;
         if (status_log_is_realtime()) {
             status_log_clear_internal();
             printf("\n");
