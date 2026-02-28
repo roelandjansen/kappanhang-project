@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "control_stream.h"
 #include "log.h"
 #include "args.h"
@@ -159,8 +160,22 @@ static int control_stream_init_audio(control_stream_t* s, const char* dev_name) 
     }
     s->serial_and_audio_stream_opened = true;
     run_cmd_runner_start_if_needed(args_run_cmd);
-    if (args_enable_serial_device)
-        serial_cmd_runner_start_if_needed(args_run_cmd_on_serial_port_created);
+    if (args_enable_serial_device) {
+        char* cmd = args_run_cmd_on_serial_port_created;
+        char default_cmd[256] = {0};
+        if (!cmd) {
+            // Build default socat command using the actual device name
+            if (system("which socat > /dev/null 2>&1") != 0) {
+                log_print("note: socat not found — skipping serial bridge (install socat or use -o to set command)");
+            } else {
+                snprintf(default_cmd, sizeof(default_cmd),
+                    "socat /tmp/kappanhang-%s.pty /tmp/vmware.pty", dev_name);
+                cmd = default_cmd;
+            }
+        }
+        if (cmd)
+            serial_cmd_runner_start_if_needed(cmd);
+    }
     if (rigctld_init_if_needed() != 0) return ERR_GENERIC;
     return 0;
 }

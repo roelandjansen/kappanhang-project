@@ -71,7 +71,7 @@ int parse_args(int argc, char** argv) {
     // Defaults
     args_username = strdup("beer");
     args_password = strdup("beerbeer");
-    args_run_cmd_on_serial_port_created = strdup("socat /tmp/kappanhang-IC-705.pty /tmp/vmware.pty");
+    // args_run_cmd_on_serial_port_created: no default, built dynamically from device name
     int option_index = 0;
     int c;
     while ((c = getopt_long(argc, argv, "hvqa:u:p:c:P:t:sr:e:o:i:d",
