@@ -92,6 +92,7 @@ typedef struct civ_control {
     // Set by query_state() — suppresses logging until both freq AND mode have
     // arrived, preventing the stutter of freq logged with stale mode.
     bool waiting_for_full_state;
+    bool power_on_pending;      // set after power-on, cleared when freq known
 } civ_control_t;
 extern civ_control_t g_civ_control;
 int civ_control_init(serial_stream_t* stream);

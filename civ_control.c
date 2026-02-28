@@ -233,6 +233,8 @@ int civ_control_power_on(void) {
     uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x18, 0x01, 0xFD};
     init_cmd(&cmd_set_power, "powerOn", packet, sizeof(packet));
     log_print("CI-V: sending power-on to %s (0x%02x)", name, civ_addr());
+    civ->power_on_pending = true;
+    civ->freq = 0;  // reset so we know when rig has responded
     return send_cmd(&cmd_set_power);
 }
 int civ_control_power_off(void) {
@@ -687,7 +689,18 @@ static void* civ_control_loop(void* arg) {
             init_cmd(&cmd_query, "queryTune", q, sizeof(q));
             send_cmd(&cmd_query);
         }
-        // Flush pending freq/mode log after 200ms quiet period
+        // After power-on, rig takes time to boot — retry query_state every 5s
+        // until freq is known. Stops as soon as freq > 0.
+        if (civ->power_on_pending && civ->freq == 0) {
+            static time_t last_query_retry = 0;
+            if (now - last_query_retry >= 5) {
+                last_query_retry = now;
+                log_debug("civ: freq not yet known after power-on, retrying query_state");
+                civ_control_query_state();
+            }
+        } else if (civ->power_on_pending && civ->freq > 0) {
+            civ->power_on_pending = false;
+        }
         flush_freqmode_log(civ);
 
         // Periodic status print every 30s when connected and freq known
