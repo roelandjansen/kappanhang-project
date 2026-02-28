@@ -85,6 +85,24 @@ static int find_band_idx(uint32_t freq) {
 }
 // Log freq/mode/filter — debounced to 500ms to suppress rapid successive updates
 // (e.g. freq packet followed immediately by mode packet on startup).
+static void format_freq(uint32_t freq, char* buf, size_t buf_size) {
+    // Format as dotted thousands, right-aligned in 10 chars e.g. "21.074.050"
+    char tmp[32];
+    snprintf(tmp, sizeof(tmp), "%u", freq);
+    size_t len = strlen(tmp);
+    size_t out = 0;
+    // Insert dots every 3 digits from the right
+    char dotted[32] = {0};
+    int mod = len % 3;
+    for (size_t i = 0; i < len; i++) {
+        if (i > 0 && (int)(i - mod) % 3 == 0) dotted[out++] = '.';
+        dotted[out++] = tmp[i];
+    }
+    dotted[out] = '\0';
+    // Right-align in 10 characters
+    snprintf(buf, buf_size, "%10s", dotted);
+}
+
 static void log_freqmode(const civ_control_t* civ) {
     // Suppress until both freq and mode have arrived after query_state()
     if (civ->waiting_for_full_state)
@@ -104,8 +122,10 @@ static void log_freqmode(const civ_control_t* civ) {
     g_last_printed_freq = civ->freq;
     g_last_printed_mode_idx = civ->operating_mode_idx;
     g_last_printed_filter_idx = civ->filter_idx;
-    log_print("freq: %u Hz  mode: %s  filter: %s",
-        civ->freq,
+    char freq_str[16];
+    format_freq(civ->freq, freq_str, sizeof(freq_str));
+    log_print("freq: %s Hz  mode: %-5s  filter: %s",
+        freq_str,
         civ_operating_modes[civ->operating_mode_idx].name,
         civ_filters[civ->filter_idx].name);
 }
