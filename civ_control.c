@@ -463,7 +463,6 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
             }
             break;
         case 0x01:
-        case 0x01:
         case 0x04:
         case 0x06:
             if (payload_len >= 2) {
