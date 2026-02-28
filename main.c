@@ -94,7 +94,9 @@ static control_stream_result_t run_control_stream(void) {
             result.exit_code = ERR_DNS;
         } else {
             log_error("control stream init failed");
-            result.require_wait = true;
+            // require_wait is only meaningful after a successful connection —
+            // if we never connected, the 65s wait serves no purpose.
+            result.require_wait = false;
         }
         return result;
     }
