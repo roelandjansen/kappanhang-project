@@ -199,6 +199,9 @@ static void civ_control_query_state(void) {
     uint8_t q_data[] = {0xFE, 0xFE, addr, 0xE0, 0x1A, 0x06, 0xFD};
     init_cmd(&cmd_query, "queryDataMode", q_data, sizeof(q_data));
     send_cmd(&cmd_query);
+    uint8_t q_ts[] = {0xFE, 0xFE, addr, 0xE0, 0x10, 0xFD};
+    init_cmd(&cmd_query, "queryTS", q_ts, sizeof(q_ts));
+    send_cmd(&cmd_query);
 }
 
 // Queries things that aren't broadcast by transceive but change with mode.
@@ -567,7 +570,15 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
             }
             break;
         case 0x10:
-            if (payload_len >= 1) civ->ts_value = payload[0];
+            if (payload_len >= 1) {
+                static const uint32_t ts_hz[] = {
+                    1, 10, 100, 500, 1000, 2500, 5000,
+                    9000, 10000, 12500, 20000, 25000, 50000, 100000
+                };
+                civ->ts_value = payload[0];
+                if (payload[0] < sizeof(ts_hz) / sizeof(ts_hz[0]))
+                    civ->ts = ts_hz[payload[0]];
+            }
             break;
         case 0x14:
             if (payload_len >= 3) {
