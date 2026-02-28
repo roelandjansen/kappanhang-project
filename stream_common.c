@@ -4,6 +4,7 @@
 #include "log.h"
 #include "args.h"
 #include "netstat.h"
+#include "common.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,7 +33,7 @@ int stream_common_send_raw(stream_common_t* sc, const uint8_t* data, size_t len)
     ssize_t sent = send(sc->sock_fd, data, len, 0);
     if (sent < 0) {
         if (errno == EBADF || errno == ENOTCONN || errno == EPIPE)
-            return -1;  // socket closed, not an error worth logging
+            return -1;
         log_error("%s: send error: %s", sc->name, strerror(errno));
         return -1;
     }
@@ -62,9 +63,9 @@ static int stream_common_read_packet(stream_common_t* sc, uint8_t* buf,
     ssize_t n = recv(sc->sock_fd, buf, buf_size, 0);
     if (n < 0) {
         if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
-            return 0;  // timeout — let caller check stop flag
+            return 0;
         if (errno == EBADF || errno == ENOTCONN)
-            return -1;  // socket closed cleanly
+            return -1;
         if (!sc->reader_close_needed)
             log_error("%s: recv error: %s", sc->name, strerror(errno));
         return -1;
@@ -100,14 +101,12 @@ static void* stream_common_reader(void* arg) {
     stream_common_t* sc = (stream_common_t*)arg;
     uint8_t buf[1500];
     size_t len;
-
     while (!sc->reader_close_needed) {
         int result = stream_common_read_packet(sc, buf, sizeof(buf), &len);
         if (result < 0)
             break;
         if (result == 0)
-            continue;  // timeout, check reader_close_needed
-
+            continue;
         if (pkt7_is_pkt7(buf, len)) {
             if (sc->pkt7 && pkt7_handle(sc->pkt7, sc, buf, len) != 0)
                 log_error("%s: pkt7 handle error", sc->name);
@@ -118,22 +117,17 @@ static void* stream_common_reader(void* arg) {
                 log_error("%s: pkt0 handle error", sc->name);
             continue;
         }
-
-	log_debug("%s: got packet len=%zu bytes=%02x%02x%02x%02x%02x%02x",
+        log_debug("%s: got packet len=%zu bytes=%02x%02x%02x%02x%02x%02x",
           sc->name, len, buf[0], buf[1], buf[2], buf[3], buf[4], buf[5]);
-	
-	if (sc->read_callback) {
+        if (sc->read_callback) {
             sc->read_callback(sc->read_callback_user_data, buf, len);
         } else {
             stream_common_enqueue(sc, buf, len);
         }
     }
-
-    // Wake up anyone blocked in stream_common_dequeue
     pthread_mutex_lock(&sc->read_mutex);
     pthread_cond_broadcast(&sc->read_queue_cond);
     pthread_mutex_unlock(&sc->read_mutex);
-
     log_debug("%s: reader thread exiting", sc->name);
     return NULL;
 }
@@ -146,7 +140,6 @@ static uint8_t* stream_common_dequeue(stream_common_t* sc, size_t* out_len,
     ts.tv_sec  += timeout_ms / 1000;
     ts.tv_nsec += (timeout_ms % 1000) * 1000000;
     if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
-
     while (sc->read_queue_head == sc->read_queue_tail && !sc->reader_close_needed) {
         int r = pthread_cond_timedwait(&sc->read_queue_cond, &sc->read_mutex, &ts);
         if (r == ETIMEDOUT) { pthread_mutex_unlock(&sc->read_mutex); return NULL; }
@@ -170,7 +163,6 @@ uint8_t* stream_common_try_receive_packet(stream_common_t* sc, uint32_t timeout_
                                            size_t match_len) {
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
-
     while (1) {
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
@@ -178,14 +170,12 @@ uint8_t* stream_common_try_receive_packet(stream_common_t* sc, uint32_t timeout_
                              (now.tv_nsec - start.tv_nsec) / 1000000;
         int64_t remaining_ms = (int64_t)timeout_ms - elapsed_ms;
         if (remaining_ms <= 0) return NULL;
-
         size_t len;
         uint8_t* data = stream_common_dequeue(sc, &len, (uint32_t)remaining_ms);
         if (!data) return NULL;
         if (len == packet_length &&
             memcmp(data + match_start_byte, match_bytes, match_len) == 0)
             return data;
-        // Not a match — put back and keep waiting
         stream_common_enqueue(sc, data, len);
         free(data);
     }
@@ -343,85 +333,67 @@ int stream_common_init(stream_common_t* sc, const char* name, int port) {
     return 0;
 }
 
+// Returns ERR_DNS if hostname resolution fails, ERR_GENERIC for other errors, 0 on success.
 int stream_common_start(stream_common_t* sc) {
-    if (!sc) return -1;
-
+    if (!sc) return ERR_GENERIC;
     char port_str[16];
     snprintf(port_str, sizeof(port_str), "%d", sc->port);
-
     struct addrinfo hints, *res;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family   = AF_INET;
     hints.ai_socktype = SOCK_DGRAM;
-
     int err = getaddrinfo(args_connect_address, port_str, &hints, &res);
     if (err != 0) {
         log_error("%s: failed to resolve %s: %s", sc->name, args_connect_address, gai_strerror(err));
-        return -1;
+        return ERR_DNS;
     }
-
     sc->sock_fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     if (sc->sock_fd < 0) {
         log_error("%s: failed to create socket: %s", sc->name, strerror(errno));
         freeaddrinfo(res);
-        return -1;
+        return ERR_GENERIC;
     }
-
-    // Set receive timeout so recv() never blocks forever — critical for clean shutdown
     struct timeval tv = {
         .tv_sec  = SOCK_READ_TIMEOUT_MS / 1000,
         .tv_usec = (SOCK_READ_TIMEOUT_MS % 1000) * 1000
     };
     setsockopt(sc->sock_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-
     if (connect(sc->sock_fd, res->ai_addr, res->ai_addrlen) < 0) {
         log_error("%s: failed to connect: %s", sc->name, strerror(errno));
         close(sc->sock_fd); sc->sock_fd = -1;
         freeaddrinfo(res);
-        return -1;
+        return ERR_GENERIC;
     }
     memcpy(&sc->server_addr, res->ai_addr, sizeof(sc->server_addr));
     freeaddrinfo(res);
-
     struct sockaddr_in local_addr;
     socklen_t addr_len = sizeof(local_addr);
     if (getsockname(sc->sock_fd, (struct sockaddr*)&local_addr, &addr_len) == 0)
         sc->local_sid = (ntohl(local_addr.sin_addr.s_addr) << 16) | ntohs(local_addr.sin_port);
-
     sc->connected = true;
     log_print("%s: connecting to %s:%d", sc->name, args_connect_address, sc->port);
-
     sc->read_thread_running = true;
     if (pthread_create(&sc->read_thread, NULL, stream_common_reader, sc) != 0) {
         log_error("%s: failed to create read thread", sc->name);
         close(sc->sock_fd); sc->sock_fd = -1;
         sc->connected = false;
-        return -1;
+        return ERR_GENERIC;
     }
-
-    // Handshake uses raw send — pkt0 not yet started
-    if (stream_common_send_pkt3(sc) != 0) return -1;
-    if (stream_common_wait_for_pkt4_answer(sc) != 0) return -1;
-    if (stream_common_send_pkt6(sc) != 0) return -1;
-    if (stream_common_wait_for_pkt6_answer(sc) != 0) return -1;
-
+    if (stream_common_send_pkt3(sc) != 0) return ERR_GENERIC;
+    if (stream_common_wait_for_pkt4_answer(sc) != 0) return ERR_GENERIC;
+    if (stream_common_send_pkt6(sc) != 0) return ERR_GENERIC;
+    if (stream_common_wait_for_pkt6_answer(sc) != 0) return ERR_GENERIC;
     pkt0_init(sc->pkt0, sc);
     pkt0_start_periodic_send(sc->pkt0, sc);
-
     log_debug("%s: connection handshake complete", sc->name);
     return 0;
 }
 
 void stream_common_deinit(stream_common_t* sc) {
     if (!sc) return;
-
     log_debug("%s: stream_common_deinit: start", sc->name);
-
-    // 1. Send disconnect while socket still open
     if (sc->got_remote_sid && sc->connected)
         stream_common_send_disconnect(sc);
-
-    // 2. Stop pkt0 periodic sender
     log_debug("%s: stream_common_deinit: stopping pkt0", sc->name);
     if (sc->pkt0) {
         pkt0_stop_periodic_send(sc->pkt0);
@@ -430,8 +402,6 @@ void stream_common_deinit(stream_common_t* sc) {
         pthread_cond_destroy(&sc->pkt0->cond);
         free(sc->pkt0); sc->pkt0 = NULL;
     }
-
-    // 3. Stop pkt7 periodic sender
     log_debug("%s: stream_common_deinit: stopping pkt7", sc->name);
     if (sc->pkt7) {
         pkt7_stop_periodic_send(sc->pkt7);
@@ -439,8 +409,6 @@ void stream_common_deinit(stream_common_t* sc) {
         pthread_cond_destroy(&sc->pkt7->cond);
         free(sc->pkt7); sc->pkt7 = NULL;
     }
-
-    // 4. Signal reader to stop — socket has SO_RCVTIMEO so it will wake within 200ms
     log_debug("%s: stream_common_deinit: stopping reader", sc->name);
     sc->reader_close_needed = true;
     sc->connected = false;
@@ -449,15 +417,11 @@ void stream_common_deinit(stream_common_t* sc) {
         sc->sock_fd = -1;
     }
     pthread_cond_broadcast(&sc->read_queue_cond);
-
-    // 5. Join reader thread
     if (sc->read_thread_running) {
         pthread_join(sc->read_thread, NULL);
         sc->read_thread_running = false;
     }
     log_debug("%s: stream_common_deinit: reader joined", sc->name);
-
-    // 6. Free read queue
     if (sc->read_queue) {
         for (size_t i = 0; i < sc->read_queue_capacity; i++)
             if (sc->read_queue[i]) free(sc->read_queue[i]);
@@ -471,7 +435,6 @@ void stream_common_deinit(stream_common_t* sc) {
     if (sc->name) { free(sc->name); sc->name = NULL; }
     pthread_mutex_destroy(&sc->read_mutex);
     pthread_cond_destroy(&sc->read_queue_cond);
-
     log_debug("stream_common_deinit: done");
 }
 

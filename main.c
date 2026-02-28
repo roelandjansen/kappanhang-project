@@ -88,12 +88,18 @@ static control_stream_result_t run_control_stream(void) {
         if (init_err == ERR_AUTH_FAILED) {
             log_error("authentication failed - check username/password (-u/-p)");
             result.should_exit = true;
+        } else if (init_err == ERR_DNS) {
+            // Hostname could not be resolved — no point retrying
+            result.should_exit = true;
+            result.exit_code = ERR_DNS;
         } else {
             log_error("control stream init failed");
             result.require_wait = true;
         }
         return result;
     }
+    // Successfully connected at least once
+    result.exit_code = ERR_OK;
     pthread_mutex_lock(&error_mutex);
     while (!got_error && !got_signal && !g_quit_requested) {
         struct timespec ts;
@@ -166,19 +172,32 @@ int main(int argc, char* argv[]) {
     status_log_init();
     keyboard_init();
     int retry_count = 0;
+    bool ever_connected = false;
     while (!got_signal && !g_quit_requested) {
         log_print("connecting to %s (attempt %d/%d)...",
                  args_connect_address ? args_connect_address : "unknown",
                  retry_count + 1, RETRY_COUNT);
         control_stream_result_t result = run_control_stream();
+
+        if (result.exit_code == ERR_DNS) {
+            // DNS resolution failed — retrying is pointless
+            exit_code = 1;
+            break;
+        }
+
+        if (result.exit_code == ERR_OK)
+            ever_connected = true;
+
         if (got_signal || g_quit_requested || result.should_exit) {
-            exit_code = result.exit_code;
+            exit_code = result.exit_code > 0 ? result.exit_code : 0;
             break;
         }
         retry_count++;
         if (retry_count >= RETRY_COUNT) {
             log_error("max retries reached, giving up");
-            if (result.require_wait) {
+            // Only wait 65s if we connected before — the rig's network stack
+            // needs time to recover. If we never connected, bail immediately.
+            if (result.require_wait && ever_connected) {
                 log_print("waiting %d seconds before exit...", WAIT_ON_RETRY_FAILURE);
                 wait_with_signal_check(WAIT_ON_RETRY_FAILURE);
             }

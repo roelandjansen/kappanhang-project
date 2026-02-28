@@ -273,7 +273,9 @@ int control_stream_init(control_stream_t* s) {
     log_debug("init");
     if (stream_common_init(&s->common, "control", args_base_port) != 0)
         return ERR_GENERIC;
-    if (stream_common_start(&s->common) != 0) return ERR_GENERIC;
+    // Propagate ERR_DNS so main() can bail immediately without retrying
+    int err = stream_common_start(&s->common);
+    if (err != 0) return err;
     if (control_stream_send_pkt_login(s) != 0) return ERR_GENERIC;
     log_debug("expecting login answer");
     uint8_t response[96];
