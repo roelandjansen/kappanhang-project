@@ -462,6 +462,8 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
                 }
             }
             break;
+        case 0x01:
+        case 0x01:
         case 0x04:
         case 0x06:
             if (payload_len >= 2) {
@@ -471,7 +473,8 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
                                 new_filter_idx != civ->filter_idx);
                 civ->operating_mode_idx = new_mode_idx;
                 civ->filter_idx = new_filter_idx;
-                civ->waiting_for_full_state = false;  // mode arrived, state complete
+                if (cmd == 0x04 || cmd == 0x06)
+                    civ->waiting_for_full_state = false;  // query response, state complete
                 if (changed && civ->freq > 0)
                     log_freqmode(civ);
             }
@@ -522,6 +525,13 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
         case 0x1A:
             if (payload_len >= 2 && payload[0] == 0x06)
                 civ->data_mode = (payload[1] != 0);
+            else
+                log_debug("civ: 0x1A subcode=0x%02x payload_len=%zu bytes=%02x %02x %02x %02x",
+                    payload[0], payload_len,
+                    payload_len > 0 ? payload[0] : 0,
+                    payload_len > 1 ? payload[1] : 0,
+                    payload_len > 2 ? payload[2] : 0,
+                    payload_len > 3 ? payload[3] : 0);
             break;
         case 0x1C:
             if (payload_len >= 2) {
