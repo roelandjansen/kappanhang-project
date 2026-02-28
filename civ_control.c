@@ -465,15 +465,26 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
         case 0x01:
         case 0x04:
         case 0x06:
-            if (payload_len >= 2) {
+            log_debug("civ: mode/filter cmd=0x%02x payload_len=%zu bytes=%02x %02x",
+                cmd, payload_len,
+                payload_len > 0 ? payload[0] : 0,
+                payload_len > 1 ? payload[1] : 0);
+            if (payload_len >= 1) {
                 int new_mode_idx   = find_mode_idx(payload[0]);
-                int new_filter_idx = find_filter_idx(payload[1]);
+                // Filter byte may be present even when payload_len==1 due to
+                // off-by-one in length calculation for 0x01 broadcasts.
+                // Read it if the raw data has it (before 0xFD terminator).
+                int new_filter_idx = civ->filter_idx;  // default: no change
+                if (payload_len >= 2)
+                    new_filter_idx = find_filter_idx(payload[1]);
+                else if (payload[1] != 0x00)
+                    new_filter_idx = find_filter_idx(payload[1]);
                 bool changed = (new_mode_idx != civ->operating_mode_idx ||
                                 new_filter_idx != civ->filter_idx);
                 civ->operating_mode_idx = new_mode_idx;
                 civ->filter_idx = new_filter_idx;
                 if (cmd == 0x04 || cmd == 0x06)
-                    civ->waiting_for_full_state = false;  // query response, state complete
+                    civ->waiting_for_full_state = false;
                 if (changed && civ->freq > 0)
                     log_freqmode(civ);
             }
