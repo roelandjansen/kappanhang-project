@@ -121,6 +121,8 @@ static uint8_t civ_addr(void) {
     return civ->radio_address ? civ->radio_address : args_civ_address;
 }
 static void civ_control_query_state(void) {
+    // Reset debounce so the responses always produce a log line
+    g_last_freqmode_log.tv_sec = 0;
     uint8_t addr = civ_addr();
     uint8_t q_freq[] = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
     init_cmd(&cmd_query, "queryFreq", q_freq, sizeof(q_freq));
@@ -554,6 +556,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 static void* civ_control_loop(void* arg) {
     civ_control_t* civ = (civ_control_t*)arg;
     time_t last_tune_poll = 0;
+    time_t last_status_print = 0;
     while (!civ->stop_requested) {
         time_t now = time(NULL);
         if (civ->ptt_timeout_at > 0 && now >= civ->ptt_timeout_at) {
@@ -571,14 +574,19 @@ static void* civ_control_loop(void* arg) {
                 civ->tune = false;
             }
         }
-        // Poll tune state every 2s while tuning — IC-7851 doesn't broadcast
-        // tune completion, so we must poll to detect when it finishes.
+        // Poll tune state every 2s while tuning
         if (civ->tune && now - last_tune_poll >= 2) {
             last_tune_poll = now;
             uint8_t addr = civ->radio_address ? civ->radio_address : args_civ_address;
             uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x1C, 0x01, 0xFD};
             init_cmd(&cmd_query, "queryTune", q, sizeof(q));
             send_cmd(&cmd_query);
+        }
+        // Periodic status print every 30s when connected and freq known
+        if (!civ->standby_wait && civ->freq > 0 && now - last_status_print >= 30) {
+            last_status_print = now;
+            g_last_freqmode_log.tv_sec = 0;  // bypass debounce
+            log_freqmode(civ);
         }
         sleep(1);
     }
