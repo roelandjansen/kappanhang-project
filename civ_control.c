@@ -13,7 +13,14 @@ extern control_stream_t g_control_stream;
 #include <math.h>
 #include <stdio.h>
 civ_control_t g_civ_control = {0};
-static struct timespec g_last_freqmode_log = {0};
+
+// Pending freq/mode/filter state — set on any change, flushed after 200ms quiet period.
+// This ensures we always log the *last* state rather than the first of a burst.
+static bool     g_freqmode_pending = false;
+static uint32_t g_pending_freq = 0;
+static int      g_pending_mode_idx = -1;
+static int      g_pending_filter_idx = -1;
+static struct timespec g_pending_at = {0};
 static uint32_t g_last_printed_freq = 0;
 static int      g_last_printed_mode_idx = -1;
 static int      g_last_printed_filter_idx = -1;
@@ -103,22 +110,11 @@ static void format_freq(uint32_t freq, char* buf, size_t buf_size) {
     snprintf(buf, buf_size, "%10s", dotted);
 }
 
-static void log_freqmode(const civ_control_t* civ) {
-    // Suppress until both freq and mode have arrived after query_state()
-    if (civ->waiting_for_full_state)
-        return;
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    long ms = (now.tv_sec - g_last_freqmode_log.tv_sec) * 1000 +
-              (now.tv_nsec - g_last_freqmode_log.tv_nsec) / 1000000;
-    if (g_last_freqmode_log.tv_sec != 0 && ms < 1000)
-        return;
-    // Skip if nothing changed since last print
+static void do_print_freqmode(const civ_control_t* civ) {
     if (civ->freq == g_last_printed_freq &&
         civ->operating_mode_idx == g_last_printed_mode_idx &&
         civ->filter_idx == g_last_printed_filter_idx)
         return;
-    g_last_freqmode_log = now;
     g_last_printed_freq = civ->freq;
     g_last_printed_mode_idx = civ->operating_mode_idx;
     g_last_printed_filter_idx = civ->filter_idx;
@@ -128,6 +124,33 @@ static void log_freqmode(const civ_control_t* civ) {
         freq_str,
         civ_operating_modes[civ->operating_mode_idx].name,
         civ_filters[civ->filter_idx].name);
+}
+
+// Schedule a freq/mode/filter log. Any further changes within 200ms will
+// update the pending state. The loop flushes it after the quiet period.
+static void log_freqmode(const civ_control_t* civ) {
+    if (civ->waiting_for_full_state)
+        return;
+    if (civ->freq == 0)
+        return;
+    g_pending_freq = civ->freq;
+    g_pending_mode_idx = civ->operating_mode_idx;
+    g_pending_filter_idx = civ->filter_idx;
+    clock_gettime(CLOCK_MONOTONIC, &g_pending_at);
+    g_freqmode_pending = true;
+}
+
+// Called from the loop — flush pending state if 200ms has elapsed.
+static void flush_freqmode_log(civ_control_t* civ) {
+    if (!g_freqmode_pending) return;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    long ms = (now.tv_sec - g_pending_at.tv_sec) * 1000 +
+              (now.tv_nsec - g_pending_at.tv_nsec) / 1000000;
+    if (ms < 200) return;
+    g_freqmode_pending = false;
+    // Use current live state (may have advanced beyond what was pending)
+    do_print_freqmode(civ);
 }
 
 static void init_cmd(civ_cmd_t* cmd, const char* name, const uint8_t* data, size_t len) {
@@ -152,9 +175,7 @@ static uint8_t civ_addr(void) {
     return civ->radio_address ? civ->radio_address : args_civ_address;
 }
 static void civ_control_query_state(void) {
-    // Reset debounce so the responses always produce a log line.
     // Set waiting_for_full_state so we don't log until both freq AND mode arrive.
-    g_last_freqmode_log.tv_sec = 0;
     g_civ_control.waiting_for_full_state = true;
     uint8_t addr = civ_addr();
     uint8_t q_freq[] = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
@@ -636,13 +657,15 @@ static void* civ_control_loop(void* arg) {
             init_cmd(&cmd_query, "queryTune", q, sizeof(q));
             send_cmd(&cmd_query);
         }
+        // Flush pending freq/mode log after 200ms quiet period
+        flush_freqmode_log(civ);
+
         // Periodic status print every 30s when connected and freq known
         if (!civ->standby_wait && civ->freq > 0 && now - last_status_print >= 30) {
             last_status_print = now;
-            g_last_freqmode_log.tv_sec = 0;  // bypass debounce for periodic print
-            log_freqmode(civ);
+            do_print_freqmode(civ);
         }
-        sleep(1);
+        usleep(100000);  // 100ms — needed for timely freqmode flush
     }
     return NULL;
 }
