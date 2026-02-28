@@ -89,6 +89,9 @@ typedef struct civ_control {
     // Set when audio timeout fires without power_off_sent — rig is reachable
     // on the network but not powered on. Only P and q are accepted in this state.
     bool standby_wait;
+    // Set by query_state() — suppresses logging until both freq AND mode have
+    // arrived, preventing the stutter of freq logged with stale mode.
+    bool waiting_for_full_state;
 } civ_control_t;
 extern civ_control_t g_civ_control;
 int civ_control_init(serial_stream_t* stream);

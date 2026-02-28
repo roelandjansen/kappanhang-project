@@ -86,6 +86,9 @@ static int find_band_idx(uint32_t freq) {
 // Log freq/mode/filter — debounced to 500ms to suppress rapid successive updates
 // (e.g. freq packet followed immediately by mode packet on startup).
 static void log_freqmode(const civ_control_t* civ) {
+    // Suppress until both freq and mode have arrived after query_state()
+    if (civ->waiting_for_full_state)
+        return;
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     long ms = (now.tv_sec - g_last_freqmode_log.tv_sec) * 1000 +
@@ -129,8 +132,10 @@ static uint8_t civ_addr(void) {
     return civ->radio_address ? civ->radio_address : args_civ_address;
 }
 static void civ_control_query_state(void) {
-    // Reset debounce so the responses always produce a log line
+    // Reset debounce so the responses always produce a log line.
+    // Set waiting_for_full_state so we don't log until both freq AND mode arrive.
     g_last_freqmode_log.tv_sec = 0;
+    g_civ_control.waiting_for_full_state = true;
     uint8_t addr = civ_addr();
     uint8_t q_freq[] = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
     init_cmd(&cmd_query, "queryFreq", q_freq, sizeof(q_freq));
@@ -466,6 +471,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
                                 new_filter_idx != civ->filter_idx);
                 civ->operating_mode_idx = new_mode_idx;
                 civ->filter_idx = new_filter_idx;
+                civ->waiting_for_full_state = false;  // mode arrived, state complete
                 if (changed && civ->freq > 0)
                     log_freqmode(civ);
             }
