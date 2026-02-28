@@ -1,0 +1,114 @@
+# kappanhang Hotkey Reference
+
+## General
+
+| Key | Action |
+|-----|--------|
+| `?` | Show this help |
+| `q` / `Q` | Quit |
+| Enter | Refresh status display |
+
+## Power
+
+| Key | Action |
+|-----|--------|
+| `P` | Power on (wake from standby) |
+| `X` | Power off (send to standby) |
+
+## Frequency
+
+| Key | Action |
+|-----|--------|
+| `→` / `←` | Frequency +/- by current tuning step |
+| `]` / `[` | Frequency +/- by current tuning step |
+| `}` / `{` | Tuning step next / prev |
+| `F` _freq_ Enter | Set frequency in Hz (e.g. `F 14200000` → 14.200.000 Hz) |
+
+Tuning steps (ICOM standard, selectable with `{`/`}`):
+
+| Step | Hz |
+|------|----|
+| 0 | 1 Hz |
+| 1 | 10 Hz |
+| 2 | 100 Hz |
+| 3 | 500 Hz |
+| 4 | 1 kHz |
+| 5 | 2.5 kHz |
+| 6 | 5 kHz |
+| 7 | 9 kHz |
+| 8 | 10 kHz |
+| 9 | 12.5 kHz |
+| 10 | 20 kHz |
+| 11 | 25 kHz |
+| 12 | 50 kHz |
+| 13 | 100 kHz |
+
+## Band
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` | Band next / prev |
+| `b` / `v` | Band next / prev |
+
+## Mode & Filter
+
+| Key | Action |
+|-----|--------|
+| `m` / `n` | Mode next / prev |
+| `f` / `d` | Filter next / prev (FIL1 / FIL2 / FIL3) |
+| `D` | Toggle data mode (off / D1 / D2 / D3) |
+
+## Audio
+
+| Key | Action |
+|-----|--------|
+| `l` | Toggle audio monitor (listen on/off) |
+| Space | Toggle TX recording |
+| `t` | Toggle tune |
+
+## TX Power
+
+| Key | Action |
+|-----|--------|
+| `+` / `-` | TX power +1% / -1% |
+| `0`–`9` | TX power 0–90% (in steps of 10%) |
+| `)` | TX power 100% |
+
+## RF Gain
+
+| Key | Action |
+|-----|--------|
+| `'` / `;` | RF gain +1% / -1% |
+| `!` `@` `#` `$` `%` `^` `&` `*` `(` | RF gain 10–90% |
+
+## Squelch & Noise Reduction
+
+| Key | Action |
+|-----|--------|
+| `"` / `:` | Squelch +/- |
+| `.` / `,` | Noise reduction level +/- |
+| `/` | Toggle noise reduction on/off |
+
+## VFO & Split
+
+| Key | Action |
+|-----|--------|
+| `o` | Toggle VFO A/B |
+| `s` | Toggle split (off → on → dup- → dup+) |
+
+## Receiver
+
+| Key | Action |
+|-----|--------|
+| `p` | Toggle preamp (off / 1 / 2) |
+| `a` | Toggle AGC (slow / mid / fast) |
+
+## Standby Mode
+
+When the radio is in standby, only these keys are active:
+
+| Key | Action |
+|-----|--------|
+| `P` | Power on |
+| `q` / `Q` | Quit |
+| `?` | Show help |
