@@ -28,8 +28,12 @@ static int      g_last_printed_mode_idx = -1;
 static int      g_last_printed_filter_idx = -1;
 static int      g_last_printed_data_mode = -1;
 
-// Timestamp of last TS set command — used to suppress bounce log for 500ms.
-static struct timespec g_ts_set_at = {0};
+// Last TS value we logged — suppress duplicate logs from transceive bounce.
+static uint32_t        g_last_logged_ts       = 0;
+// TS value we sent to the rig — 0xFF = none pending.
+static uint8_t         g_ts_value_requested   = 0xFF;
+// After confirming a TS change, ignore unsolicited packets for 800ms.
+static struct timespec g_ts_confirmed_at       = {0};
 
 static const civ_operating_mode_t civ_operating_modes[] = {
 	{"LSB",    0x00}, {"USB",    0x01}, {"AM",     0x02}, {"CW",     0x03},
@@ -116,6 +120,24 @@ static void format_freq(uint32_t freq, char* buf, size_t buf_size) {
 	format_hz(freq, buf, buf_size, 14);
 }
 
+static int find_mode_idx(uint8_t code) {
+	for (int i = 0; i < (int)CIV_OPERATING_MODES_COUNT; i++)
+		if (civ_operating_modes[i].code == code) return i;
+	return 0;
+}
+
+static int find_filter_idx(uint8_t code) {
+	for (int i = 0; i < (int)CIV_FILTERS_COUNT; i++)
+		if (civ_filters[i].code == code) return i;
+	return 0;
+}
+
+static int find_band_idx(uint32_t freq) {
+	for (int i = 0; i < (int)CIV_BANDS_COUNT - 1; i++)
+		if (freq >= civ_bands[i].freq_from && freq <= civ_bands[i].freq_to) return i;
+	return 0;
+}
+
 //
 // Freq/mode/filter log — debounced to 200ms
 //
@@ -172,19 +194,6 @@ static void flush_freqmode_log(civ_control_t* civ) {
 	if (ms < 200) return;
 	g_freqmode_pending = false;
 	do_print_freqmode(civ);
-}
-
-//
-// TS log — debounced to 500ms after last set command
-//
-
-static bool ts_in_debounce(void) {
-	if (g_ts_set_at.tv_sec == 0) return false;
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	long ms = (now.tv_sec - g_ts_set_at.tv_sec) * 1000 +
-	          (now.tv_nsec - g_ts_set_at.tv_nsec) / 1000000;
-	return ms < 500;
 }
 
 //
@@ -456,8 +465,7 @@ static int civ_control_set_ts(uint8_t ts_value) {
 	uint8_t addr = civ_addr();
 	uint8_t packet[] = {0xFE, 0xFE, addr, 0xE0, 0x10, ts_value, 0xFD};
 	init_cmd(&cmd_set_ts, "setTS", packet, sizeof(packet));
-	// Record time of set — suppress bounce log for 500ms
-	clock_gettime(CLOCK_MONOTONIC, &g_ts_set_at);
+	g_ts_value_requested = ts_value;
 	int r = send_cmd(&cmd_set_ts);
 	// Query back — rig may not broadcast TS changes via transceive
 	uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x10, 0xFD};
@@ -467,13 +475,13 @@ static int civ_control_set_ts(uint8_t ts_value) {
 }
 
 int civ_control_inc_ts(void) {
-	uint8_t val = (g_civ_control.ts_value >= 13) ? 0 : g_civ_control.ts_value + 1;
-	return civ_control_set_ts(val);
+	if (g_civ_control.ts_value >= 13) return 0;
+	return civ_control_set_ts(g_civ_control.ts_value + 1);
 }
 
 int civ_control_dec_ts(void) {
-	uint8_t val = (g_civ_control.ts_value == 0) ? 13 : g_civ_control.ts_value - 1;
-	return civ_control_set_ts(val);
+	if (g_civ_control.ts_value == 0) return 0;
+	return civ_control_set_ts(g_civ_control.ts_value - 1);
 }
 
 //
@@ -710,17 +718,53 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 					9000, 10000, 12500, 20000, 25000, 50000, 100000
 				};
 				uint8_t new_ts_value = payload[0];
-				if (new_ts_value < sizeof(ts_hz) / sizeof(ts_hz[0])) {
-					uint32_t new_ts = ts_hz[new_ts_value];
-					if (new_ts != civ->ts && !ts_in_debounce()) {
-						char old_buf[16], new_buf[16];
-						format_hz(civ->ts,  old_buf, sizeof(old_buf), 7);
-						format_hz(new_ts,   new_buf, sizeof(new_buf), 7);
-						log_print("TS step: %s Hz → %s Hz", old_buf, new_buf);
+				if (new_ts_value >= sizeof(ts_hz) / sizeof(ts_hz[0]))
+					break;
+				uint32_t new_ts = ts_hz[new_ts_value];
+
+				if (g_ts_value_requested != 0xFF) {
+					// Response to our set command
+					if (new_ts_value != g_ts_value_requested) {
+						// Rig rejected it -- restore local state, clear pending
+						g_ts_value_requested = 0xFF;
+						break;
 					}
-					civ->ts = new_ts;
+					// Confirmed -- record time, log, update state
+					g_ts_value_requested = 0xFF;
+					clock_gettime(CLOCK_MONOTONIC, &g_ts_confirmed_at);
+					if (new_ts != g_last_logged_ts) {
+						char old_buf[16], new_buf[16];
+						format_hz(g_last_logged_ts ? g_last_logged_ts : civ->ts,
+						          old_buf, sizeof(old_buf), 7);
+						format_hz(new_ts, new_buf, sizeof(new_buf), 7);
+						log_print("TS step: %s Hz -> %s Hz", old_buf, new_buf);
+						g_last_logged_ts = new_ts;
+					}
+					civ->ts       = new_ts;
+					civ->ts_value = new_ts_value;
+				} else {
+					// Unsolicited transceive broadcast.
+					// Suppress for 800ms after a confirmed change -- rig echoes old value.
+					if (g_ts_confirmed_at.tv_sec != 0) {
+						struct timespec now;
+						clock_gettime(CLOCK_MONOTONIC, &now);
+						long ms = (now.tv_sec  - g_ts_confirmed_at.tv_sec)  * 1000 +
+						          (now.tv_nsec - g_ts_confirmed_at.tv_nsec) / 1000000;
+						if (ms < 800)
+							break;
+					}
+					// Genuine change (e.g. changed on rig front panel)
+					if (new_ts != g_last_logged_ts) {
+						char old_buf[16], new_buf[16];
+						format_hz(g_last_logged_ts ? g_last_logged_ts : civ->ts,
+						          old_buf, sizeof(old_buf), 7);
+						format_hz(new_ts, new_buf, sizeof(new_buf), 7);
+						log_print("TS step: %s Hz -> %s Hz", old_buf, new_buf);
+						g_last_logged_ts = new_ts;
+					}
+					civ->ts       = new_ts;
+					civ->ts_value = new_ts_value;
 				}
-				civ->ts_value = new_ts_value;
 			}
 			break;
 
