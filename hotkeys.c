@@ -8,40 +8,44 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>
+
 extern volatile sig_atomic_t g_quit_requested;
+
 #define HOTKEY_CMD(call, errmsg) do { if ((call) != 0) log_error(errmsg); } while(0)
+
 static void print_hotkey_help(void) {
-    printf("\n"
-           "Hotkeys:\n"
-           "  ?          This help\n"
-           "  q / Q      Quit\n"
-           "  P          Power on (wake from standby)\n"
-           "  X          Power off (send to standby)\n"
-           "  l          Toggle audio monitor (listen)\n"
-           "  Space      Toggle TX recording\n"
-           "  t          Toggle tune\n"
-           "  m / n      Mode next / prev\n"
-           "  f / d      Filter next / prev\n"
-           "  D          Toggle data mode\n"
-           "  ] / [      Frequency +/- (by tuning step)\n"
-           "  \xe2\x86\x92 / \xe2\x86\x90      Frequency +/- (by tuning step)\n"
-           "  \xe2\x86\x91 / \xe2\x86\x93      Band next / prev\n"
-           "  } / {      Tuning step next / prev\n"
-           "  b / v      Band next / prev\n"
-           "  p          Toggle preamp\n"
-           "  a          Toggle AGC\n"
-           "  o          Toggle VFO A/B\n"
-           "  s          Toggle split\n"
-           "  + / -      TX power +/-\n"
-           "  0-9 )      TX power 0-100%%\n"
-           "  ' / ;      RF gain +/-\n"
-           "  !-*(       RF gain 10-90%%\n"
-           "  \" / :      Squelch +/-\n"
-           "  . / ,      Noise reduction +/-\n"
-           "  /          Toggle noise reduction\n"
-           "  F <freq> Enter  Set frequency in Hz (e.g. F 14200000)\n"
-           "  F ?            Show current frequency\n"
-           "\n");
+	printf("\n"
+	       "Hotkeys:\n"
+	       "  ?          This help\n"
+	       "  q / Q      Quit\n"
+	       "  P          Power on (wake from standby)\n"
+	       "  X          Power off (send to standby)\n"
+	       "  l          Toggle audio monitor (listen)\n"
+	       "  Space      Toggle TX recording\n"
+	       "  t          Toggle tune\n"
+	       "  m / n      Mode next / prev\n"
+	       "  f / d      Filter next / prev\n"
+	       "  D          Toggle data mode\n"
+	       "  ] / [      Frequency +/- (by tuning step)\n"
+	       "  \xe2\x86\x92 / \xe2\x86\x90      Frequency +/- (by tuning step)\n"
+	       "  \xe2\x86\x91 / \xe2\x86\x93      Band next / prev\n"
+	       "  } / {      Tuning step next / prev\n"
+	       "  > / <      Frequency +/- 1 MHz\n"
+	       "  b / v      Band next / prev\n"
+	       "  p          Toggle preamp\n"
+	       "  a          Toggle AGC\n"
+	       "  o          Toggle VFO A/B\n"
+	       "  s          Toggle split\n"
+	       "  + / -      TX power +/-\n"
+	       "  0-9 )      TX power 0-100%%\n"
+	       "  ' / ;      RF gain +/-\n"
+	       "  !-*(       RF gain 10-90%%\n"
+	       "  \" / :      Squelch +/-\n"
+	       "  . / ,      Noise reduction +/-\n"
+	       "  /          Toggle noise reduction\n"
+	       "  F <freq> Enter  Set frequency in Hz (e.g. F 14200000)\n"
+	       "  F ?            Show current frequency\n"
+	       "\n");
 }
 
 //
@@ -52,17 +56,17 @@ static char esc_buf[4] = {0};
 static int  esc_len    = 0;
 
 static void handle_escape_sequence(void) {
-    if (esc_len == 3 && esc_buf[0] == '\x1b' && esc_buf[1] == '[') {
-        switch (esc_buf[2]) {
-        case 'A': HOTKEY_CMD(civ_control_inc_band(),  "can't change band");   break; // up
-        case 'B': HOTKEY_CMD(civ_control_dec_band(),  "can't change band");   break; // down
-        case 'C': HOTKEY_CMD(civ_control_inc_freq(),  "can't increase freq"); break; // right
-        case 'D': HOTKEY_CMD(civ_control_dec_freq(),  "can't decrease freq"); break; // left
-        default: break;
-        }
-    }
-    esc_len = 0;
-    memset(esc_buf, 0, sizeof(esc_buf));
+	if (esc_len == 3 && esc_buf[0] == '\x1b' && esc_buf[1] == '[') {
+		switch (esc_buf[2]) {
+		case 'A': HOTKEY_CMD(civ_control_inc_band(),  "can't change band");   break;
+		case 'B': HOTKEY_CMD(civ_control_dec_band(),  "can't change band");   break;
+		case 'C': HOTKEY_CMD(civ_control_inc_freq(),  "can't increase freq"); break;
+		case 'D': HOTKEY_CMD(civ_control_dec_freq(),  "can't decrease freq"); break;
+		default: break;
+		}
+	}
+	esc_len = 0;
+	memset(esc_buf, 0, sizeof(esc_buf));
 }
 
 //
@@ -74,149 +78,150 @@ static int  freq_len     = 0;
 static bool freq_mode    = false;
 
 static void freq_cmd_reset(void) {
-    freq_len  = 0;
-    freq_mode = false;
-    memset(freq_buf, 0, sizeof(freq_buf));
+	freq_len  = 0;
+	freq_mode = false;
+	memset(freq_buf, 0, sizeof(freq_buf));
 }
 
 static void freq_cmd_handle(char key) {
-    if (key == '\x1b') {
-        printf("\n");
-        freq_cmd_reset();
-        return;
-    }
-    if (key == '\n' || key == '\r') {
-        printf("\n");
-        if (freq_len > 0) {
-            uint32_t freq = (uint32_t)atol(freq_buf);
-            if (freq > 0)
-                HOTKEY_CMD(civ_control_set_main_vfo_freq(freq), "can't set freq");
-            else
-                log_print("invalid frequency: %s", freq_buf);
-        }
-        freq_cmd_reset();
-        return;
-    }
-    if (key == '?' && freq_len == 0) {
-        printf("\n");
-        civ_control_print_freqmode();
-        freq_cmd_reset();
-        return;
-    }
-    if (key >= '0' && key <= '9' && freq_len < (int)sizeof(freq_buf) - 1) {
-        freq_buf[freq_len++] = key;
-        putchar(key);
-        fflush(stdout);
-    }
+	if (key == '\x1b') {
+		printf("\n");
+		freq_cmd_reset();
+		return;
+	}
+	if (key == '\n' || key == '\r') {
+		printf("\n");
+		if (freq_len > 0) {
+			uint32_t freq = (uint32_t)atol(freq_buf);
+			if (freq > 0)
+				HOTKEY_CMD(civ_control_set_main_vfo_freq(freq), "can't set freq");
+			else
+				log_print("invalid frequency: %s", freq_buf);
+		}
+		freq_cmd_reset();
+		return;
+	}
+	if (key == '?' && freq_len == 0) {
+		printf("\n");
+		civ_control_print_freqmode();
+		freq_cmd_reset();
+		return;
+	}
+	if (key >= '0' && key <= '9' && freq_len < (int)sizeof(freq_buf) - 1) {
+		freq_buf[freq_len++] = key;
+		putchar(key);
+		fflush(stdout);
+	}
+	// all other keys (space, letters, etc.) silently ignored in freq mode
 }
 
+//
+// Main hotkey dispatcher
+//
+
 void handle_hotkey(char key) {
-    log_debug("hotkey: got key 0x%02x '%c'", (uint8_t)key, key >= 32 ? key : '.');
+	log_debug("hotkey: got key 0x%02x '%c'", (uint8_t)key, key >= 32 && key < 127 ? key : '.');
 
-    // Frequency command mode — accumulate digits until Enter
-    if (freq_mode) {
-        freq_cmd_handle(key);
-        return;
-    }
+	// Frequency command mode — accumulate digits until Enter
+	if (freq_mode) {
+		freq_cmd_handle(key);
+		return;
+	}
 
-    // Accumulate escape sequences for arrow keys
-    if (esc_len > 0) {
-        esc_buf[esc_len++] = key;
-        if (esc_len == 3) {
-            handle_escape_sequence();
-        } else if (esc_len >= (int)sizeof(esc_buf)) {
-            esc_len = 0;
-            memset(esc_buf, 0, sizeof(esc_buf));
-        }
-        return;
-    }
-    if (key == '\x1b') {
-        esc_buf[0] = key;
-        esc_len = 1;
-        return;
-    }
+	// Accumulate escape sequences for arrow keys
+	if (esc_len > 0) {
+		esc_buf[esc_len++] = key;
+		if (esc_len == 3) {
+			handle_escape_sequence();
+		} else if (esc_len >= (int)sizeof(esc_buf)) {
+			esc_len = 0;
+			memset(esc_buf, 0, sizeof(esc_buf));
+		}
+		return;
+	}
 
-    // In standby-wait mode only P, q/Q and ? are meaningful.
-    if (g_civ_control.standby_wait) {
-        switch (key) {
-        case 'P':   HOTKEY_CMD(civ_control_power_on(), "can't send power-on"); return;
-        case 'q':
-        case 'Q':   g_quit_requested = 1; return;
-        case '?':   print_hotkey_help(); return;
-        default:
-            log_print("radio not powered on - only P (power on), q (quit) available");
-            return;
-        }
-    }
-    switch (key) {
-    case '?':
-        print_hotkey_help();
-        break;
-    case 'l':   audio_stream_toggle_playback();  break;
-    case ' ':   audio_stream_toggle_recording(); break;
-    case 'P':   HOTKEY_CMD(civ_control_power_on(),              "can't send power-on");  break;
-    case 'X':   HOTKEY_CMD(civ_control_power_off(),             "can't send power-off"); break;
-    case 't':   HOTKEY_CMD(civ_control_toggle_tune(),           "can't toggle tune");    break;
-    case '+':   HOTKEY_CMD(civ_control_inc_pwr(),               "can't increase power"); break;
-    case '-':   HOTKEY_CMD(civ_control_dec_pwr(),               "can't decrease power"); break;
-    case '0':   HOTKEY_CMD(civ_control_set_pwr(0),              "can't set power"); break;
-    case '1':   HOTKEY_CMD(civ_control_set_pwr(10),             "can't set power"); break;
-    case '2':   HOTKEY_CMD(civ_control_set_pwr(20),             "can't set power"); break;
-    case '3':   HOTKEY_CMD(civ_control_set_pwr(30),             "can't set power"); break;
-    case '4':   HOTKEY_CMD(civ_control_set_pwr(40),             "can't set power"); break;
-    case '5':   HOTKEY_CMD(civ_control_set_pwr(50),             "can't set power"); break;
-    case '6':   HOTKEY_CMD(civ_control_set_pwr(60),             "can't set power"); break;
-    case '7':   HOTKEY_CMD(civ_control_set_pwr(70),             "can't set power"); break;
-    case '8':   HOTKEY_CMD(civ_control_set_pwr(80),             "can't set power"); break;
-    case '9':   HOTKEY_CMD(civ_control_set_pwr(90),             "can't set power"); break;
-    case ')':   HOTKEY_CMD(civ_control_set_pwr(100),            "can't set power"); break;
-    case '!':   HOTKEY_CMD(civ_control_set_rf_gain(10),         "can't set rfgain"); break;
-    case '@':   HOTKEY_CMD(civ_control_set_rf_gain(20),         "can't set rfgain"); break;
-    case '#':   HOTKEY_CMD(civ_control_set_rf_gain(30),         "can't set rfgain"); break;
-    case '$':   HOTKEY_CMD(civ_control_set_rf_gain(40),         "can't set rfgain"); break;
-    case '%':   HOTKEY_CMD(civ_control_set_rf_gain(50),         "can't set rfgain"); break;
-    case '^':   HOTKEY_CMD(civ_control_set_rf_gain(60),         "can't set rfgain"); break;
-    case '&':   HOTKEY_CMD(civ_control_set_rf_gain(70),         "can't set rfgain"); break;
-    case '*':   HOTKEY_CMD(civ_control_set_rf_gain(80),         "can't set rfgain"); break;
-    case '(':   HOTKEY_CMD(civ_control_set_rf_gain(90),         "can't set rfgain"); break;
-    case '\'':  HOTKEY_CMD(civ_control_inc_rf_gain(),           "can't increase rf gain"); break;
-    case ';':   HOTKEY_CMD(civ_control_dec_rf_gain(),           "can't decrease rf gain"); break;
-    case '"':   HOTKEY_CMD(civ_control_inc_sql(),               "can't increase sql"); break;
-    case ':':   HOTKEY_CMD(civ_control_dec_sql(),               "can't decrease sql"); break;
-    case '.':   HOTKEY_CMD(civ_control_inc_nr(),                "can't increase nr");  break;
-    case ',':   HOTKEY_CMD(civ_control_dec_nr(),                "can't decrease nr");  break;
-    case '/':   HOTKEY_CMD(civ_control_toggle_nr(),             "can't toggle nr");    break;
-    case ']':   HOTKEY_CMD(civ_control_inc_freq(),              "can't increase freq"); break;
-    case '[':   HOTKEY_CMD(civ_control_dec_freq(),              "can't decrease freq"); break;
-    case '}':   HOTKEY_CMD(civ_control_inc_ts(),                "can't increase ts"); break;
-    case '{':   HOTKEY_CMD(civ_control_dec_ts(),                "can't decrease ts"); break;
-    case 'm':   HOTKEY_CMD(civ_control_inc_operating_mode(),    "can't change mode"); break;
-    case 'n':   HOTKEY_CMD(civ_control_dec_operating_mode(),    "can't change mode"); break;
-    case 'f':   HOTKEY_CMD(civ_control_inc_filter(),            "can't change filter");  break;
-    case 'd':   HOTKEY_CMD(civ_control_dec_filter(),            "can't change filter");  break;
-    case 'D':   HOTKEY_CMD(civ_control_toggle_data_mode(),      "can't change datamode"); break;
-    case 'b':   HOTKEY_CMD(civ_control_inc_band(),              "can't change band"); break;
-    case 'v':   HOTKEY_CMD(civ_control_dec_band(),              "can't change band"); break;
-    case 'p':   HOTKEY_CMD(civ_control_toggle_preamp(),         "can't change preamp"); break;
-    case 'a':   HOTKEY_CMD(civ_control_toggle_agc(),            "can't change agc");   break;
-    case 'o':   HOTKEY_CMD(civ_control_toggle_vfo(),            "can't change vfo");   break;
-    case 's':   HOTKEY_CMD(civ_control_toggle_split(),          "can't change split"); break;
-    case 'F':
-        freq_mode = true;
-        printf("F ");
-        fflush(stdout);
-        break;
-        if (status_log_is_realtime()) {
-            status_log_clear_internal();
-            printf("\n");
-            status_log_print();
-        }
-        break;
-    case 'q':
-    case 'Q':
-        g_quit_requested = 1;
-        break;
-    default:
-        break;
-    }
+	if (key == '\x1b') {
+		esc_buf[0] = key;
+		esc_len    = 1;
+		return;
+	}
+
+	// In standby-wait mode only P, q/Q and ? are meaningful.
+	if (g_civ_control.standby_wait) {
+		switch (key) {
+		case 'P':  HOTKEY_CMD(civ_control_power_on(), "can't send power-on"); return;
+		case 'q':
+		case 'Q':  g_quit_requested = 1; return;
+		case '?':  print_hotkey_help(); return;
+		default:
+			log_print("radio not powered on - only P (power on), q (quit) available");
+			return;
+		}
+	}
+
+	switch (key) {
+	case '?':  print_hotkey_help(); break;
+	case 'l':  audio_stream_toggle_playback();  break;
+	case ' ':  audio_stream_toggle_recording(); break;
+	case 'P':  HOTKEY_CMD(civ_control_power_on(),           "can't send power-on");  break;
+	case 'X':  HOTKEY_CMD(civ_control_power_off(),          "can't send power-off"); break;
+	case 't':  HOTKEY_CMD(civ_control_toggle_tune(),        "can't toggle tune");    break;
+	case '+':  HOTKEY_CMD(civ_control_inc_pwr(),            "can't increase power"); break;
+	case '-':  HOTKEY_CMD(civ_control_dec_pwr(),            "can't decrease power"); break;
+	case '0':  HOTKEY_CMD(civ_control_set_pwr(0),           "can't set power"); break;
+	case '1':  HOTKEY_CMD(civ_control_set_pwr(10),          "can't set power"); break;
+	case '2':  HOTKEY_CMD(civ_control_set_pwr(20),          "can't set power"); break;
+	case '3':  HOTKEY_CMD(civ_control_set_pwr(30),          "can't set power"); break;
+	case '4':  HOTKEY_CMD(civ_control_set_pwr(40),          "can't set power"); break;
+	case '5':  HOTKEY_CMD(civ_control_set_pwr(50),          "can't set power"); break;
+	case '6':  HOTKEY_CMD(civ_control_set_pwr(60),          "can't set power"); break;
+	case '7':  HOTKEY_CMD(civ_control_set_pwr(70),          "can't set power"); break;
+	case '8':  HOTKEY_CMD(civ_control_set_pwr(80),          "can't set power"); break;
+	case '9':  HOTKEY_CMD(civ_control_set_pwr(90),          "can't set power"); break;
+	case ')':  HOTKEY_CMD(civ_control_set_pwr(100),         "can't set power"); break;
+	case '!':  HOTKEY_CMD(civ_control_set_rf_gain(10),      "can't set rfgain"); break;
+	case '@':  HOTKEY_CMD(civ_control_set_rf_gain(20),      "can't set rfgain"); break;
+	case '#':  HOTKEY_CMD(civ_control_set_rf_gain(30),      "can't set rfgain"); break;
+	case '$':  HOTKEY_CMD(civ_control_set_rf_gain(40),      "can't set rfgain"); break;
+	case '%':  HOTKEY_CMD(civ_control_set_rf_gain(50),      "can't set rfgain"); break;
+	case '^':  HOTKEY_CMD(civ_control_set_rf_gain(60),      "can't set rfgain"); break;
+	case '&':  HOTKEY_CMD(civ_control_set_rf_gain(70),      "can't set rfgain"); break;
+	case '*':  HOTKEY_CMD(civ_control_set_rf_gain(80),      "can't set rfgain"); break;
+	case '(':  HOTKEY_CMD(civ_control_set_rf_gain(90),      "can't set rfgain"); break;
+	case '\'': HOTKEY_CMD(civ_control_inc_rf_gain(),        "can't increase rf gain"); break;
+	case ';':  HOTKEY_CMD(civ_control_dec_rf_gain(),        "can't decrease rf gain"); break;
+	case '"':  HOTKEY_CMD(civ_control_inc_sql(),            "can't increase sql"); break;
+	case ':':  HOTKEY_CMD(civ_control_dec_sql(),            "can't decrease sql"); break;
+	case '.':  HOTKEY_CMD(civ_control_inc_nr(),             "can't increase nr");  break;
+	case ',':  HOTKEY_CMD(civ_control_dec_nr(),             "can't decrease nr");  break;
+	case '/':  HOTKEY_CMD(civ_control_toggle_nr(),          "can't toggle nr");    break;
+	case ']':  HOTKEY_CMD(civ_control_inc_freq(),           "can't increase freq"); break;
+	case '[':  HOTKEY_CMD(civ_control_dec_freq(),           "can't decrease freq"); break;
+	case '>':  HOTKEY_CMD(civ_control_inc_freq_mhz(),       "can't increase freq"); break;
+	case '<':  HOTKEY_CMD(civ_control_dec_freq_mhz(),       "can't decrease freq"); break;
+	case '}':  HOTKEY_CMD(civ_control_inc_ts(),             "can't increase ts"); break;
+	case '{':  HOTKEY_CMD(civ_control_dec_ts(),             "can't decrease ts"); break;
+	case 'm':  HOTKEY_CMD(civ_control_inc_operating_mode(), "can't change mode"); break;
+	case 'n':  HOTKEY_CMD(civ_control_dec_operating_mode(), "can't change mode"); break;
+	case 'f':  HOTKEY_CMD(civ_control_inc_filter(),         "can't change filter"); break;
+	case 'd':  HOTKEY_CMD(civ_control_dec_filter(),         "can't change filter"); break;
+	case 'D':  HOTKEY_CMD(civ_control_toggle_data_mode(),   "can't change datamode"); break;
+	case 'b':  HOTKEY_CMD(civ_control_inc_band(),           "can't change band"); break;
+	case 'v':  HOTKEY_CMD(civ_control_dec_band(),           "can't change band"); break;
+	case 'p':  HOTKEY_CMD(civ_control_toggle_preamp(),      "can't change preamp"); break;
+	case 'a':  HOTKEY_CMD(civ_control_toggle_agc(),         "can't change agc");   break;
+	case 'o':  HOTKEY_CMD(civ_control_toggle_vfo(),         "can't change vfo");   break;
+	case 's':  HOTKEY_CMD(civ_control_toggle_split(),       "can't change split"); break;
+	case 'F':
+		freq_mode = true;
+		printf("F ");
+		fflush(stdout);
+		break;
+	case 'q':
+	case 'Q':
+		g_quit_requested = 1;
+		break;
+	default:
+		break;
+	}
 }
