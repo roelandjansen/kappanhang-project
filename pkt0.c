@@ -162,19 +162,21 @@ int pkt0_handle(pkt0_t* pkt, stream_common_t* sc, const uint8_t* data, size_t le
 //
 
 int pkt0_send_tracked_packet(pkt0_t* pkt, stream_common_t* sc, uint8_t* data, size_t len) {
+    // Only hold mutex long enough to assign seq number and buffer the packet.
+    // The actual send happens outside the mutex so it can't block the pkt0 loop.
     pthread_mutex_lock(&pkt->mutex);
     data[6] = pkt->send_seq & 0xff;
     data[7] = (pkt->send_seq >> 8) & 0xff;
     tx_seq_buf_add(&pkt->tx_seq_buf, pkt->send_seq, data, len);
-    int result = stream_common_send_raw(sc, data, len);
     pkt->send_seq++;
-    if (!pkt0_is_idle_pkt0(data, len)) {
+    bool is_idle = pkt0_is_idle_pkt0(data, len);
+    if (!is_idle) {
         pkt->last_tracked_sent_at = time(NULL);
         pkt->interval_reset_requested = true;
         pthread_cond_signal(&pkt->cond);
     }
     pthread_mutex_unlock(&pkt->mutex);
-    return result;
+    return stream_common_send_raw(sc, data, len);
 }
 
 //
