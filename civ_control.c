@@ -28,8 +28,8 @@ static int      g_last_printed_mode_idx = -1;
 static int      g_last_printed_filter_idx = -1;
 static int      g_last_printed_data_mode = -1;
 
-// Last TS value we logged — suppress duplicate logs from transceive bounce.
-static uint32_t        g_last_logged_ts       = 0;
+// Last TS value we logged — UINT32_MAX means not yet known (suppress first log).
+static uint32_t        g_last_logged_ts       = UINT32_MAX;
 // TS value we sent to the rig — 0xFF = none pending.
 static uint8_t         g_ts_value_requested   = 0xFF;
 // After confirming a TS change, ignore unsolicited packets for 800ms.
@@ -747,14 +747,13 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 					// Confirmed -- record time, log, update state
 					g_ts_value_requested = 0xFF;
 					clock_gettime(CLOCK_MONOTONIC, &g_ts_confirmed_at);
-					if (new_ts != g_last_logged_ts) {
+					if (new_ts != g_last_logged_ts && g_last_logged_ts != UINT32_MAX) {
 						char old_buf[16], new_buf[16];
-						format_hz(g_last_logged_ts ? g_last_logged_ts : civ->ts,
-						          old_buf, sizeof(old_buf), 7);
-						format_hz(new_ts, new_buf, sizeof(new_buf), 7);
+						format_hz(civ->ts, old_buf, sizeof(old_buf), 7);
+						format_hz(new_ts,  new_buf, sizeof(new_buf), 7);
 						log_print("TS step: %s Hz -> %s Hz", old_buf, new_buf);
-						g_last_logged_ts = new_ts;
 					}
+					g_last_logged_ts = new_ts;
 					civ->ts       = new_ts;
 					civ->ts_value = new_ts_value;
 				} else {
@@ -769,14 +768,13 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 							break;
 					}
 					// Genuine change (e.g. changed on rig front panel)
-					if (new_ts != g_last_logged_ts) {
+					if (new_ts != g_last_logged_ts && g_last_logged_ts != UINT32_MAX) {
 						char old_buf[16], new_buf[16];
-						format_hz(g_last_logged_ts ? g_last_logged_ts : civ->ts,
-						          old_buf, sizeof(old_buf), 7);
-						format_hz(new_ts, new_buf, sizeof(new_buf), 7);
+						format_hz(civ->ts, old_buf, sizeof(old_buf), 7);
+						format_hz(new_ts,  new_buf, sizeof(new_buf), 7);
 						log_print("TS step: %s Hz -> %s Hz", old_buf, new_buf);
-						g_last_logged_ts = new_ts;
 					}
+					g_last_logged_ts = new_ts;
 					civ->ts       = new_ts;
 					civ->ts_value = new_ts_value;
 				}
