@@ -1,5 +1,5 @@
 CC      = gcc
-CFLAGS  = -Wall -Wextra -Wformat=2 -Wmissing-prototypes \
+CFLAGS  = -Wall -Wextra -Wformat=2 -Wmissing-prototypes -Wunused-variable \
           -std=c11 -pthread -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -g -O2
 LDFLAGS = -pthread -lm -lpulse-simple -lpulse
 
