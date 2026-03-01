@@ -240,6 +240,9 @@ void serial_stream_deinit(void) {
     s->stop_requested = true;
     if (s->thread)
         pthread_join(s->thread, NULL);
+    // NULL out pkt0 before stopping civ_control — the keyboard thread may still
+    // be calling send_cmd, and send_cmd guards on pkt0 != NULL.
+    s->common.pkt0 = NULL;
     civ_control_deinit();
     stream_common_deinit(&s->common);
     s->running = false;

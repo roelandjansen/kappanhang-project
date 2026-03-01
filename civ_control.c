@@ -173,6 +173,11 @@ static int send_cmd(civ_cmd_t* cmd) {
     civ_control_t* civ = &g_civ_control;
     log_debug("send_cmd: %s stream=%p", cmd->name, (void*)civ->stream);
     if (!civ->stream) return -1;
+    // Guard against sending after serial stream has been torn down
+    if (!civ->stream->common.pkt0) {
+        log_debug("send_cmd: %s dropped — serial stream not ready", cmd->name);
+        return -1;
+    }
     cmd->pending = true;
     cmd->sent_at = time(NULL);
     return serial_stream_send(civ->stream, cmd->cmd, cmd->cmd_len);

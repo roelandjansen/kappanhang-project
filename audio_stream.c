@@ -168,6 +168,7 @@ static void* audio_stream_loop(void* arg) {
             if (g_civ_control.power_off_sent) {
                 // Expected — rig went to standby, audio stopped normally.
                 log_print("audio stream stopped after power-off (expected)");
+                g_civ_control.power_off_sent = false;
                 g_civ_control.standby_wait = true;
                 g_civ_control.radio_address = 0;  // reset so auto-detect fires on wake
                 log_print("press P to power on, q to quit");
