@@ -39,6 +39,6 @@ uninstall:
 	@echo "Removed $(INSTALL_DIR)/$(TARGET)"
 
 dist:
-	tar zcvf $(TARBALL) *.c *.h LICENSE Makefile
+	tar zcvf $(TARBALL) *.c *.h LICENSE Makefile doc/*
 clean:
 	rm -f $(OBJECTS) $(DEPS) $(TARGET) $(TARBALL)

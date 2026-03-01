@@ -8,7 +8,6 @@
 
 typedef struct serial_stream serial_stream_t;
 
-#define CIV_TS_MAX                 19        // highest TS index to probe (0-13 standard, 14-19 extended)
 #define COMMAND_RETRY_TIMEOUT_MS   500
 #define PTT_TIMEOUT_SEC            (3 * 60)
 #define TUNE_TIMEOUT_SEC           30
@@ -81,7 +80,6 @@ typedef struct civ_control {
     // Tuning step
     //
     uint8_t  ts_value;
-    uint8_t  ts_value_requested;  // 0xFF = no pending request
     uint32_t ts;
 
     //
@@ -200,6 +198,8 @@ int civ_control_set_main_vfo_freq(uint32_t freq);
 int civ_control_set_sub_vfo_freq(uint32_t freq);
 int civ_control_inc_freq(void);
 int civ_control_dec_freq(void);
+int civ_control_inc_freq_mhz(void);
+int civ_control_dec_freq_mhz(void);
 
 //
 // Tuning step

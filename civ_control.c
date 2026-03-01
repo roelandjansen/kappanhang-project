@@ -111,11 +111,7 @@ static void format_freq(uint32_t freq, char* buf, size_t buf_size) {
     snprintf(buf, buf_size, "%14s", dotted);
 }
 
-static void do_print_freqmode(const civ_control_t* civ);
-
-void civ_control_print_freqmode(void) {
-    do_print_freqmode(&g_civ_control);
-}
+static void do_print_freqmode(const civ_control_t* civ) {
     if (civ->freq == g_last_printed_freq &&
         civ->operating_mode_idx == g_last_printed_mode_idx &&
         civ->filter_idx == g_last_printed_filter_idx &&
@@ -132,11 +128,17 @@ void civ_control_print_freqmode(void) {
         snprintf(filter_str, sizeof(filter_str), "DATA %d", civ->data_mode & 0x0f);
     else
         snprintf(filter_str, sizeof(filter_str), "FIL  %d",
-            civ_filters[civ->filter_idx].code);  // code is 1/2/3
+            civ_filters[civ->filter_idx].code);
     log_print("freq: %s Hz  mode: %-6s  filter: %s",
         freq_str,
         civ_operating_modes[civ->operating_mode_idx].name,
         filter_str);
+}
+
+void civ_control_print_freqmode(void) {
+    // Force print regardless of last-printed cache — reset cache first
+    g_last_printed_freq = 0;
+    do_print_freqmode(&g_civ_control);
 }
 
 // Schedule a freq/mode/filter log. Any further changes within 200ms will
@@ -366,9 +368,20 @@ int civ_control_inc_freq(void) {
     if (g_civ_control.freq == 0) { log_error("freq not yet known, ignoring"); return -1; }
     return civ_control_set_main_vfo_freq(g_civ_control.freq + g_civ_control.ts);
 }
+
 int civ_control_dec_freq(void) {
     if (g_civ_control.freq == 0) { log_error("freq not yet known, ignoring"); return -1; }
     return civ_control_set_main_vfo_freq(g_civ_control.freq - g_civ_control.ts);
+}
+
+int civ_control_inc_freq_mhz(void) {
+    if (g_civ_control.freq == 0) { log_error("freq not yet known, ignoring"); return -1; }
+    return civ_control_set_main_vfo_freq(g_civ_control.freq + 1000000);
+}
+
+int civ_control_dec_freq_mhz(void) {
+    if (g_civ_control.freq == 0) { log_error("freq not yet known, ignoring"); return -1; }
+    return civ_control_set_main_vfo_freq(g_civ_control.freq - 1000000);
 }
 static int civ_control_set_operating_mode_and_filter(uint8_t mode_code, uint8_t filter_code) {
     uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x06, mode_code, filter_code, 0xFD};
@@ -445,10 +458,8 @@ static int civ_control_set_ts(uint8_t ts_value) {
     uint8_t addr = civ_addr();
     uint8_t packet[] = {0xFE, 0xFE, addr, 0xE0, 0x10, ts_value, 0xFD};
     init_cmd(&cmd_set_ts, "setTS", packet, sizeof(packet));
-    g_civ_control.ts_value_requested = ts_value;
     int r = send_cmd(&cmd_set_ts);
-    // Query back — rig may not broadcast TS changes via transceive.
-    // Response lets us detect if the rig rejected the value (NAK or no change).
+    // Query back — rig may not broadcast TS changes via transceive
     uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x10, 0xFD};
     init_cmd(&cmd_query, "queryTS", q, sizeof(q));
     send_cmd(&cmd_query);
@@ -456,14 +467,13 @@ static int civ_control_set_ts(uint8_t ts_value) {
 }
 
 int civ_control_inc_ts(void) {
-    uint8_t next = g_civ_control.ts_value + 1;
-    if (next > CIV_TS_MAX) next = 0;
-    return civ_control_set_ts(next);
+    uint8_t val = (g_civ_control.ts_value >= 13) ? 0 : g_civ_control.ts_value + 1;
+    return civ_control_set_ts(val);
 }
 
 int civ_control_dec_ts(void) {
-    uint8_t prev = (g_civ_control.ts_value == 0) ? CIV_TS_MAX : g_civ_control.ts_value - 1;
-    return civ_control_set_ts(prev);
+    uint8_t val = (g_civ_control.ts_value == 0) ? 13 : g_civ_control.ts_value - 1;
+    return civ_control_set_ts(val);
 }
 int civ_control_set_vfo(uint8_t vfo) {
     uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x07, vfo, 0xFD};
@@ -593,32 +603,9 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
             if (payload_len >= 1) {
                 static const uint32_t ts_hz[] = {
                     1, 10, 100, 500, 1000, 2500, 5000,
-                    9000, 10000, 12500, 20000, 25000, 50000, 100000,
-                    // Extended steps — probed, not all rigs support these
-                    200000, 500000, 1000000, 2500000, 5000000, 10000000
+                    9000, 10000, 12500, 20000, 25000, 50000, 100000
                 };
                 uint8_t new_ts_value = payload[0];
-                // Rig rejected our requested value — it returned the old one.
-                // Skip over it and try the next step in the same direction.
-                if (civ->ts_value_requested != 0xFF &&
-                    new_ts_value != civ->ts_value_requested) {
-                    log_debug("civ: TS %u rejected by rig, skipping", civ->ts_value_requested);
-                    uint8_t skip;
-                    if (civ->ts_value_requested > new_ts_value) {
-                        // Was going up — try next higher
-                        skip = civ->ts_value_requested + 1;
-                        if (skip > CIV_TS_MAX) skip = 0;
-                    } else {
-                        // Was going down — try next lower
-                        skip = (civ->ts_value_requested == 0) ? CIV_TS_MAX : civ->ts_value_requested - 1;
-                    }
-                    civ->ts_value_requested = 0xFF;  // clear before retry
-                    pthread_mutex_unlock(&civ->mutex);
-                    civ_control_set_ts(skip);
-                    pthread_mutex_lock(&civ->mutex);
-                    break;
-                }
-                civ->ts_value_requested = 0xFF;  // clear — response matched
                 if (new_ts_value < sizeof(ts_hz) / sizeof(ts_hz[0])) {
                     uint32_t new_ts = ts_hz[new_ts_value];
                     if (new_ts != civ->ts)
@@ -779,7 +766,6 @@ int civ_control_init(serial_stream_t* stream) {
     memset(civ, 0, sizeof(civ_control_t));
     civ->stream = stream;
     civ->ts = 1000;
-    civ->ts_value_requested = 0xFF;
     pthread_mutex_init(&civ->mutex, NULL);
     civ->stop_requested = false;
     civ->running = true;
