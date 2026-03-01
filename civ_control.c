@@ -253,6 +253,14 @@ static void civ_control_query_state(void) {
 	uint8_t q_ts[] = {0xFE, 0xFE, addr, 0xE0, 0x10, 0xFD};
 	init_cmd(&cmd_query, "queryTS", q_ts, sizeof(q_ts));
 	send_cmd(&cmd_query);
+
+	uint8_t q_nr_en[] = {0xFE, 0xFE, addr, 0xE0, 0x16, 0x40, 0xFD};
+	init_cmd(&cmd_query, "queryNREnabled", q_nr_en, sizeof(q_nr_en));
+	send_cmd(&cmd_query);
+
+	uint8_t q_nr[] = {0xFE, 0xFE, addr, 0xE0, 0x14, 0x06, 0xFD};
+	init_cmd(&cmd_query, "queryNR", q_nr, sizeof(q_nr));
+	send_cmd(&cmd_query);
 }
 
 static void query_on_mode_change(void) {
@@ -388,8 +396,6 @@ int civ_control_dec_sql(void) {
 //
 
 static int civ_control_set_nr(int percent) {
-	civ_control_t* civ = &g_civ_control;
-	if (!civ->nr_enabled) civ_control_toggle_nr();
 	uint16_t v = (uint16_t)(0x0255 * (percent / 100.0));
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x14, 0x06,
 	                    (uint8_t)(v >> 8), (uint8_t)(v & 0xFF), 0xFD};
@@ -398,12 +404,20 @@ static int civ_control_set_nr(int percent) {
 }
 
 int civ_control_inc_nr(void) {
-	if (g_civ_control.nr_percent < 100) return civ_control_set_nr(g_civ_control.nr_percent + 1);
+	civ_control_t* civ = &g_civ_control;
+	// Enable NR on first increment if not already on
+	if (!civ->nr_enabled) civ_control_toggle_nr();
+	int pct = civ->nr_percent ? civ->nr_percent : 0;
+	if (pct < 100) return civ_control_set_nr(pct + 1);
 	return 0;
 }
 
 int civ_control_dec_nr(void) {
-	if (g_civ_control.nr_percent > 0) return civ_control_set_nr(g_civ_control.nr_percent - 1);
+	civ_control_t* civ = &g_civ_control;
+	if (!civ->nr_enabled) return 0;
+	// If level unknown (0), assume 50 and step down from there
+	int pct = civ->nr_percent ? civ->nr_percent : 50;
+	if (pct > 0) return civ_control_set_nr(pct - 1);
 	return 0;
 }
 
