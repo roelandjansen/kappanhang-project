@@ -145,6 +145,7 @@ extern civ_control_t g_civ_control;
 int  civ_control_init(serial_stream_t* stream);
 void civ_control_deinit(void);
 bool civ_control_decode(const uint8_t* data, size_t len);
+void civ_control_print_freqmode(void);
 
 //
 // Power on/off (CI-V 0x18)

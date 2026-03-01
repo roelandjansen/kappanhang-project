@@ -107,11 +107,15 @@ static void format_freq(uint32_t freq, char* buf, size_t buf_size) {
         dotted[out++] = tmp[i];
     }
     dotted[out] = '\0';
-    // Right-align in 10 characters
-    snprintf(buf, buf_size, "%10s", dotted);
+    // Right-align in 14 characters (fits up to 10 GHz: "10.000.000.000")
+    snprintf(buf, buf_size, "%14s", dotted);
 }
 
-static void do_print_freqmode(const civ_control_t* civ) {
+static void do_print_freqmode(const civ_control_t* civ);
+
+void civ_control_print_freqmode(void) {
+    do_print_freqmode(&g_civ_control);
+}
     if (civ->freq == g_last_printed_freq &&
         civ->operating_mode_idx == g_last_printed_mode_idx &&
         civ->filter_idx == g_last_printed_filter_idx &&

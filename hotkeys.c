@@ -40,6 +40,7 @@ static void print_hotkey_help(void) {
            "  . / ,      Noise reduction +/-\n"
            "  /          Toggle noise reduction\n"
            "  F <freq> Enter  Set frequency in Hz (e.g. F 14200000)\n"
+           "  F ?            Show current frequency\n"
            "\n");
 }
 
@@ -93,6 +94,12 @@ static void freq_cmd_handle(char key) {
             else
                 log_print("invalid frequency: %s", freq_buf);
         }
+        freq_cmd_reset();
+        return;
+    }
+    if (key == '?' && freq_len == 0) {
+        printf("\n");
+        civ_control_print_freqmode();
         freq_cmd_reset();
         return;
     }
