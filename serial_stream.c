@@ -1,5 +1,6 @@
 #include "args.h"
 #include "serial_stream.h"
+#include "civ_control.h"
 #include "serial_port.h"
 #include "serial_tcp_server.h"
 #include "pkt0.h"
@@ -15,6 +16,10 @@ extern void civ_control_deinit(void);
 extern bool civ_control_decode(const uint8_t* data, size_t len);
 // Send serial data packet
 int serial_stream_send(serial_stream_t* s, const uint8_t* data, size_t len) {
+    if (g_civ_control.power_off_sent) {
+        log_debug("serial tx: rig powered off, dropping command");
+        return 0;
+    }
     if (len > MAX_SERIAL_FRAME_LENGTH) {
         log_error("serial tx: payload too large (%zu > %d)", len, MAX_SERIAL_FRAME_LENGTH);
         return -1;

@@ -289,6 +289,7 @@ int civ_control_power_on(void) {
 	init_cmd(&cmd_set_power, "powerOn", packet, sizeof(packet));
 	log_print("CI-V: sending power-on to %s (0x%02x)", name, civ_addr());
 	civ->power_on_pending = true;
+	civ->power_off_sent   = false;
 	civ->freq = 0;
 	return send_cmd(&cmd_set_power);
 }
