@@ -316,6 +316,11 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
 					strncpy(s->device_name, (const char*)&data[64], sizeof(s->device_name) - 1);
 					control_stream_send_144_reply(s, data);
 
+				} else if (data[96] == 0 && s->serial_and_audio_stream_opened) {
+					// Session revoked by admin — we've been kicked
+					log_print("session revoked by server (kicked by admin)");
+					return ERR_NETWORK;
+
 				} else if (data[96] == 1 && !s->serial_and_audio_stream_opened) {
 					// Session granted — log controlling client and start streams
 					memset(s->device_name, 0, sizeof(s->device_name));
