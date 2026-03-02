@@ -175,8 +175,12 @@ void civ_control_print_freqmode(void) {
 	do_print_freqmode(&g_civ_control);
 }
 
+static bool waiting_for_full_state(const civ_control_t* civ) {
+	return civ->waiting_freq || civ->waiting_mode || civ->waiting_data;
+}
+
 static void log_freqmode(const civ_control_t* civ) {
-	if (civ->waiting_for_full_state) return;
+	if (waiting_for_full_state(civ)) return;
 	if (civ->freq == 0) return;
 	g_pending_freq       = civ->freq;
 	g_pending_mode_idx   = civ->operating_mode_idx;
@@ -231,7 +235,9 @@ static uint8_t civ_addr(void) {
 //
 
 static void civ_control_query_state(void) {
-	g_civ_control.waiting_for_full_state = true;
+	g_civ_control.waiting_freq = true;
+	g_civ_control.waiting_mode = true;
+	g_civ_control.waiting_data = true;
 	uint8_t addr = civ_addr();
 
 	uint8_t q_freq[] = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
@@ -678,6 +684,8 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				uint32_t new_freq = decode_freq_data(payload, 5);
 				civ->band_idx = find_band_idx(new_freq);
 				civ->last_vfo_freq_received_at = time(NULL);
+				if (cmd == 0x03)
+					civ->waiting_freq = false;
 				if (new_freq > 0 && new_freq != civ->freq) {
 					civ->freq = new_freq;
 					log_freqmode(civ);
@@ -697,18 +705,16 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 			if (payload_len >= 1) {
 				int new_mode_idx   = find_mode_idx(payload[0]);
 				int new_filter_idx = civ->filter_idx;
-				if (payload_len >= 2)
-					new_filter_idx = find_filter_idx(payload[1]);
-				else if (payload[1] != 0x00)
+				if (payload_len >= 2 && payload[1] != 0x00)
 					new_filter_idx = find_filter_idx(payload[1]);
 				bool changed = (new_mode_idx != civ->operating_mode_idx ||
 				                new_filter_idx != civ->filter_idx);
 				civ->operating_mode_idx = new_mode_idx;
 				civ->filter_idx         = new_filter_idx;
 				if (cmd == 0x04 || cmd == 0x06)
-					civ->waiting_for_full_state = false;
+					civ->waiting_mode = false;
 				if (cmd == 0x01)
-					if (!civ->waiting_for_full_state)
+					if (!waiting_for_full_state(civ))
 						query_on_mode_change();
 				if (changed && civ->freq > 0)
 					log_freqmode(civ);
@@ -816,10 +822,13 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 
 		case 0x1A:
 			if (payload_len >= 2 && payload[0] == 0x06) {
-				int new_data_mode           = payload[1] & 0x0f;
-				civ->waiting_for_full_state = false;
+				int new_data_mode  = payload[1] & 0x0f;
+				civ->waiting_data  = false;
 				if (new_data_mode != civ->data_mode) {
 					civ->data_mode = new_data_mode;
+					log_freqmode(civ);
+				} else if (!waiting_for_full_state(civ)) {
+					// All three replies received — log the settled state.
 					log_freqmode(civ);
 				}
 			} else {

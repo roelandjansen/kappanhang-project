@@ -125,9 +125,11 @@ typedef struct civ_control {
     // on the network but not powered on. Only P and q are accepted in this state.
     bool standby_wait;
 
-    // Set by query_state() — suppresses logging until both freq AND mode have
-    // arrived, preventing the stutter of freq logged with stale mode.
-    bool waiting_for_full_state;
+    // Set by query_state() — each flag is cleared when the corresponding query
+    // reply arrives.  Logging is suppressed until all three are cleared.
+    bool waiting_freq;
+    bool waiting_mode;
+    bool waiting_data;
 
     // Set after power-on, cleared when freq is known (rig has finished booting)
     bool power_on_pending;
