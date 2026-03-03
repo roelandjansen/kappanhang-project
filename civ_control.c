@@ -465,7 +465,10 @@ int civ_control_toggle_nr(void) {
 int civ_control_set_main_vfo_freq(uint32_t freq) {
 	uint8_t bcd[5];
 	encode_freq_data(freq, bcd);
-	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x25, 0x00,
+	// Use 0x05 (set operating frequency) — supported by all ICOM rigs including
+	// IC-7851. The extended 0x25 command is IC-9700 specific and silently ignored
+	// by older rigs.
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x05,
 	                    bcd[0], bcd[1], bcd[2], bcd[3], bcd[4], 0xFD};
 	init_cmd(&cmd_set_main_freq, "setMainFreq", packet, sizeof(packet));
 	// Optimistic update so inc_freq/dec_freq guards don't block on the next keypress
