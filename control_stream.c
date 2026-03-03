@@ -314,6 +314,7 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
 					s->got_auth_id = true;
 					memset(s->device_name, 0, sizeof(s->device_name));
 					strncpy(s->device_name, (const char*)&data[64], sizeof(s->device_name) - 1);
+					sanitize_device_name(s->device_name);
 					control_stream_send_144_reply(s, data);
 
 				} else if (data[96] == 0 && s->serial_and_audio_stream_opened) {
@@ -325,6 +326,7 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
 					// Session granted — log controlling client and start streams
 					memset(s->device_name, 0, sizeof(s->device_name));
 					strncpy(s->device_name, (const char*)&data[64], sizeof(s->device_name) - 1);
+					sanitize_device_name(s->device_name);
 					log_print("got serial and audio request success, device name: %s", s->device_name);
 					log_controlling_client(data, 144);
 					int err = control_stream_init_audio(s, s->device_name);

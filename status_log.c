@@ -48,7 +48,6 @@ typedef struct {
     
     char preamp[32];
     char agc[32];
-    char vd[32];
     char tx_power[32];
     char rf_gain[32];
     char sql[32];
@@ -329,14 +328,6 @@ void status_log_report_nr_enabled(bool enabled) {
     pthread_mutex_unlock(&g_status_log.mutex);
 }
 
-void status_log_report_vd(double voltage) {
-    pthread_mutex_lock(&g_status_log.mutex);
-    if (g_status_log.data) {
-        snprintf(g_status_log.data->vd, sizeof(g_status_log.data->vd), "%.1fV", voltage);
-    }
-    pthread_mutex_unlock(&g_status_log.mutex);
-}
-
 void status_log_report_s(const char* s_value) {
     pthread_mutex_lock(&g_status_log.mutex);
     if (g_status_log.data) {
@@ -476,7 +467,7 @@ static void status_log_update(void) {
         strcat(line1_tmp, d->sql);
     }
     
-    // Build line 2: state + frequency + ts + mode + split + vd + tx power + swr
+    // Build line 2: state + frequency + ts + mode + split + tx power + swr
     char line2_tmp[256] = {0};
     char state_str[64] = {0};
     
@@ -544,12 +535,6 @@ static void status_log_update(void) {
                      d->sub_mode, d->sub_data_mode, d->sub_filter);
             strcat(line2_tmp, split_info);
         }
-    }
-    
-    // VD (voltage)
-    if (d->vd[0]) {
-        strcat(line2_tmp, " ");
-        strcat(line2_tmp, d->vd);
     }
     
     // TX power

@@ -13,9 +13,51 @@
 #include <pulse/error.h>
 #include <time.h>
 #include <stdio.h>
+#include <sys/wait.h>
+#include <fcntl.h>
 #define AUDIO_CHANNELS     1
 extern void report_error(const char* error_msg, bool need_wait);
 audio_stream_t g_audio_stream = {0};
+// Check if a PulseAudio sink with the given name exists.
+// Uses fork/execvp so the device_name is never interpolated into a shell command.
+static bool pulse_sink_exists(const char* device_name) {
+	if (!device_name || !device_name[0]) return false;
+
+	int pipefd[2];
+	if (pipe(pipefd) != 0) return false;
+
+	pid_t pid = fork();
+	if (pid < 0) {
+		close(pipefd[0]);
+		close(pipefd[1]);
+		return false;
+	}
+
+	if (pid == 0) {
+		// Child: redirect stdout/stderr to /dev/null, pipe exit status via exit code
+		close(pipefd[0]);
+		int devnull = open("/dev/null", O_WRONLY);
+		if (devnull >= 0) {
+			dup2(devnull, STDOUT_FILENO);
+			dup2(devnull, STDERR_FILENO);
+			close(devnull);
+		}
+		close(pipefd[1]);
+		// pactl list sinks short | grep -qF <name>
+		// Run via sh so we can pipe, but device_name is a separate argv — not shell-expanded
+		execlp("sh", "sh", "-c", "pactl list sinks short | grep -qF \"$1\"",
+		       "--", device_name, (char*)NULL);
+		_exit(127);
+	}
+
+	// Parent
+	close(pipefd[0]);
+	close(pipefd[1]);
+	int status = 0;
+	waitpid(pid, &status, 0);
+	return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
 // Open a PulseAudio playback stream — caller must hold pa_mutex
 static pa_simple* audio_pa_open(const char* device_name) {
     pa_sample_spec ss = {
@@ -29,10 +71,7 @@ static pa_simple* audio_pa_open(const char* device_name) {
     // to pa_simple_new can trigger an internal assertion in libpulse.
     const char* use_device = NULL;  // NULL = default
     if (device_name) {
-        char cmd[256];
-        snprintf(cmd, sizeof(cmd),
-            "pactl list sinks short 2>/dev/null | grep -qF '%s'", device_name);
-        if (system(cmd) == 0) {
+        if (pulse_sink_exists(device_name)) {
             use_device = device_name;
         } else {
             log_print("PulseAudio sink '%s' not found, using default device", device_name);

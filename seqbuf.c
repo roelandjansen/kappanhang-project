@@ -45,8 +45,11 @@ seq_compare_result_t seq_buf_compare_seq(seq_buf_t* buf, seq_num_t seq, seq_num_
 // Add entry to front of list — caller must hold mutex
 static void seq_buf_add_to_front(seq_buf_t* buf, seq_num_t seq, const uint8_t* data, size_t len) {
     if (buf->entries_count >= buf->entries_capacity) {
-        buf->entries_capacity = buf->entries_capacity ? buf->entries_capacity * 2 : 16;
-        buf->entries = realloc(buf->entries, buf->entries_capacity * sizeof(seq_buf_entry_t));
+        size_t new_cap = buf->entries_capacity ? buf->entries_capacity * 2 : 16;
+        seq_buf_entry_t* tmp = realloc(buf->entries, new_cap * sizeof(seq_buf_entry_t));
+        if (!tmp) return;
+        buf->entries = tmp;
+        buf->entries_capacity = new_cap;
     }
     memmove(&buf->entries[1], &buf->entries[0], buf->entries_count * sizeof(seq_buf_entry_t));
     buf->entries[0].seq = seq;
@@ -60,8 +63,11 @@ static void seq_buf_add_to_front(seq_buf_t* buf, seq_num_t seq, const uint8_t* d
 // Add entry to back of list — caller must hold mutex
 static void seq_buf_add_to_back(seq_buf_t* buf, seq_num_t seq, const uint8_t* data, size_t len) {
     if (buf->entries_count >= buf->entries_capacity) {
-        buf->entries_capacity = buf->entries_capacity ? buf->entries_capacity * 2 : 16;
-        buf->entries = realloc(buf->entries, buf->entries_capacity * sizeof(seq_buf_entry_t));
+        size_t new_cap = buf->entries_capacity ? buf->entries_capacity * 2 : 16;
+        seq_buf_entry_t* tmp = realloc(buf->entries, new_cap * sizeof(seq_buf_entry_t));
+        if (!tmp) return;
+        buf->entries = tmp;
+        buf->entries_capacity = new_cap;
     }
     size_t idx = buf->entries_count;
     buf->entries[idx].seq = seq;
@@ -83,8 +89,11 @@ static void seq_buf_insert(seq_buf_t* buf, seq_num_t seq, const uint8_t* data, s
         return;
     }
     if (buf->entries_count >= buf->entries_capacity) {
-        buf->entries_capacity = buf->entries_capacity ? buf->entries_capacity * 2 : 16;
-        buf->entries = realloc(buf->entries, buf->entries_capacity * sizeof(seq_buf_entry_t));
+        size_t new_cap = buf->entries_capacity ? buf->entries_capacity * 2 : 16;
+        seq_buf_entry_t* tmp = realloc(buf->entries, new_cap * sizeof(seq_buf_entry_t));
+        if (!tmp) return;
+        buf->entries = tmp;
+        buf->entries_capacity = new_cap;
     }
     memmove(&buf->entries[pos + 1], &buf->entries[pos],
             (buf->entries_count - pos) * sizeof(seq_buf_entry_t));

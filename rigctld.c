@@ -1,5 +1,6 @@
 #include "rigctld.h"
 #include <stdio.h>
+#include "args.h"
 #include "civ_control.h"
 #include "log.h"
 #include <stdlib.h>
@@ -251,7 +252,7 @@ int rigctld_init_if_needed(void) {
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = INADDR_ANY;
-    addr.sin_port = htons(RIGCTLD_PORT);
+    addr.sin_port = htons(args_rigctld_port);
 
     if (bind(server->listen_fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
         log_error("rigctld bind failed: %s", strerror(errno));
@@ -269,7 +270,7 @@ int rigctld_init_if_needed(void) {
     struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };  // 200ms
     setsockopt(server->listen_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-    log_print("starting internal rigctld on TCP port %d", RIGCTLD_PORT);
+    log_print("starting internal rigctld on TCP port %d", args_rigctld_port);
 
     pthread_mutex_init(&server->mutex, NULL);
 

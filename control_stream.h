@@ -21,7 +21,6 @@ typedef struct control_stream {
     pthread_t loop_thread;
     pthread_mutex_t mutex;
     bool deinit_needed;
-    bool deinit_finished;
     bool deinitializing;
 
     // Authentication state
@@ -42,7 +41,6 @@ typedef struct control_stream {
     // Timers (using time_t for simplicity)
     time_t request_serial_audio_timeout;
     time_t reauth_timeout;
-    time_t last_reauth_time;
 
 } control_stream_t;
 // Create/destroy

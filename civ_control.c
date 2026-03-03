@@ -10,7 +10,6 @@ extern control_stream_t g_control_stream;
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <math.h>
 #include <stdio.h>
 
 civ_control_t g_civ_control = {0};
@@ -87,13 +86,21 @@ static void encode_freq_data(uint32_t freq, uint8_t output[5]) {
 }
 
 static uint32_t decode_freq_data(const uint8_t* data, size_t len) {
+	static const uint32_t pow10[] = {
+		1, 10, 100, 1000, 10000, 100000,
+		1000000, 10000000, 100000000, 1000000000
+	};
 	uint32_t freq = 0;
 	int pos = 0;
 	for (size_t i = 0; i < len; i++) {
 		uint8_t s1 = data[i] & 0x0f;
 		uint8_t s2 = data[i] >> 4;
-		freq += s1 * (uint32_t)pow(10, pos++);
-		freq += s2 * (uint32_t)pow(10, pos++);
+		if (pos < (int)(sizeof(pow10)/sizeof(pow10[0])))
+			freq += s1 * pow10[pos];
+		pos++;
+		if (pos < (int)(sizeof(pow10)/sizeof(pow10[0])))
+			freq += s2 * pow10[pos];
+		pos++;
 	}
 	return freq;
 }

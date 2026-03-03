@@ -11,21 +11,23 @@
 void passcode_encode(const char* input, uint8_t output[16]);
 
 //
-// Parse null-terminated string from buffer
-//
-
-char* parse_null_terminated_string(const uint8_t* buf, size_t max_len);
-
-//
 // Random bytes generation
 //
 
 int get_random_bytes(uint8_t* buf, size_t len);
 
 //
-// Check if all bytes in buffer are zero (silence detection)
+// Securely zero a string buffer before freeing (prevents password leaks in
+// core dumps / /proc/<pid>/mem). Safe to call with NULL.
 //
 
-int is_all_zero(const uint8_t* data, size_t len);
+void zeroize_string(char* s);
+
+//
+// Sanitize a radio-supplied device name for safe use in shell commands.
+// Keeps only alphanumeric characters, '-', and '_'.  Writes in-place.
+//
+
+void sanitize_device_name(char* name);
 
 #endif // KAPPANHANG_UTILS_H

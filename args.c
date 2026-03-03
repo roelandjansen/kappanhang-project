@@ -1,5 +1,6 @@
 #include "args.h"
 #include "log.h"
+#include "utils.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -189,8 +190,8 @@ int parse_args(int argc, char** argv) {
 }
 void args_cleanup(void) {
     free(args_connect_address); args_connect_address = NULL;
-    free(args_username);        args_username = NULL;
-    free(args_password);        args_password = NULL;
+    zeroize_string(args_username); free(args_username); args_username = NULL;
+    zeroize_string(args_password); free(args_password); args_password = NULL;
     free(args_run_cmd);         args_run_cmd = NULL;
     free(args_run_cmd_on_serial_port_created);
     args_run_cmd_on_serial_port_created = NULL;

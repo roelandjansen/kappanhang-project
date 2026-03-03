@@ -40,7 +40,6 @@ void status_log_report_sub_mode(const char* mode, bool data_mode, const char* fi
 void status_log_report_preamp(int preamp);
 void status_log_report_agc(const char* agc);
 void status_log_report_nr_enabled(bool enabled);
-void status_log_report_vd(double voltage);
 void status_log_report_s(const char* s_value);
 void status_log_report_ovf(bool ovf);
 void status_log_report_swr(double swr);

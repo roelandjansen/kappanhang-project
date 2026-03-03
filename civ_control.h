@@ -72,9 +72,6 @@ typedef struct civ_control {
     int  operating_mode_idx;
     int  data_mode;              // 0=off, 1=D1, 2=D2, 3=D3
     int  filter_idx;
-    int  sub_operating_mode_idx;
-    bool sub_data_mode;
-    int  sub_filter_idx;
 
     //
     // Tuning step
