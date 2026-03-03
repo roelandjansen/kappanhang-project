@@ -178,16 +178,18 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
     if (len < 24) return 0;
     pthread_mutex_lock(&s->mutex);
     s->timeout_at = time(NULL) + (AUDIO_TIMEOUT_DURATION_MS / 1000);
+    s->received_audio = true;
     pthread_mutex_unlock(&s->mutex);
     audio_queue_play(s, &data[24], len - 24);
     return 0;
 }
 static void audio_read_callback(void* user_data, const uint8_t* data, size_t len) {
     audio_stream_t* s = (audio_stream_t*)user_data;
-    if (len >= 580 &&
-        (memcmp(data, "\x6c\x05\x00\x00\x00\x00", 6) == 0 ||
-         memcmp(data, "\x44\x02\x00\x00\x00\x00", 6) == 0 ||
-         memcmp(data, "\xd8\x03\x00\x00\x00\x00", 6) == 0)) {
+    // Any packet with a 24-byte header and at least some PCM payload is audio.
+    // Don't match on magic bytes — the IC-7851 and IC-9700 use different values.
+    if (len >= 24 + 256) {
+        log_debug("audio: got packet len=%zu hdr=%02x%02x%02x%02x%02x%02x",
+                  len, data[0], data[1], data[2], data[3], data[4], data[5]);
         audio_stream_handle_audio_packet(s, data, len);
     }
 }
@@ -204,7 +206,13 @@ static void* audio_stream_loop(void* arg) {
         if (s->timeout_at != 0 && time(NULL) >= s->timeout_at) {
             s->timeout_at = 0;
             pthread_mutex_unlock(&s->mutex);
-            if (g_civ_control.power_off_sent) {
+            if (!s->received_audio) {
+                // No audio ever received — rig may just not be streaming yet.
+                // Re-arm the timer and keep waiting without locking out hotkeys.
+                pthread_mutex_lock(&s->mutex);
+                s->timeout_at = time(NULL) + (AUDIO_TIMEOUT_DURATION_MS / 1000);
+                pthread_mutex_unlock(&s->mutex);
+            } else if (g_civ_control.power_off_sent) {
                 // Expected — rig went to standby, audio stopped normally.
                 log_print("audio stream stopped after power-off (expected)");
                 g_civ_control.power_off_sent = false;
@@ -213,9 +221,7 @@ static void* audio_stream_loop(void* arg) {
                 log_print("press P to power on, q to quit");
                 // Don't break — keep session alive so P can wake the rig
             } else {
-                // Rig is reachable but not sending audio — probably in standby.
-                // Enter standby-wait: keep sending silent keepalives so the
-                // network session stays alive, and wait for P to wake the rig.
+                // Audio was flowing but has now stopped — rig probably went to standby.
                 g_civ_control.standby_wait = true;
                 g_civ_control.radio_address = 0;  // reset so auto-detect fires on wake
                 log_print("radio available but not powered on");

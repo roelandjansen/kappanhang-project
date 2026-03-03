@@ -88,6 +88,10 @@ bool pkt0_is_idle_pkt0(const uint8_t* data, size_t len) {
 
 bool pkt0_is_pkt0(const uint8_t* data, size_t len) {
     if (len < 16) return false;
+    // Genuine pkt0 control packets are small. Audio packets on the IC-7851
+    // start with the same 6-byte prefix as a retransmit request but are
+    // hundreds of bytes long — reject anything over 256 bytes.
+    if (len > 256) return false;
     return pkt0_is_idle_pkt0(data, len) ||
            memcmp(data, "\x10\x00\x00\x00\x01\x00", 6) == 0 ||  // single retransmit
            memcmp(data, "\x18\x00\x00\x00\x01\x00", 6) == 0;    // range retransmit

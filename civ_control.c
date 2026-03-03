@@ -63,7 +63,11 @@ static civ_cmd_t cmd_set_sql, cmd_set_nr, cmd_set_main_freq, cmd_set_sub_freq;
 static civ_cmd_t cmd_set_mode, cmd_set_data_mode, cmd_set_preamp, cmd_set_agc;
 static civ_cmd_t cmd_set_nr_enabled, cmd_set_ts, cmd_set_vfo, cmd_set_split;
 static civ_cmd_t cmd_set_power;
-static civ_cmd_t cmd_query;
+// Each query type gets its own static so concurrent send_cmd calls don't
+// overwrite each other's packet data before serial_stream_send reads it.
+static civ_cmd_t cmd_query_freq, cmd_query_mode, cmd_query_ptt;
+static civ_cmd_t cmd_query_data, cmd_query_ts, cmd_query_nr_en, cmd_query_nr;
+static civ_cmd_t cmd_query_ts_set, cmd_query_tune;
 
 static int send_cmd(civ_cmd_t* cmd);
 static void init_cmd(civ_cmd_t* cmd, const char* name, const uint8_t* data, size_t len);
@@ -248,39 +252,39 @@ static void civ_control_query_state(void) {
 	uint8_t addr = civ_addr();
 
 	uint8_t q_freq[] = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
-	init_cmd(&cmd_query, "queryFreq", q_freq, sizeof(q_freq));
-	send_cmd(&cmd_query);
+	init_cmd(&cmd_query_freq, "queryFreq", q_freq, sizeof(q_freq));
+	send_cmd(&cmd_query_freq);
 
 	uint8_t q_mode[] = {0xFE, 0xFE, addr, 0xE0, 0x04, 0xFD};
-	init_cmd(&cmd_query, "queryMode", q_mode, sizeof(q_mode));
-	send_cmd(&cmd_query);
+	init_cmd(&cmd_query_mode, "queryMode", q_mode, sizeof(q_mode));
+	send_cmd(&cmd_query_mode);
 
 	uint8_t q_ptt[] = {0xFE, 0xFE, addr, 0xE0, 0x1C, 0x00, 0xFD};
-	init_cmd(&cmd_query, "queryPTT", q_ptt, sizeof(q_ptt));
-	send_cmd(&cmd_query);
+	init_cmd(&cmd_query_ptt, "queryPTT", q_ptt, sizeof(q_ptt));
+	send_cmd(&cmd_query_ptt);
 
 	uint8_t q_data[] = {0xFE, 0xFE, addr, 0xE0, 0x1A, 0x06, 0xFD};
-	init_cmd(&cmd_query, "queryDataMode", q_data, sizeof(q_data));
-	send_cmd(&cmd_query);
+	init_cmd(&cmd_query_data, "queryDataMode", q_data, sizeof(q_data));
+	send_cmd(&cmd_query_data);
 
 	uint8_t q_ts[] = {0xFE, 0xFE, addr, 0xE0, 0x10, 0xFD};
-	init_cmd(&cmd_query, "queryTS", q_ts, sizeof(q_ts));
-	send_cmd(&cmd_query);
+	init_cmd(&cmd_query_ts, "queryTS", q_ts, sizeof(q_ts));
+	send_cmd(&cmd_query_ts);
 
 	uint8_t q_nr_en[] = {0xFE, 0xFE, addr, 0xE0, 0x16, 0x40, 0xFD};
-	init_cmd(&cmd_query, "queryNREnabled", q_nr_en, sizeof(q_nr_en));
-	send_cmd(&cmd_query);
+	init_cmd(&cmd_query_nr_en, "queryNREnabled", q_nr_en, sizeof(q_nr_en));
+	send_cmd(&cmd_query_nr_en);
 
 	uint8_t q_nr[] = {0xFE, 0xFE, addr, 0xE0, 0x14, 0x06, 0xFD};
-	init_cmd(&cmd_query, "queryNR", q_nr, sizeof(q_nr));
-	send_cmd(&cmd_query);
+	init_cmd(&cmd_query_nr, "queryNR", q_nr, sizeof(q_nr));
+	send_cmd(&cmd_query_nr);
 }
 
 static void query_on_mode_change(void) {
 	uint8_t addr = civ_addr();
 	uint8_t q_data[] = {0xFE, 0xFE, addr, 0xE0, 0x1A, 0x06, 0xFD};
-	init_cmd(&cmd_query, "queryDataMode", q_data, sizeof(q_data));
-	send_cmd(&cmd_query);
+	init_cmd(&cmd_query_data, "queryDataMode", q_data, sizeof(q_data));
+	send_cmd(&cmd_query_data);
 }
 
 //
@@ -352,13 +356,15 @@ int civ_control_set_pwr(int percent) {
 }
 
 int civ_control_inc_pwr(void) {
-	if (g_civ_control.pwr_percent < 100) return civ_control_set_pwr(g_civ_control.pwr_percent + 1);
-	return 0;
+	if (g_civ_control.pwr_percent >= 100) return 0;
+	g_civ_control.pwr_percent++;
+	return civ_control_set_pwr(g_civ_control.pwr_percent);
 }
 
 int civ_control_dec_pwr(void) {
-	if (g_civ_control.pwr_percent > 0) return civ_control_set_pwr(g_civ_control.pwr_percent - 1);
-	return 0;
+	if (g_civ_control.pwr_percent <= 0) return 0;
+	g_civ_control.pwr_percent--;
+	return civ_control_set_pwr(g_civ_control.pwr_percent);
 }
 
 //
@@ -374,13 +380,15 @@ int civ_control_set_rf_gain(int percent) {
 }
 
 int civ_control_inc_rf_gain(void) {
-	if (g_civ_control.rf_gain_percent < 100) return civ_control_set_rf_gain(g_civ_control.rf_gain_percent + 1);
-	return 0;
+	if (g_civ_control.rf_gain_percent >= 100) return 0;
+	g_civ_control.rf_gain_percent++;
+	return civ_control_set_rf_gain(g_civ_control.rf_gain_percent);
 }
 
 int civ_control_dec_rf_gain(void) {
-	if (g_civ_control.rf_gain_percent > 0) return civ_control_set_rf_gain(g_civ_control.rf_gain_percent - 1);
-	return 0;
+	if (g_civ_control.rf_gain_percent <= 0) return 0;
+	g_civ_control.rf_gain_percent--;
+	return civ_control_set_rf_gain(g_civ_control.rf_gain_percent);
 }
 
 //
@@ -396,13 +404,15 @@ static int civ_control_set_sql(int percent) {
 }
 
 int civ_control_inc_sql(void) {
-	if (g_civ_control.sql_percent < 100) return civ_control_set_sql(g_civ_control.sql_percent + 1);
-	return 0;
+	if (g_civ_control.sql_percent >= 100) return 0;
+	g_civ_control.sql_percent++;
+	return civ_control_set_sql(g_civ_control.sql_percent);
 }
 
 int civ_control_dec_sql(void) {
-	if (g_civ_control.sql_percent > 0) return civ_control_set_sql(g_civ_control.sql_percent - 1);
-	return 0;
+	if (g_civ_control.sql_percent <= 0) return 0;
+	g_civ_control.sql_percent--;
+	return civ_control_set_sql(g_civ_control.sql_percent);
 }
 
 //
@@ -421,8 +431,10 @@ int civ_control_inc_nr(void) {
 	civ_control_t* civ = &g_civ_control;
 	// Enable NR on first increment if not already on
 	if (!civ->nr_enabled) civ_control_toggle_nr();
-	int pct = civ->nr_percent ? civ->nr_percent : 0;
-	if (pct < 100) return civ_control_set_nr(pct + 1);
+	if (civ->nr_percent < 100) {
+		civ->nr_percent++;
+		return civ_control_set_nr(civ->nr_percent);
+	}
 	return 0;
 }
 
@@ -430,8 +442,11 @@ int civ_control_dec_nr(void) {
 	civ_control_t* civ = &g_civ_control;
 	if (!civ->nr_enabled) return 0;
 	// If level unknown (0), assume 50 and step down from there
-	int pct = civ->nr_percent ? civ->nr_percent : 50;
-	if (pct > 0) return civ_control_set_nr(pct - 1);
+	if (civ->nr_percent == 0) civ->nr_percent = 50;
+	if (civ->nr_percent > 0) {
+		civ->nr_percent--;
+		return civ_control_set_nr(civ->nr_percent);
+	}
 	return 0;
 }
 
@@ -453,6 +468,9 @@ int civ_control_set_main_vfo_freq(uint32_t freq) {
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x25, 0x00,
 	                    bcd[0], bcd[1], bcd[2], bcd[3], bcd[4], 0xFD};
 	init_cmd(&cmd_set_main_freq, "setMainFreq", packet, sizeof(packet));
+	// Optimistic update so inc_freq/dec_freq guards don't block on the next keypress
+	g_civ_control.freq      = freq;
+	g_civ_control.band_idx  = find_band_idx(freq);
 	return send_cmd(&cmd_set_main_freq);
 }
 
@@ -497,19 +515,21 @@ static int civ_control_set_ts(uint8_t ts_value) {
 	int r = send_cmd(&cmd_set_ts);
 	// Query back — rig may not broadcast TS changes via transceive
 	uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x10, 0xFD};
-	init_cmd(&cmd_query, "queryTS", q, sizeof(q));
-	send_cmd(&cmd_query);
+	init_cmd(&cmd_query_ts_set, "queryTS", q, sizeof(q));
+	send_cmd(&cmd_query_ts_set);
 	return r;
 }
 
 int civ_control_inc_ts(void) {
 	if (g_civ_control.ts_value >= 13) return 0;
-	return civ_control_set_ts(g_civ_control.ts_value + 1);
+	g_civ_control.ts_value++;
+	return civ_control_set_ts(g_civ_control.ts_value);
 }
 
 int civ_control_dec_ts(void) {
 	if (g_civ_control.ts_value == 0) return 0;
-	return civ_control_set_ts(g_civ_control.ts_value - 1);
+	g_civ_control.ts_value--;
+	return civ_control_set_ts(g_civ_control.ts_value);
 }
 
 //
@@ -526,6 +546,7 @@ int civ_control_inc_operating_mode(void) {
 	civ_control_t* civ = &g_civ_control;
 	int idx = civ->operating_mode_idx + 1;
 	if (idx >= (int)CIV_OPERATING_MODES_COUNT) idx = 0;
+	civ->operating_mode_idx = idx;
 	return civ_control_set_operating_mode_and_filter(
 		civ_operating_modes[idx].code, civ_filters[civ->filter_idx].code);
 }
@@ -534,6 +555,7 @@ int civ_control_dec_operating_mode(void) {
 	civ_control_t* civ = &g_civ_control;
 	int idx = civ->operating_mode_idx - 1;
 	if (idx < 0) idx = CIV_OPERATING_MODES_COUNT - 1;
+	civ->operating_mode_idx = idx;
 	return civ_control_set_operating_mode_and_filter(
 		civ_operating_modes[idx].code, civ_filters[civ->filter_idx].code);
 }
@@ -542,6 +564,7 @@ int civ_control_inc_filter(void) {
 	civ_control_t* civ = &g_civ_control;
 	int idx = civ->filter_idx + 1;
 	if (idx >= (int)CIV_FILTERS_COUNT) idx = 0;
+	civ->filter_idx = idx;
 	return civ_control_set_operating_mode_and_filter(
 		civ_operating_modes[civ->operating_mode_idx].code, civ_filters[idx].code);
 }
@@ -550,6 +573,7 @@ int civ_control_dec_filter(void) {
 	civ_control_t* civ = &g_civ_control;
 	int idx = civ->filter_idx - 1;
 	if (idx < 0) idx = CIV_FILTERS_COUNT - 1;
+	civ->filter_idx = idx;
 	return civ_control_set_operating_mode_and_filter(
 		civ_operating_modes[civ->operating_mode_idx].code, civ_filters[idx].code);
 }
@@ -926,8 +950,8 @@ static void* civ_control_loop(void* arg) {
 			last_tune_poll = now;
 			uint8_t addr = civ->radio_address ? civ->radio_address : args_civ_address;
 			uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x1C, 0x01, 0xFD};
-			init_cmd(&cmd_query, "queryTune", q, sizeof(q));
-			send_cmd(&cmd_query);
+			init_cmd(&cmd_query_tune, "queryTune", q, sizeof(q));
+			send_cmd(&cmd_query_tune);
 		}
 
 		if (civ->power_on_pending && civ->freq == 0) {
