@@ -240,4 +240,10 @@ int civ_control_toggle_vfo(void);
 int civ_control_set_split(int mode);
 int civ_control_toggle_split(void);
 
+//
+// Band table selection (called when device model is known)
+//
+
+void civ_control_set_device_model(const char* device_name);
+
 #endif // KAPPANHANG_CIV_CONTROL_H

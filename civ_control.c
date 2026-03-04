@@ -46,17 +46,79 @@ static const civ_filter_t civ_filters[] = {
 };
 #define CIV_FILTERS_COUNT (sizeof(civ_filters)/sizeof(civ_filters[0]))
 
-static civ_band_t civ_bands[] = {
-	{1800000,   1999999,   0}, {3400000,   4099999,   0},
-	{6900000,   7499999,   0}, {9900000,   10499999,  0},
-	{13900000,  14499999,  0}, {17900000,  18499999,  0},
-	{20900000,  21499999,  0}, {24400000,  25099999,  0},
-	{28000000,  29999999,  0}, {50000000,  54000000,  0},
-	{74800000,  107999999, 0}, {108000000, 136999999, 0},
-	{144000000, 148000000, 0}, {420000000, 450000000, 0},
-	{0, 0, 0}
+// Band tables for different radio models
+static civ_band_t civ_bands_hf[] = {
+	// IC-7610, IC-7851, IC-7300, IC-9700 (HF bands only for 9700)
+	{1800000,   1999999,   0},    // 160m
+	{3400000,   4099999,   0},    // 80m
+	{6900000,   7499999,   0},    // 40m
+	{9900000,   10499999,  0},    // 30m
+	{13900000,  14499999,  0},    // 20m
+	{17900000,  18499999,  0},    // 17m
+	{20900000,  21499999,  0},    // 15m
+	{24400000,  25099999,  0},    // 12m
+	{28000000,  29999999,  0},    // 10m
+	{50000000,  54000000,  0},    // 6m
+	{0, 0, 0}  // Sentinel
 };
-#define CIV_BANDS_COUNT (sizeof(civ_bands)/sizeof(civ_bands[0]))
+
+static civ_band_t civ_bands_vhfuhf[] = {
+	// IC-9700 VHF/UHF bands
+	{144000000, 148000000, 0},    // 2m
+	{420000000, 450000000, 0},    // 70cm
+	{1240000000, 1300000000, 0},  // 23cm
+	{0, 0, 0}  // Sentinel
+};
+
+static civ_band_t civ_bands_705[] = {
+	// IC-705: HF + wide FM receive + airband
+	{1800000,   1999999,   0},    // 160m
+	{3400000,   4099999,   0},    // 80m
+	{6900000,   7499999,   0},    // 40m
+	{9900000,   10499999,  0},    // 30m
+	{13900000,  14499999,  0},    // 20m
+	{17900000,  18499999,  0},    // 17m
+	{20900000,  21499999,  0},    // 15m
+	{24400000,  25099999,  0},    // 12m
+	{28000000,  29999999,  0},    // 10m
+	{50000000,  54000000,  0},    // 6m
+	{74800000,  107999999, 0},    // FM broadcast (RX only)
+	{108000000, 136999999, 0},    // Airband (RX only)
+	{144000000, 148000000, 0},    // 2m
+	{420000000, 450000000, 0},    // 70cm
+	{0, 0, 0}  // Sentinel
+};
+
+// Active band table (selected based on radio model)
+static civ_band_t* civ_bands = civ_bands_hf;
+static int civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
+
+// Select appropriate band table based on radio model
+static void select_band_table(const char* device_name) {
+	if (!device_name || !device_name[0]) {
+		// No device name yet, use default HF bands
+		civ_bands = civ_bands_hf;
+		civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
+		return;
+	}
+
+	log_debug("selecting band table for device: %s", device_name);
+
+	if (strstr(device_name, "IC-705")) {
+		civ_bands = civ_bands_705;
+		civ_bands_count = sizeof(civ_bands_705) / sizeof(civ_bands_705[0]);
+		log_print("using IC-705 band table (HF + FM/Air RX + VHF/UHF)");
+	} else if (strstr(device_name, "IC-9700")) {
+		civ_bands = civ_bands_vhfuhf;
+		civ_bands_count = sizeof(civ_bands_vhfuhf) / sizeof(civ_bands_vhfuhf[0]);
+		log_print("using IC-9700 band table (2m/70cm/23cm)");
+	} else {
+		// IC-7610, IC-7851, IC-7300, and any other HF rig
+		civ_bands = civ_bands_hf;
+		civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
+		log_print("using standard HF band table (160m-6m)");
+	}
+}
 
 static civ_cmd_t cmd_set_ptt, cmd_set_tune, cmd_set_pwr, cmd_set_rf_gain;
 static civ_cmd_t cmd_set_sql, cmd_set_nr, cmd_set_main_freq, cmd_set_sub_freq;
@@ -144,7 +206,7 @@ static int find_filter_idx(uint8_t code) {
 }
 
 static int find_band_idx(uint32_t freq) {
-	for (int i = 0; i < (int)CIV_BANDS_COUNT - 1; i++)
+	for (int i = 0; i < civ_bands_count - 1; i++)
 		if (freq >= civ_bands[i].freq_from && freq <= civ_bands[i].freq_to) return i;
 	return 0;
 }
@@ -488,22 +550,50 @@ int civ_control_set_sub_vfo_freq(uint32_t freq) {
 
 int civ_control_inc_freq(void) {
 	if (g_civ_control.freq == 0) { log_error("freq not yet known, ignoring"); return -1; }
-	return civ_control_set_main_vfo_freq(g_civ_control.freq + g_civ_control.ts);
+	uint32_t new_freq = g_civ_control.freq + g_civ_control.ts;
+	int result = civ_control_set_main_vfo_freq(new_freq);
+	// Immediately log the change (don't wait for radio echo)
+	if (result == 0) {
+		do_print_freqmode(&g_civ_control);
+		g_freqmode_pending = false;
+	}
+	return result;
 }
 
 int civ_control_dec_freq(void) {
 	if (g_civ_control.freq == 0) { log_error("freq not yet known, ignoring"); return -1; }
-	return civ_control_set_main_vfo_freq(g_civ_control.freq - g_civ_control.ts);
+	uint32_t new_freq = g_civ_control.freq - g_civ_control.ts;
+	int result = civ_control_set_main_vfo_freq(new_freq);
+	// Immediately log the change (don't wait for radio echo)
+	if (result == 0) {
+		do_print_freqmode(&g_civ_control);
+		g_freqmode_pending = false;
+	}
+	return result;
 }
 
 int civ_control_inc_freq_mhz(void) {
 	if (g_civ_control.freq == 0) { log_error("freq not yet known, ignoring"); return -1; }
-	return civ_control_set_main_vfo_freq(g_civ_control.freq + 1000000);
+	uint32_t new_freq = g_civ_control.freq + 1000000;
+	int result = civ_control_set_main_vfo_freq(new_freq);
+	// Immediately log the change (don't wait for radio echo)
+	if (result == 0) {
+		do_print_freqmode(&g_civ_control);
+		g_freqmode_pending = false;
+	}
+	return result;
 }
 
 int civ_control_dec_freq_mhz(void) {
 	if (g_civ_control.freq == 0) { log_error("freq not yet known, ignoring"); return -1; }
-	return civ_control_set_main_vfo_freq(g_civ_control.freq - 1000000);
+	uint32_t new_freq = g_civ_control.freq - 1000000;
+	int result = civ_control_set_main_vfo_freq(new_freq);
+	// Immediately log the change (don't wait for radio echo)
+	if (result == 0) {
+		do_print_freqmode(&g_civ_control);
+		g_freqmode_pending = false;
+	}
+	return result;
 }
 
 //
@@ -620,19 +710,33 @@ int civ_control_toggle_data_mode(void) {
 int civ_control_inc_band(void) {
 	civ_control_t* civ = &g_civ_control;
 	int idx = civ->band_idx + 1;
-	if (idx >= (int)CIV_BANDS_COUNT) idx = 0;
+	// Skip sentinel entry at the end (civ_bands_count - 1)
+	if (idx >= civ_bands_count - 1) idx = 0;
 	uint32_t freq = civ_bands[idx].freq;
 	if (freq == 0) freq = (civ_bands[idx].freq_from + civ_bands[idx].freq_to) / 2;
-	return civ_control_set_main_vfo_freq(freq);
+	int result = civ_control_set_main_vfo_freq(freq);
+	// Immediately log the change (don't wait for radio echo)
+	if (result == 0) {
+		do_print_freqmode(civ);
+		g_freqmode_pending = false;
+	}
+	return result;
 }
 
 int civ_control_dec_band(void) {
 	civ_control_t* civ = &g_civ_control;
 	int idx = civ->band_idx - 1;
-	if (idx < 0) idx = CIV_BANDS_COUNT - 1;
+	// Wrap to last valid band (not the sentinel)
+	if (idx < 0) idx = civ_bands_count - 2;
 	uint32_t freq = civ_bands[idx].freq;
 	if (freq == 0) freq = civ_bands[idx].freq_from;
-	return civ_control_set_main_vfo_freq(freq);
+	int result = civ_control_set_main_vfo_freq(freq);
+	// Immediately log the change (don't wait for radio echo)
+	if (result == 0) {
+		do_print_freqmode(civ);
+		g_freqmode_pending = false;
+	}
+	return result;
 }
 
 //
@@ -1018,6 +1122,11 @@ int civ_control_init(serial_stream_t* stream) {
 	civ->stop_requested = false;
 	civ->running        = true;
 
+	// Try to select band table from control stream device name if available
+	if (g_control_stream.device_name[0]) {
+		select_band_table(g_control_stream.device_name);
+	}
+
 	if (args_power_on)
 		civ->power_cmd = 1;
 	else if (args_power_off)
@@ -1049,6 +1158,10 @@ int civ_control_init(serial_stream_t* stream) {
 	}
 
 	return 0;
+}
+
+void civ_control_set_device_model(const char* device_name) {
+	select_band_table(device_name);
 }
 
 void civ_control_deinit(void) {

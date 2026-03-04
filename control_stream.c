@@ -6,6 +6,7 @@
 #include "rigctld.h"
 #include "serial_support.h"
 #include "status_log.h"
+#include "civ_control.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -329,6 +330,8 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
 					sanitize_device_name(s->device_name);
 					log_print("got serial and audio request success, device name: %s", s->device_name);
 					log_controlling_client(data, 144);
+					// Notify CI-V control of device model for band table selection
+					civ_control_set_device_model(s->device_name);
 					int err = control_stream_init_audio(s, s->device_name);
 					if (err != 0) return err;
 
