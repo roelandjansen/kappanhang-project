@@ -95,6 +95,27 @@ static int civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
 
 // Select appropriate band table based on radio model
 static void select_band_table(const char* device_name) {
+	// Check command-line override first
+	if (args_radio_model > 0) {
+		log_debug("using command-line model override: %d", args_radio_model);
+		if (args_radio_model == 705) {
+			civ_bands = civ_bands_705;
+			civ_bands_count = sizeof(civ_bands_705) / sizeof(civ_bands_705[0]);
+			log_print("using IC-705 band table (HF + FM/Air RX + VHF/UHF)");
+		} else if (args_radio_model == 9700) {
+			civ_bands = civ_bands_vhfuhf;
+			civ_bands_count = sizeof(civ_bands_vhfuhf) / sizeof(civ_bands_vhfuhf[0]);
+			log_print("using IC-9700 band table (2m/70cm/23cm)");
+		} else {
+			// Any other model number (7610, 7851, 7300, etc.) gets HF bands
+			civ_bands = civ_bands_hf;
+			civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
+			log_print("using standard HF band table (160m-6m) for model %d", args_radio_model);
+		}
+		return;
+	}
+
+	// Auto-detect from device name
 	if (!device_name || !device_name[0]) {
 		// No device name yet, use default HF bands
 		civ_bands = civ_bands_hf;
@@ -102,7 +123,7 @@ static void select_band_table(const char* device_name) {
 		return;
 	}
 
-	log_debug("selecting band table for device: %s", device_name);
+	log_debug("auto-detecting band table from device name: %s", device_name);
 
 	if (strstr(device_name, "IC-705")) {
 		civ_bands = civ_bands_705;

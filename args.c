@@ -20,6 +20,7 @@ char* args_run_cmd = NULL;
 char* args_run_cmd_on_serial_port_created = NULL;
 uint32_t args_status_log_interval_ms = 100;
 bool args_set_data_mode_on_tx = false;
+int args_radio_model = 0;  // 0 = auto-detect from device name
 bool args_power_on = false;
 bool args_power_off = false;
 extern const char* get_about_str(void);
@@ -44,6 +45,8 @@ void print_usage(const char* program_name) {
     printf("                              Set to '-' to disable\n");
     printf("  -i, --log-interval MS       Status bar interval in ms (default: 100)\n");
     printf("  -d, --set-data-tx           Automatically enable data mode on TX\n");
+    printf("  -m, --model MODEL           Radio model override (705, 7610, 7851, 9700)\n");
+    printf("                              Used if device name doesn't contain model number\n");
     printf("      --power-on              Connect, send power-on command, then exit\n");
     printf("      --power-off             Connect, send power-off/standby command, then exit\n");
     printf("\n");
@@ -65,6 +68,7 @@ int parse_args(int argc, char** argv) {
         {"exec-serial",          required_argument, 0, 'o'},
         {"log-interval",         required_argument, 0, 'i'},
         {"set-data-tx",          no_argument,       0, 'd'},
+        {"model",                required_argument, 0, 'm'},
         {"power-on",             no_argument,       0,  1 },
         {"power-off",            no_argument,       0,  2 },
         {0, 0, 0, 0}
@@ -75,7 +79,7 @@ int parse_args(int argc, char** argv) {
     // args_run_cmd_on_serial_port_created: no default, built dynamically from device name
     int option_index = 0;
     int c;
-    while ((c = getopt_long(argc, argv, "hvqa:u:p:c:P:t:sr:e:o:i:d",
+    while ((c = getopt_long(argc, argv, "hvqa:u:p:c:P:t:sr:e:o:i:dm:",
                             long_options, &option_index)) != -1) {
         switch (c) {
             case 'h':
@@ -160,6 +164,16 @@ int parse_args(int argc, char** argv) {
                 break;
             }
             case 'd': args_set_data_mode_on_tx = true; break;
+            case 'm': {
+                char* endptr;
+                long val = strtol(optarg, &endptr, 10);
+                if (*endptr != '\0' || val < 1 || val > 9999) {
+                    fprintf(stderr, "Error: invalid radio model: %s (use 705, 7610, 7851, 9700, etc.)\n", optarg);
+                    return 1;
+                }
+                args_radio_model = (int)val;
+                break;
+            }
             case  1 : args_power_on  = true; break;
             case  2 : args_power_off = true; break;
             case '?': return 1;

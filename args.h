@@ -16,6 +16,7 @@ extern char* args_run_cmd;
 extern char* args_run_cmd_on_serial_port_created;
 extern uint32_t args_status_log_interval_ms;
 extern bool args_set_data_mode_on_tx;
+extern int args_radio_model;  // Radio model override: 705, 7610, 7851, 9700, etc.
 // Power control: connect, send power-on or power-off command, then exit.
 // Mutually exclusive. CI-V address is auto-discovered unless -c is given.
 extern bool args_power_on;
