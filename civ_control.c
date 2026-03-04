@@ -550,8 +550,14 @@ int civ_control_inc_operating_mode(void) {
 	int idx = civ->operating_mode_idx + 1;
 	if (idx >= (int)CIV_OPERATING_MODES_COUNT) idx = 0;
 	civ->operating_mode_idx = idx;
-	return civ_control_set_operating_mode_and_filter(
+	int result = civ_control_set_operating_mode_and_filter(
 		civ_operating_modes[idx].code, civ_filters[civ->filter_idx].code);
+	// Immediately log the change (don't wait for radio echo)
+	if (result == 0 && civ->freq > 0) {
+		do_print_freqmode(civ);
+		g_freqmode_pending = false;  // Prevent duplicate from radio echo
+	}
+	return result;
 }
 
 int civ_control_dec_operating_mode(void) {
@@ -559,8 +565,14 @@ int civ_control_dec_operating_mode(void) {
 	int idx = civ->operating_mode_idx - 1;
 	if (idx < 0) idx = CIV_OPERATING_MODES_COUNT - 1;
 	civ->operating_mode_idx = idx;
-	return civ_control_set_operating_mode_and_filter(
+	int result = civ_control_set_operating_mode_and_filter(
 		civ_operating_modes[idx].code, civ_filters[civ->filter_idx].code);
+	// Immediately log the change (don't wait for radio echo)
+	if (result == 0 && civ->freq > 0) {
+		do_print_freqmode(civ);
+		g_freqmode_pending = false;  // Prevent duplicate from radio echo
+	}
+	return result;
 }
 
 int civ_control_inc_filter(void) {
@@ -568,8 +580,14 @@ int civ_control_inc_filter(void) {
 	int idx = civ->filter_idx + 1;
 	if (idx >= (int)CIV_FILTERS_COUNT) idx = 0;
 	civ->filter_idx = idx;
-	return civ_control_set_operating_mode_and_filter(
+	int result = civ_control_set_operating_mode_and_filter(
 		civ_operating_modes[civ->operating_mode_idx].code, civ_filters[idx].code);
+	// Immediately log the change (don't wait for radio echo)
+	if (result == 0 && civ->freq > 0) {
+		do_print_freqmode(civ);
+		g_freqmode_pending = false;  // Prevent duplicate from radio echo
+	}
+	return result;
 }
 
 int civ_control_dec_filter(void) {
@@ -577,8 +595,14 @@ int civ_control_dec_filter(void) {
 	int idx = civ->filter_idx - 1;
 	if (idx < 0) idx = CIV_FILTERS_COUNT - 1;
 	civ->filter_idx = idx;
-	return civ_control_set_operating_mode_and_filter(
+	int result = civ_control_set_operating_mode_and_filter(
 		civ_operating_modes[civ->operating_mode_idx].code, civ_filters[idx].code);
+	// Immediately log the change (don't wait for radio echo)
+	if (result == 0 && civ->freq > 0) {
+		do_print_freqmode(civ);
+		g_freqmode_pending = false;  // Prevent duplicate from radio echo
+	}
+	return result;
 }
 
 int civ_control_toggle_data_mode(void) {

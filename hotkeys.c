@@ -131,6 +131,13 @@ void handle_hotkey(char key) {
 	// Accumulate escape sequences for arrow keys
 	if (esc_len > 0) {
 		esc_buf[esc_len++] = key;
+		if (esc_len == 2 && key != '[') {
+			// Not a valid arrow sequence (ESC [), reset immediately
+			log_debug("hotkey: invalid escape sequence, resetting (ESC + 0x%02x)", (uint8_t)key);
+			esc_len = 0;
+			memset(esc_buf, 0, sizeof(esc_buf));
+			return;
+		}
 		if (esc_len == 3) {
 			handle_escape_sequence();
 		} else if (esc_len >= (int)sizeof(esc_buf)) {
