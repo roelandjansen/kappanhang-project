@@ -22,7 +22,8 @@ static void print_hotkey_help(void) {
 	       "  X          Power off (send to standby)\n"
 	       "  l          Toggle audio monitor (listen)\n"
 	       "  Space      Toggle TX recording\n"
-	       "  t          Start/stop antenna tuner\n"
+	       "  t          Toggle antenna tuner on/off\n"
+	       "  T          Start tune cycle\n"
 	       "  m / n      Mode next / prev\n"
 	       "  f / d      Filter next / prev\n"
 	       "  D          Toggle data mode\n"
@@ -173,6 +174,7 @@ void handle_hotkey(char key) {
 	case 'P':  HOTKEY_CMD(civ_control_power_on(),           "can't send power-on");  break;
 	case 'X':  HOTKEY_CMD(civ_control_power_off(),          "can't send power-off"); break;
 	case 't':  HOTKEY_CMD(civ_control_toggle_tune(),        "can't toggle tune");    break;
+	case 'T':  HOTKEY_CMD(civ_control_start_tune_cycle(),   "can't start tune cycle"); break;
 	case '+':  HOTKEY_CMD(civ_control_inc_pwr(),            "can't increase power"); break;
 	case '-':  HOTKEY_CMD(civ_control_dec_pwr(),            "can't decrease power"); break;
 	case '0':  HOTKEY_CMD(civ_control_set_pwr(0),           "can't set power"); break;

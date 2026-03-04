@@ -141,7 +141,7 @@ static void select_band_table(const char* device_name) {
 	}
 }
 
-static civ_cmd_t cmd_set_ptt, cmd_set_tune, cmd_set_pwr, cmd_set_rf_gain;
+static civ_cmd_t cmd_set_ptt, cmd_set_tune, cmd_tune_cycle, cmd_set_pwr, cmd_set_rf_gain;
 static civ_cmd_t cmd_set_sql, cmd_set_nr, cmd_set_main_freq, cmd_set_sub_freq;
 static civ_cmd_t cmd_set_mode, cmd_set_data_mode, cmd_set_preamp, cmd_set_agc;
 static civ_cmd_t cmd_set_nr_enabled, cmd_set_ts, cmd_set_vfo, cmd_set_split, cmd_query_split;
@@ -452,21 +452,41 @@ int civ_control_toggle_tune(void) {
 		init_cmd(&cmd_set_tune, "setTune", packet, sizeof(packet));
 		civ->tune = true;
 		civ->tune_timeout_at = time(NULL) + TUNE_TIMEOUT_SEC;
-		log_print("antenna tuner: starting");
+		log_print("antenna tuner: enabled");
 	} else {
 		// Stop tuning
 		uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1C, 0x01, 0x00, 0xFD};
 		init_cmd(&cmd_set_tune, "setTune", packet, sizeof(packet));
 		civ->tune = false;
 		civ->tune_timeout_at = 0;
-		log_print("antenna tuner: stopping");
+		log_print("antenna tuner: disabled");
 	}
 	return send_cmd(&cmd_set_tune);
 }
+int civ_control_start_tune_cycle(void) {
+	civ_control_t* civ = &g_civ_control;
+	if (civ->ptt) return 0;
+	// Step 1: enable the tuner
+	uint8_t pkt_on[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1C, 0x01, 0x01, 0xFD};
+	init_cmd(&cmd_set_tune, "setTuneOn", pkt_on, sizeof(pkt_on));
+	int rc = send_cmd(&cmd_set_tune);
+	if (rc != 0) return rc;
+	civ->tune = true;
+	civ->tune_timeout_at = time(NULL) + TUNE_TIMEOUT_SEC;
+	// Step 2: schedule the tune-cycle packet (0x02) for 150 ms later so it
+	// doesn't get dropped by the 100 ms rate limiter in send_cmd.
+	clock_gettime(CLOCK_MONOTONIC, &civ->tune_cycle_after);
+	civ->tune_cycle_after.tv_nsec += 150000000L;   // +150 ms
+	if (civ->tune_cycle_after.tv_nsec >= 1000000000L) {
+		civ->tune_cycle_after.tv_sec  += 1;
+		civ->tune_cycle_after.tv_nsec -= 1000000000L;
+	}
+	civ->tune_cycle_pending = true;
+	log_print("antenna tuner: enabled, tune cycle scheduled");
+	return 0;
+}
 
-//
-// TX power
-//
+
 
 int civ_control_set_pwr(int percent) {
 	uint16_t v = (uint16_t)(0x0255 * (percent / 100.0));
@@ -1147,6 +1167,21 @@ static void* civ_control_loop(void* arg) {
 			if (civ->tune) {
 				log_print("Tune timeout, assuming done");
 				civ->tune = false;
+			}
+		}
+
+		if (civ->tune_cycle_pending) {
+			struct timespec ts_now;
+			clock_gettime(CLOCK_MONOTONIC, &ts_now);
+			if (ts_now.tv_sec > civ->tune_cycle_after.tv_sec ||
+			    (ts_now.tv_sec == civ->tune_cycle_after.tv_sec &&
+			     ts_now.tv_nsec >= civ->tune_cycle_after.tv_nsec)) {
+				civ->tune_cycle_pending = false;
+				uint8_t addr = civ->radio_address ? civ->radio_address : args_civ_address;
+				uint8_t pkt[] = {0xFE, 0xFE, addr, 0xE0, 0x1C, 0x01, 0x02, 0xFD};
+				init_cmd(&cmd_tune_cycle, "setTuneCycle", pkt, sizeof(pkt));
+				log_debug("civ: firing deferred tune cycle packet");
+				send_cmd(&cmd_tune_cycle);
 			}
 		}
 

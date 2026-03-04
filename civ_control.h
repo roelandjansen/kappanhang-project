@@ -82,10 +82,12 @@ typedef struct civ_control {
     //
     // PTT / tune
     //
-    bool   ptt;
-    bool   tune;
-    time_t ptt_timeout_at;
-    time_t tune_timeout_at;
+    bool            ptt;
+    bool            tune;
+    time_t          ptt_timeout_at;
+    time_t          tune_timeout_at;
+    bool            tune_cycle_pending;   // fire tune-cycle packet after short delay
+    struct timespec tune_cycle_after;     // monotonic time after which to fire it
 
     //
     // RF controls
@@ -157,6 +159,7 @@ int civ_control_power_off(void);
 
 int civ_control_set_ptt(bool enable);
 int civ_control_toggle_tune(void);
+int civ_control_start_tune_cycle(void);
 
 //
 // TX power
