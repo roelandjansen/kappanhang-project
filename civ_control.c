@@ -314,6 +314,23 @@ static int send_cmd(civ_cmd_t* cmd) {
 		log_debug("send_cmd: %s dropped — serial stream not ready", cmd->name);
 		return -1;
 	}
+	
+	// Rate limit: don't send commands faster than 100ms apart to avoid overwhelming radio
+	static struct timespec last_cmd_time = {0};
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	
+	if (last_cmd_time.tv_sec > 0) {
+		long ms_since_last = (now.tv_sec - last_cmd_time.tv_sec) * 1000 +
+		                     (now.tv_nsec - last_cmd_time.tv_nsec) / 1000000;
+		if (ms_since_last < 100) {
+			log_debug("send_cmd: %s rate limited (only %ld ms since last command)", 
+			          cmd->name, ms_since_last);
+			return -1;
+		}
+	}
+	
+	last_cmd_time = now;
 	cmd->pending  = true;
 	cmd->sent_at  = time(NULL);
 	return serial_stream_send(civ->stream, cmd->cmd, cmd->cmd_len);
@@ -548,6 +565,8 @@ int civ_control_toggle_nr(void) {
 int civ_control_set_main_vfo_freq(uint32_t freq) {
 	uint8_t bcd[5];
 	encode_freq_data(freq, bcd);
+	log_debug("set_main_vfo_freq: setting freq to %u Hz, BCD: %02x %02x %02x %02x %02x",
+		freq, bcd[0], bcd[1], bcd[2], bcd[3], bcd[4]);
 	// Use 0x05 (set operating frequency) — supported by all ICOM rigs including
 	// IC-7851. The extended 0x25 command is IC-9700 specific and silently ignored
 	// by older rigs.
@@ -558,8 +577,10 @@ int civ_control_set_main_vfo_freq(uint32_t freq) {
 	g_civ_control.freq      = freq;
 	g_civ_control.band_idx  = find_band_idx(freq);
 	int result = send_cmd(&cmd_set_main_freq);
-	// Immediately log the change (don't wait for radio echo)
-	if (result == 0) {
+	// NOTE: Callers (inc_freq, dec_freq, etc.) will do their own immediate print.
+	// Only print here if called directly (e.g., from F command hotkey).
+	// Check if freq actually changed from last print to avoid duplicate when called from inc/dec.
+	if (result == 0 && freq != g_last_printed_freq) {
 		do_print_freqmode(&g_civ_control);
 		g_freqmode_pending = false;
 	}
