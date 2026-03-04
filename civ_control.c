@@ -144,7 +144,7 @@ static void select_band_table(const char* device_name) {
 static civ_cmd_t cmd_set_ptt, cmd_set_tune, cmd_set_pwr, cmd_set_rf_gain;
 static civ_cmd_t cmd_set_sql, cmd_set_nr, cmd_set_main_freq, cmd_set_sub_freq;
 static civ_cmd_t cmd_set_mode, cmd_set_data_mode, cmd_set_preamp, cmd_set_agc;
-static civ_cmd_t cmd_set_nr_enabled, cmd_set_ts, cmd_set_vfo, cmd_set_split;
+static civ_cmd_t cmd_set_nr_enabled, cmd_set_ts, cmd_set_vfo, cmd_set_split, cmd_query_split;
 static civ_cmd_t cmd_set_power;
 // Each query type gets its own static so concurrent send_cmd calls don't
 // overwrite each other's packet data before serial_stream_send reads it.
@@ -384,6 +384,10 @@ static void civ_control_query_state(void) {
 	uint8_t q_nr[] = {0xFE, 0xFE, addr, 0xE0, 0x14, 0x06, 0xFD};
 	init_cmd(&cmd_query_nr, "queryNR", q_nr, sizeof(q_nr));
 	send_cmd(&cmd_query_nr);
+
+	uint8_t q_split[] = {0xFE, 0xFE, addr, 0xE0, 0x0F, 0xFD};
+	init_cmd(&cmd_query_split, "querySplit", q_split, sizeof(q_split));
+	send_cmd(&cmd_query_split);
 }
 
 static void query_on_mode_change(void) {
@@ -442,14 +446,20 @@ int civ_control_set_ptt(bool enable) {
 int civ_control_toggle_tune(void) {
 	civ_control_t* civ = &g_civ_control;
 	if (civ->ptt) return 0;
-	uint8_t b = civ->tune ? 0x02 : 0x01;
-	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1C, 0x01, b, 0xFD};
-	init_cmd(&cmd_set_tune, "setTune", packet, sizeof(packet));
 	if (!civ->tune) {
+		// Start tuning
+		uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1C, 0x01, 0x01, 0xFD};
+		init_cmd(&cmd_set_tune, "setTune", packet, sizeof(packet));
+		civ->tune = true;
 		civ->tune_timeout_at = time(NULL) + TUNE_TIMEOUT_SEC;
-		log_print("starting antenna tuner");
+		log_print("antenna tuner: starting");
 	} else {
-		log_print("stopping antenna tuner");
+		// Stop tuning
+		uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1C, 0x01, 0x00, 0xFD};
+		init_cmd(&cmd_set_tune, "setTune", packet, sizeof(packet));
+		civ->tune = false;
+		civ->tune_timeout_at = 0;
+		log_print("antenna tuner: stopping");
 	}
 	return send_cmd(&cmd_set_tune);
 }
@@ -839,7 +849,7 @@ int civ_control_set_split(int mode) {
 		case SPLIT_MODE_ON:        b = 0x01; break;
 		case SPLIT_MODE_DUP_MINUS: b = 0x11; break;
 		case SPLIT_MODE_DUP_PLUS:  b = 0x12; break;
-		default:                   b = 0x10; break;
+		default:                   b = 0x00; break;
 	}
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x0F, b, 0xFD};
 	init_cmd(&cmd_set_split, "setSplit", packet, sizeof(packet));
@@ -848,13 +858,9 @@ int civ_control_set_split(int mode) {
 
 int civ_control_toggle_split(void) {
 	civ_control_t* civ = &g_civ_control;
-	int mode;
-	switch (civ->split_mode) {
-		case SPLIT_MODE_OFF:       mode = SPLIT_MODE_ON;        break;
-		case SPLIT_MODE_ON:        mode = SPLIT_MODE_DUP_MINUS; break;
-		case SPLIT_MODE_DUP_MINUS: mode = SPLIT_MODE_DUP_PLUS;  break;
-		default:                   mode = SPLIT_MODE_OFF;        break;
-	}
+	int mode = (civ->split_mode == SPLIT_MODE_OFF) ? SPLIT_MODE_ON : SPLIT_MODE_OFF;
+	civ->split_mode = mode;
+	log_print("split: %s", (mode == SPLIT_MODE_ON) ? "ON" : "OFF");
 	return civ_control_set_split(mode);
 }
 
