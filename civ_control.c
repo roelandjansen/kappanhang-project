@@ -355,13 +355,19 @@ static void civ_control_query_state(void) {
 	init_cmd(&cmd_query_freq, "queryFreq", q_freq, sizeof(q_freq));
 	send_cmd(&cmd_query_freq);
 
+	usleep(110000);  // 110ms delay to avoid rate limiting
+
 	uint8_t q_mode[] = {0xFE, 0xFE, addr, 0xE0, 0x04, 0xFD};
 	init_cmd(&cmd_query_mode, "queryMode", q_mode, sizeof(q_mode));
 	send_cmd(&cmd_query_mode);
 
+	usleep(110000);  // 110ms delay to avoid rate limiting
+
 	uint8_t q_ptt[] = {0xFE, 0xFE, addr, 0xE0, 0x1C, 0x00, 0xFD};
 	init_cmd(&cmd_query_ptt, "queryPTT", q_ptt, sizeof(q_ptt));
 	send_cmd(&cmd_query_ptt);
+
+	usleep(110000);  // 110ms delay to avoid rate limiting
 
 	uint8_t q_data[] = {0xFE, 0xFE, addr, 0xE0, 0x1A, 0x06, 0xFD};
 	init_cmd(&cmd_query_data, "queryDataMode", q_data, sizeof(q_data));
@@ -439,7 +445,12 @@ int civ_control_toggle_tune(void) {
 	uint8_t b = civ->tune ? 0x02 : 0x01;
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1C, 0x01, b, 0xFD};
 	init_cmd(&cmd_set_tune, "setTune", packet, sizeof(packet));
-	if (!civ->tune) civ->tune_timeout_at = time(NULL) + TUNE_TIMEOUT_SEC;
+	if (!civ->tune) {
+		civ->tune_timeout_at = time(NULL) + TUNE_TIMEOUT_SEC;
+		log_print("starting antenna tuner");
+	} else {
+		log_print("stopping antenna tuner");
+	}
 	return send_cmd(&cmd_set_tune);
 }
 
@@ -1059,11 +1070,19 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 						if (!civ->ptt) civ->ptt_timeout_at = 0;
 						log_debug("civ: PTT=%d ptt_timeout_at=%ld", civ->ptt, civ->ptt_timeout_at);
 						break;
-					case 0x01:
+					case 0x01: {
+						bool was_tuning = civ->tune;
 						civ->tune = (payload[1] != 0);
 						if (!civ->tune) civ->tune_timeout_at = 0;
 						log_debug("civ: tune=%d tune_timeout_at=%ld", civ->tune, civ->tune_timeout_at);
+						// Log tune state changes
+						if (civ->tune && !was_tuning) {
+							log_print("antenna tuner: started");
+						} else if (!civ->tune && was_tuning) {
+							log_print("antenna tuner: finished");
+						}
 						break;
+					}
 				}
 			}
 			break;

@@ -22,7 +22,7 @@ static void print_hotkey_help(void) {
 	       "  X          Power off (send to standby)\n"
 	       "  l          Toggle audio monitor (listen)\n"
 	       "  Space      Toggle TX recording\n"
-	       "  t          Toggle tune\n"
+	       "  t          Start/stop antenna tuner\n"
 	       "  m / n      Mode next / prev\n"
 	       "  f / d      Filter next / prev\n"
 	       "  D          Toggle data mode\n"
