@@ -557,7 +557,13 @@ int civ_control_set_main_vfo_freq(uint32_t freq) {
 	// Optimistic update so inc_freq/dec_freq guards don't block on the next keypress
 	g_civ_control.freq      = freq;
 	g_civ_control.band_idx  = find_band_idx(freq);
-	return send_cmd(&cmd_set_main_freq);
+	int result = send_cmd(&cmd_set_main_freq);
+	// Immediately log the change (don't wait for radio echo)
+	if (result == 0) {
+		do_print_freqmode(&g_civ_control);
+		g_freqmode_pending = false;
+	}
+	return result;
 }
 
 int civ_control_set_sub_vfo_freq(uint32_t freq) {
