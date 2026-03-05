@@ -256,6 +256,7 @@ static int control_stream_init_audio(control_stream_t* s, const char* dev_name) 
 	}
 
 	if (rigctld_init_if_needed() != 0) return ERR_GENERIC;
+	log_print("ready — press P to power on, X to power off, q to quit, ? for help");
 	return 0;
 }
 

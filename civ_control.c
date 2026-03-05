@@ -456,20 +456,30 @@ int civ_control_power_on(void) {
 	}
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x18, 0x01, 0xFD};
 	init_cmd(&cmd_set_power, "powerOn", packet, sizeof(packet));
-	log_print("CI-V: sending power-on to %s (0x%02x)", name, civ_addr());
-	civ->power_on_pending = true;
-	civ->power_off_sent   = false;
-	civ->freq = 0;
-	return send_cmd(&cmd_set_power);
+	int result = send_cmd(&cmd_set_power);
+	if (result == 0) {
+		log_print("CI-V: sending power-on to %s (0x%02x)", name, civ_addr());
+		civ->power_on_pending = true;
+		civ->power_off_sent   = false;
+		civ->freq = 0;
+	} else {
+		log_error("CI-V: failed to send power-on to %s (0x%02x)", name, civ_addr());
+	}
+	return result;
 }
 
 int civ_control_power_off(void) {
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x18, 0x00, 0xFD};
 	init_cmd(&cmd_set_power, "powerOff", packet, sizeof(packet));
 	const char* name = g_control_stream.device_name[0] ? g_control_stream.device_name : "rig";
-	log_print("CI-V: sending power-off/standby to %s (0x%02x)", name, civ_addr());
-	g_civ_control.power_off_sent = true;
-	return send_cmd(&cmd_set_power);
+	int result = send_cmd(&cmd_set_power);
+	if (result == 0) {
+		log_print("CI-V: sending power-off/standby to %s (0x%02x)", name, civ_addr());
+		g_civ_control.power_off_sent = true;
+	} else {
+		log_error("CI-V: failed to send power-off to %s (0x%02x)", name, civ_addr());
+	}
+	return result;
 }
 
 //
