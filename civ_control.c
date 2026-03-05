@@ -144,12 +144,12 @@ static void select_band_table(const char* device_name) {
 static civ_cmd_t cmd_set_ptt, cmd_set_tune, cmd_tune_cycle, cmd_set_pwr, cmd_set_rf_gain;
 static civ_cmd_t cmd_set_sql, cmd_set_nr, cmd_set_main_freq, cmd_set_sub_freq;
 static civ_cmd_t cmd_set_mode, cmd_set_data_mode, cmd_set_preamp, cmd_set_agc;
-static civ_cmd_t cmd_set_nr_enabled, cmd_set_ts, cmd_set_vfo, cmd_set_split, cmd_query_split;
+static civ_cmd_t cmd_set_nb_enabled, cmd_set_nr_enabled, cmd_set_ts, cmd_set_vfo, cmd_set_split, cmd_query_split;
 static civ_cmd_t cmd_set_power;
 // Each query type gets its own static so concurrent send_cmd calls don't
 // overwrite each other's packet data before serial_stream_send reads it.
 static civ_cmd_t cmd_query_freq, cmd_query_mode, cmd_query_ptt;
-static civ_cmd_t cmd_query_data, cmd_query_ts, cmd_query_nr_en, cmd_query_nr;
+static civ_cmd_t cmd_query_data, cmd_query_ts, cmd_query_nr_en, cmd_query_nr, cmd_query_nb_en;
 static civ_cmd_t cmd_query_ts_set, cmd_query_tune;
 
 static int send_cmd(civ_cmd_t* cmd);
@@ -381,6 +381,10 @@ static void civ_control_query_state(void) {
 	init_cmd(&cmd_query_nr_en, "queryNREnabled", q_nr_en, sizeof(q_nr_en));
 	send_cmd(&cmd_query_nr_en);
 
+	uint8_t q_nb_en[] = {0xFE, 0xFE, addr, 0xE0, 0x16, 0x22, 0xFD};
+	init_cmd(&cmd_query_nb_en, "queryNBEnabled", q_nb_en, sizeof(q_nb_en));
+	send_cmd(&cmd_query_nb_en);
+
 	uint8_t q_nr[] = {0xFE, 0xFE, addr, 0xE0, 0x14, 0x06, 0xFD};
 	init_cmd(&cmd_query_nr, "queryNR", q_nr, sizeof(q_nr));
 	send_cmd(&cmd_query_nr);
@@ -597,7 +601,17 @@ int civ_control_toggle_nr(void) {
 	uint8_t b = civ->nr_enabled ? 0 : 1;
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x40, b, 0xFD};
 	init_cmd(&cmd_set_nr_enabled, "setNREnabled", packet, sizeof(packet));
+	log_print("noise reduction: %s", b ? "enabled" : "disabled");
 	return send_cmd(&cmd_set_nr_enabled);
+}
+
+int civ_control_toggle_nb(void) {
+	civ_control_t* civ = &g_civ_control;
+	uint8_t b = civ->nb_enabled ? 0 : 1;
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x22, b, 0xFD};
+	init_cmd(&cmd_set_nb_enabled, "setNBEnabled", packet, sizeof(packet));
+	log_print("noise blanker: %s", b ? "enabled" : "disabled");
+	return send_cmd(&cmd_set_nb_enabled);
 }
 
 //
@@ -1063,7 +1077,8 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				switch (payload[0]) {
 					case 0x02: civ->preamp     = payload[1];        break;
 					case 0x12: civ->agc        = payload[1];        break;
-					case 0x40: civ->nr_enabled = (payload[1] != 0); break;
+					case 0x22: civ->nb_enabled = (payload[1] != 0); break;
+				case 0x40: civ->nr_enabled = (payload[1] != 0); break;
 				}
 			}
 			break;

@@ -99,6 +99,7 @@ typedef struct civ_control {
     int  sql_percent;
     int  nr_percent;
     bool nr_enabled;
+    bool nb_enabled;
     int  preamp;
     int  agc;
 
@@ -193,6 +194,7 @@ int civ_control_dec_sql(void);
 int civ_control_inc_nr(void);
 int civ_control_dec_nr(void);
 int civ_control_toggle_nr(void);
+int civ_control_toggle_nb(void);
 
 //
 // Frequency

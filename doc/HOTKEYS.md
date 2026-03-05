@@ -64,7 +64,6 @@ Tuning steps (ICOM standard, selectable with `{`/`}`):
 |-----|--------|
 | `l` | Toggle audio monitor (listen on/off) |
 | Space | Toggle TX recording |
-| `t` | Toggle tune |
 
 ## TX Power
 
@@ -87,7 +86,8 @@ Tuning steps (ICOM standard, selectable with `{`/`}`):
 |-----|--------|
 | `"` / `:` | Squelch +/- |
 | `.` / `,` | Noise reduction level +/- |
-| `/` | Toggle noise reduction on/off |
+| `r` / `/` | Toggle noise reduction (NR) on/off |
+| `N` | Toggle noise blanker (NB) on/off |
 
 ## VFO & Split
 
@@ -102,6 +102,13 @@ Tuning steps (ICOM standard, selectable with `{`/`}`):
 |-----|--------|
 | `p` | Toggle preamp (off / 1 / 2) |
 | `a` | Toggle AGC (slow / mid / fast) |
+
+## Antenna Tuner
+
+| Key | Action |
+|-----|--------|
+| `t` | Toggle antenna tuner on/off |
+| `T` | Enable tuner and start tune cycle |
 
 ## Standby Mode
 

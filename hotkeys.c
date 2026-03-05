@@ -43,7 +43,8 @@ static void print_hotkey_help(void) {
 	       "  !-*(       RF gain 10-90%%\n"
 	       "  \" / :      Squelch +/-\n"
 	       "  . / ,      Noise reduction +/-\n"
-	       "  /          Toggle noise reduction\n"
+	       "  r / /      Toggle noise reduction (NR)\n"
+	       "  N          Toggle noise blanker (NB)\n"
 	       "  F <freq> Enter  Set frequency in Hz (e.g. F 14200000)\n"
 	       "  F ?            Show current frequency\n"
 	       "\n");
@@ -203,7 +204,9 @@ void handle_hotkey(char key) {
 	case ':':  HOTKEY_CMD(civ_control_dec_sql(),            "can't decrease sql"); break;
 	case '.':  HOTKEY_CMD(civ_control_inc_nr(),             "can't increase nr");  break;
 	case ',':  HOTKEY_CMD(civ_control_dec_nr(),             "can't decrease nr");  break;
-	case '/':  HOTKEY_CMD(civ_control_toggle_nr(),          "can't toggle nr");    break;
+	case '/':  /* fallthrough */
+	case 'r':  HOTKEY_CMD(civ_control_toggle_nr(),          "can't toggle nr");    break;
+	case 'N':  HOTKEY_CMD(civ_control_toggle_nb(),          "can't toggle nb");    break;
 	case ']':  HOTKEY_CMD(civ_control_inc_freq(),           "can't increase freq"); break;
 	case '[':  HOTKEY_CMD(civ_control_dec_freq(),           "can't decrease freq"); break;
 	case '>':  HOTKEY_CMD(civ_control_inc_freq_mhz(),       "can't increase freq"); break;
