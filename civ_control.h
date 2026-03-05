@@ -86,6 +86,8 @@ typedef struct civ_control {
     bool            tune;
     time_t          ptt_timeout_at;
     time_t          tune_timeout_at;
+    bool            tune_cycling;         // tune cycle (0x02) actively running
+    bool            tune_log_next_reply;  // always log state on next 0x1C 0x01 reply
     bool            tune_cycle_pending;   // fire tune-cycle packet after short delay
     struct timespec tune_cycle_after;     // monotonic time after which to fire it
 

@@ -457,7 +457,8 @@ int civ_control_toggle_tune(void) {
 		// Stop tuning
 		uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1C, 0x01, 0x00, 0xFD};
 		init_cmd(&cmd_set_tune, "setTune", packet, sizeof(packet));
-		civ->tune = false;
+		civ->tune            = false;
+		civ->tune_cycling    = false;
 		civ->tune_timeout_at = 0;
 		log_print("antenna tuner: disabled");
 	}
@@ -1097,16 +1098,33 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 						log_debug("civ: PTT=%d ptt_timeout_at=%ld", civ->ptt, civ->ptt_timeout_at);
 						break;
 					case 0x01: {
-						bool was_tuning = civ->tune;
-						civ->tune = (payload[1] != 0);
-						if (!civ->tune) civ->tune_timeout_at = 0;
-						log_debug("civ: tune=%d tune_timeout_at=%ld", civ->tune, civ->tune_timeout_at);
-						// Log tune state changes
-						if (civ->tune && !was_tuning) {
-							log_print("antenna tuner: started");
-						} else if (!civ->tune && was_tuning) {
-							log_print("antenna tuner: finished");
+						bool was_tuning  = civ->tune;
+						bool was_cycling = civ->tune_cycling;
+						civ->tune         = (payload[1] != 0x00);
+						civ->tune_cycling = (payload[1] == 0x02);
+						if (!civ->tune) {
+							civ->tune_timeout_at = 0;
+							civ->tune_cycling    = false;
 						}
+						log_debug("civ: tune=%d cycling=%d tune_timeout_at=%ld",
+						          civ->tune, civ->tune_cycling, civ->tune_timeout_at);
+						if (was_cycling && !civ->tune_cycling) {
+							// tune cycle finished — tuner stays enabled
+							civ->tune_timeout_at = 0;
+							log_print("antenna tuner: tune cycle complete, tuner %s",
+							          civ->tune ? "enabled" : "disabled");
+						} else if (civ->tune_cycling && !was_cycling) {
+							log_print("antenna tuner: tune cycle running");
+						} else if (civ->tune && !was_tuning) {
+							log_print("antenna tuner: enabled");
+						} else if (!civ->tune && was_tuning) {
+							log_print("antenna tuner: disabled");
+						} else if (civ->tune_log_next_reply) {
+							log_print("antenna tuner: %s",
+							          civ->tune_cycling ? "tune cycle running" :
+							          civ->tune         ? "enabled" : "disabled");
+						}
+						civ->tune_log_next_reply = false;
 						break;
 					}
 				}
@@ -1163,10 +1181,14 @@ static void* civ_control_loop(void* arg) {
 
 		if (civ->tune_timeout_at > 0 && now >= civ->tune_timeout_at) {
 			civ->tune_timeout_at = 0;
-			log_debug("civ: tune timeout fired, tune=%d — forcing tune off", civ->tune);
+			log_debug("civ: tune timeout fired, tune=%d cycling=%d — polling final state",
+			          civ->tune, civ->tune_cycling);
 			if (civ->tune) {
-				log_print("Tune timeout, assuming done");
-				civ->tune = false;
+				uint8_t addr = civ->radio_address ? civ->radio_address : args_civ_address;
+				uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x1C, 0x01, 0xFD};
+				init_cmd(&cmd_query_tune, "queryTuneFinal", q, sizeof(q));
+				civ->tune_log_next_reply = true;
+				send_cmd(&cmd_query_tune);
 			}
 		}
 
