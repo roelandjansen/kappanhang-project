@@ -72,6 +72,8 @@ typedef struct civ_control {
     split_mode_t split_mode;
     bool         dualwatch;
     bool         sub_active;        // true = sub receiver has focus (D1), false = main (D0)
+    bool         tracking;          // true = sub follows main with fixed offset
+    int32_t      tracking_offset;   // sub_freq - main_freq when tracking enabled
 
     //
     // Mode / filter
@@ -273,6 +275,14 @@ int civ_control_set_sub_filter(int filter_idx);
 int civ_control_inc_sub_filter(void);
 int civ_control_exchange_main_sub(void);
 int civ_control_toggle_dualwatch(void);
+
+//
+// Main/Sub tracking (has_sub_rx models: IC-7610, IC-7851, IC-7760)
+//
+
+int civ_control_toggle_tracking(void);
+int civ_control_set_sub_equal_to_main(void);
+int civ_control_equalize_main_sub(void);
 
 //
 // Band table selection (called when device model is known)

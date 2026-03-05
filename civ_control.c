@@ -696,6 +696,13 @@ int civ_control_set_main_vfo_freq(uint32_t freq) {
 	g_civ_control.freq      = freq;
 	g_civ_control.band_idx  = find_band_idx(freq);
 	int result = send_cmd(&cmd_set_main_freq);
+	// Apply tracking: move sub by same delta if tracking is on
+	if (result == 0 && g_civ_control.has_sub_rx && g_civ_control.tracking &&
+	    g_civ_control.sub_freq > 0) {
+		int32_t new_sub = (int32_t)freq + g_civ_control.tracking_offset;
+		if (new_sub > 0)
+			civ_control_set_sub_vfo_freq((uint32_t)new_sub);
+	}
 	// NOTE: Callers (inc_freq, dec_freq, etc.) will do their own immediate print.
 	// Only print here if called directly (e.g., from F command hotkey).
 	// Check if freq actually changed from last print to avoid duplicate when called from inc/dec.
@@ -830,6 +837,62 @@ int civ_control_toggle_dualwatch(void) {
 		log_print("dualwatch:               %3s", civ->dualwatch ? "ON" : "OFF");
 	else
 		civ->dualwatch = !civ->dualwatch;  // revert on failure
+	return result;
+}
+
+//
+// Main/Sub tracking (IC-7610, IC-7851, IC-7760)
+// Sub follows main with a fixed frequency offset.
+// Offset = sub_freq - main_freq, preserved across main freq changes.
+//
+
+static civ_cmd_t cmd_equalize_main_sub;
+
+int civ_control_toggle_tracking(void) {
+	civ_control_t* civ = &g_civ_control;
+	if (!civ->has_sub_rx) {
+		log_error("sub receiver not supported on this model");
+		return -1;
+	}
+	civ->tracking = !civ->tracking;
+	if (civ->tracking && civ->freq > 0 && civ->sub_freq > 0)
+		civ->tracking_offset = (int32_t)civ->sub_freq - (int32_t)civ->freq;
+	log_print("tracking:                %3s", civ->tracking ? "ON" : "OFF");
+	return 0;
+}
+
+int civ_control_set_sub_equal_to_main(void) {
+	civ_control_t* civ = &g_civ_control;
+	if (!civ->has_sub_rx) {
+		log_error("sub receiver not supported on this model");
+		return -1;
+	}
+	if (civ->freq == 0) {
+		log_error("main freq not yet known");
+		return -1;
+	}
+	civ->tracking_offset = 0;
+	int result = civ_control_set_sub_vfo_freq(civ->freq);
+	if (result == 0)
+		log_print("tracking:                M=S @ %u Hz", civ->freq);
+	return result;
+}
+
+int civ_control_equalize_main_sub(void) {
+	civ_control_t* civ = &g_civ_control;
+	if (!civ->has_sub_rx) {
+		log_error("sub receiver not supported on this model");
+		return -1;
+	}
+	// 0x07 0xB1 — radio copies main freq/mode to sub
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x07, 0xB1, 0xFD};
+	init_cmd(&cmd_equalize_main_sub, "equalizeMainSub", packet, sizeof(packet));
+	int result = send_cmd(&cmd_equalize_main_sub);
+	if (result == 0) {
+		civ->tracking_offset = 0;
+		civ->sub_freq = civ->freq;
+		log_print("tracking:                M=S (equalized)");
+	}
 	return result;
 }
 
@@ -1130,6 +1193,15 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				if (cmd == 0x03)
 					civ->waiting_freq = false;
 				if (new_freq > 0 && new_freq != civ->freq) {
+					// Apply tracking before updating freq so we can compute delta
+					if (civ->has_sub_rx && civ->tracking && civ->sub_freq > 0) {
+						int32_t new_sub = (int32_t)new_freq + civ->tracking_offset;
+						if (new_sub > 0) {
+							pthread_mutex_unlock(&civ->mutex);
+							civ_control_set_sub_vfo_freq((uint32_t)new_sub);
+							pthread_mutex_lock(&civ->mutex);
+						}
+					}
 					civ->freq = new_freq;
 					log_freqmode(civ);
 				} else {
@@ -1369,6 +1441,14 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				uint32_t freq = decode_freq_data(payload + 1, 5);
 				if (payload[0] == 0x00) {
 					bool changed = (freq != civ->freq && freq > 0);
+					if (changed && civ->has_sub_rx && civ->tracking && civ->sub_freq > 0) {
+						int32_t new_sub = (int32_t)freq + civ->tracking_offset;
+						if (new_sub > 0) {
+							pthread_mutex_unlock(&civ->mutex);
+							civ_control_set_sub_vfo_freq((uint32_t)new_sub);
+							pthread_mutex_lock(&civ->mutex);
+						}
+					}
 					civ->freq    = freq;
 					civ->band_idx = find_band_idx(freq);
 					civ->last_vfo_freq_received_at = time(NULL);

@@ -46,6 +46,9 @@ static void print_hotkey_help(void) {
 	       "  r / /           Toggle noise reduction (NR)\n"
 	       "  N               Toggle noise blanker (NB)\n"
 	       "  w               Toggle dualwatch (sub receiver on/off)\n"
+	       "  k               Toggle main/sub tracking (sub follows main)\n"
+	       "  =               Set sub = main (zero offset)\n"
+	       "  e               Equalize main/sub (radio copies main to sub)\n"
 	       "  M               Sub receiver mode next\n"
 	       "  x               Toggle focus main / sub\n"
 	       "  F <freq> Enter  Set frequency in Hz (e.g. F 14200000)\n"
@@ -217,6 +220,9 @@ void handle_hotkey(char key) {
 	case '}':  HOTKEY_CMD(civ_control_inc_ts(),             "can't increase ts"); break;
 	case '{':  HOTKEY_CMD(civ_control_dec_ts(),             "can't decrease ts"); break;
 	case 'w':  HOTKEY_CMD(civ_control_toggle_dualwatch(),   "can't toggle dualwatch"); break;
+	case 'k':  HOTKEY_CMD(civ_control_toggle_tracking(),    "can't toggle tracking");  break;
+	case '=':  HOTKEY_CMD(civ_control_set_sub_equal_to_main(), "can't set M=S");       break;
+	case 'e':  HOTKEY_CMD(civ_control_equalize_main_sub(),  "can't equalize M=S");     break;
 	case 'M':  civ_control_inc_sub_mode(); break;
 	case 'x':  HOTKEY_CMD(civ_control_exchange_main_sub(),  "can't exchange main/sub"); break;
 	case 'm':  HOTKEY_CMD(civ_control_inc_operating_mode(), "can't change mode"); break;

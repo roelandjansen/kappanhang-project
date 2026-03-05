@@ -96,6 +96,17 @@ Tuning steps (ICOM standard, selectable with `{`/`}`):
 | `o` | Toggle VFO A/B |
 | `s` | Toggle split (off → on → dup- → dup+) |
 
+## Sub Receiver (IC-7610 / IC-7851 / IC-7760 only)
+
+| Key | Action |
+|-----|--------|
+| `w` | Toggle dualwatch on/off |
+| `x` | Toggle focus between main and sub |
+| `M` | Sub receiver mode next (only when dualwatch on) |
+| `k` | Toggle main/sub tracking (sub follows main with fixed offset) |
+| `=` | Set sub frequency = main (zero offset) |
+| `e` | Equalize: radio copies main freq + mode + filter to sub (`0x07 0xB1`) |
+
 ## Receiver
 
 | Key | Action |
