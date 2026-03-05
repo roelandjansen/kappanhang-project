@@ -420,6 +420,21 @@ static void civ_control_query_state(void) {
 
 		usleep(110000);
 
+		// Query dualwatch state (0x07 0xC2) and focus (0x07 0xD2)
+		uint8_t q_dw[] = {0xFE, 0xFE, addr, 0xE0, 0x07, 0xC2, 0xFD};
+		static civ_cmd_t cmd_query_dualwatch;
+		init_cmd(&cmd_query_dualwatch, "queryDualwatch", q_dw, sizeof(q_dw));
+		send_cmd(&cmd_query_dualwatch);
+
+		usleep(110000);
+
+		uint8_t q_focus[] = {0xFE, 0xFE, addr, 0xE0, 0x07, 0xD2, 0xFD};
+		static civ_cmd_t cmd_query_focus;
+		init_cmd(&cmd_query_focus, "queryFocus", q_focus, sizeof(q_focus));
+		send_cmd(&cmd_query_focus);
+
+		usleep(110000);
+
 		uint8_t q_sub_freq[] = {0xFE, 0xFE, addr, 0xE0, 0x25, 0x01, 0xFD};
 		init_cmd(&cmd_set_sub_freq, "querySubFreq", q_sub_freq, sizeof(q_sub_freq));
 		send_cmd(&cmd_set_sub_freq);
@@ -719,6 +734,9 @@ int civ_control_set_sub_mode(int mode_idx) {
 	int result = send_cmd(&cmd_set_sub_mode);
 	if (result == 0) {
 		civ->sub_mode_idx = mode_idx;
+		log_print("sub:                     mode: %-6s  filter: %s",
+		          civ_operating_modes[mode_idx].name,
+		          civ_filters[civ->sub_filter_idx].name);
 		status_log_report_sub_mode(
 			civ_operating_modes[mode_idx].name,
 			civ->sub_data_mode != 0,
@@ -729,10 +747,11 @@ int civ_control_set_sub_mode(int mode_idx) {
 
 int civ_control_inc_sub_mode(void) {
 	civ_control_t* civ = &g_civ_control;
-	if (!civ->dualwatch) {
-		log_error("enable dualwatch first (w)");
+	if (!civ->has_sub_rx) {
+		log_error("sub receiver not supported on this model");
 		return -1;
 	}
+	if (!civ->dualwatch) return 0;
 	int idx = (civ->sub_mode_idx + 1) % (int)CIV_OPERATING_MODES_COUNT;
 	return civ_control_set_sub_mode(idx);
 }
@@ -743,10 +762,7 @@ int civ_control_set_sub_filter(int filter_idx) {
 		log_error("sub receiver not supported on this model");
 		return -1;
 	}
-	if (!civ->dualwatch) {
-		log_error("enable dualwatch first (w)");
-		return -1;
-	}
+	if (!civ->dualwatch) return 0;
 	if (filter_idx < 0 || filter_idx >= (int)CIV_FILTERS_COUNT) return -1;
 	uint8_t mode_code = civ_operating_modes[civ->sub_mode_idx].code;
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x26, 0x01,
@@ -783,7 +799,7 @@ int civ_control_exchange_main_sub(void) {
 	int result = send_cmd(&cmd_exchange_main_sub);
 	if (result == 0) {
 		civ->sub_active = new_sub_active;
-		log_print("focus: %s", new_sub_active ? "SUB" : "MAIN");
+		log_print("focus:                   %4s", new_sub_active ? "SUB" : "MAIN");
 		// Re-query the newly focused receiver's freq and mode so the status bar
 		// reflects current state (0x03/0x04 always return the focused VFO).
 		usleep(150000);
@@ -811,7 +827,7 @@ int civ_control_toggle_dualwatch(void) {
 	init_cmd(&cmd_dualwatch, "toggleDualwatch", packet, sizeof(packet));
 	int result = send_cmd(&cmd_dualwatch);
 	if (result == 0)
-		log_print("dualwatch: %s", civ->dualwatch ? "ON" : "OFF");
+		log_print("dualwatch:               %3s", civ->dualwatch ? "ON" : "OFF");
 	else
 		civ->dualwatch = !civ->dualwatch;  // revert on failure
 	return result;
@@ -1159,6 +1175,12 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 						civ->sub_active = true;
 						log_debug("civ: focus -> SUB");
 						break;
+					case 0xD2:
+						// Read response for focus query: payload[1] = 0x00 (main) or 0x01 (sub)
+						if (payload_len >= 2)
+							civ->sub_active = (payload[1] == 0x01);
+						log_debug("civ: focus state = %s", civ->sub_active ? "SUB" : "MAIN");
+						break;
 					case 0xC0:
 						civ->dualwatch = false;
 						log_debug("civ: dualwatch OFF");
@@ -1166,6 +1188,12 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 					case 0xC1:
 						civ->dualwatch = true;
 						log_debug("civ: dualwatch ON");
+						break;
+					case 0xC2:
+						// Read response for dualwatch query: payload[1] = 0x00 (off) or 0x01 (on)
+						if (payload_len >= 2)
+							civ->dualwatch = (payload[1] == 0x01);
+						log_debug("civ: dualwatch state = %s", civ->dualwatch ? "ON" : "OFF");
 						break;
 					default:
 						break;
