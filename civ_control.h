@@ -58,6 +58,11 @@ typedef struct civ_control {
     size_t     pending_cmds_capacity;
 
     //
+    // Capability flags (set from device model on connect)
+    //
+    bool has_sub_rx;             // true for IC-7610, IC-7851, IC-7760
+
+    //
     // VFO state
     //
     uint32_t     freq;
@@ -65,6 +70,8 @@ typedef struct civ_control {
     int          band_idx;
     bool         vfo_b_active;
     split_mode_t split_mode;
+    bool         dualwatch;
+    bool         sub_active;        // true = sub receiver has focus (D1), false = main (D0)
 
     //
     // Mode / filter
@@ -72,6 +79,13 @@ typedef struct civ_control {
     int  operating_mode_idx;
     int  data_mode;              // 0=off, 1=D1, 2=D2, 3=D3
     int  filter_idx;
+
+    //
+    // Sub receiver mode / filter (has_sub_rx models only)
+    //
+    int  sub_mode_idx;
+    int  sub_data_mode;          // 0=off, 1=D1, 2=D2, 3=D3
+    int  sub_filter_idx;
 
     //
     // Tuning step
@@ -132,6 +146,8 @@ typedef struct civ_control {
     bool waiting_freq;
     bool waiting_mode;
     bool waiting_data;
+    bool waiting_sub_freq;
+    bool waiting_sub_mode;
 
     // Set after power-on, cleared when freq is known (rig has finished booting)
     bool power_on_pending;
@@ -246,6 +262,17 @@ int civ_control_set_vfo(uint8_t vfo);
 int civ_control_toggle_vfo(void);
 int civ_control_set_split(int mode);
 int civ_control_toggle_split(void);
+
+//
+// Sub receiver (has_sub_rx models: IC-7610, IC-7851, IC-7760)
+//
+
+int civ_control_set_sub_mode(int mode_idx);
+int civ_control_inc_sub_mode(void);
+int civ_control_set_sub_filter(int filter_idx);
+int civ_control_inc_sub_filter(void);
+int civ_control_exchange_main_sub(void);
+int civ_control_toggle_dualwatch(void);
 
 //
 // Band table selection (called when device model is known)

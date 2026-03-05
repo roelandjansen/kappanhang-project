@@ -102,15 +102,24 @@ static void select_band_table(const char* device_name) {
 			civ_bands = civ_bands_705;
 			civ_bands_count = sizeof(civ_bands_705) / sizeof(civ_bands_705[0]);
 			log_print("using IC-705 band table (HF + FM/Air RX + VHF/UHF)");
+			g_civ_control.has_sub_rx = false;
 		} else if (args_radio_model == 9700) {
 			civ_bands = civ_bands_vhfuhf;
 			civ_bands_count = sizeof(civ_bands_vhfuhf) / sizeof(civ_bands_vhfuhf[0]);
 			log_print("using IC-9700 band table (2m/70cm/23cm)");
-		} else {
-			// Any other model number (7610, 7851, 7300, etc.) gets HF bands
+			g_civ_control.has_sub_rx = false;
+		} else if (args_radio_model == 7610 || args_radio_model == 7851 ||
+		           args_radio_model == 7760) {
 			civ_bands = civ_bands_hf;
 			civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
 			log_print("using standard HF band table (160m-6m) for model %d", args_radio_model);
+			g_civ_control.has_sub_rx = true;
+		} else {
+			// Any other model number (7300, etc.) gets HF bands, no sub rx
+			civ_bands = civ_bands_hf;
+			civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
+			log_print("using standard HF band table (160m-6m) for model %d", args_radio_model);
+			g_civ_control.has_sub_rx = false;
 		}
 		return;
 	}
@@ -129,20 +138,31 @@ static void select_band_table(const char* device_name) {
 		civ_bands = civ_bands_705;
 		civ_bands_count = sizeof(civ_bands_705) / sizeof(civ_bands_705[0]);
 		log_print("using IC-705 band table (HF + FM/Air RX + VHF/UHF)");
+		g_civ_control.has_sub_rx = false;
 	} else if (strstr(device_name, "IC-9700")) {
 		civ_bands = civ_bands_vhfuhf;
 		civ_bands_count = sizeof(civ_bands_vhfuhf) / sizeof(civ_bands_vhfuhf[0]);
 		log_print("using IC-9700 band table (2m/70cm/23cm)");
+		g_civ_control.has_sub_rx = false;
+	} else if (strstr(device_name, "IC-7610") || strstr(device_name, "IC-7851") ||
+	           strstr(device_name, "IC-7760")) {
+		civ_bands = civ_bands_hf;
+		civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
+		log_print("using standard HF band table (160m-6m), sub receiver enabled");
+		g_civ_control.has_sub_rx = true;
 	} else {
-		// IC-7610, IC-7851, IC-7300, and any other HF rig
+		// IC-7300, and any other HF rig without dual receiver
 		civ_bands = civ_bands_hf;
 		civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
 		log_print("using standard HF band table (160m-6m)");
+		g_civ_control.has_sub_rx = false;
 	}
 }
 
 static civ_cmd_t cmd_set_ptt, cmd_set_tune, cmd_tune_cycle, cmd_set_pwr, cmd_set_rf_gain;
 static civ_cmd_t cmd_set_sql, cmd_set_nr, cmd_set_main_freq, cmd_set_sub_freq;
+static civ_cmd_t cmd_set_sub_mode, cmd_set_sub_filter, cmd_exchange_main_sub;
+static civ_cmd_t cmd_dualwatch;
 static civ_cmd_t cmd_set_mode, cmd_set_data_mode, cmd_set_preamp, cmd_set_agc;
 static civ_cmd_t cmd_set_nb_enabled, cmd_set_nr_enabled, cmd_set_ts, cmd_set_vfo, cmd_set_split, cmd_query_split;
 static civ_cmd_t cmd_set_power;
@@ -392,6 +412,24 @@ static void civ_control_query_state(void) {
 	uint8_t q_split[] = {0xFE, 0xFE, addr, 0xE0, 0x0F, 0xFD};
 	init_cmd(&cmd_query_split, "querySplit", q_split, sizeof(q_split));
 	send_cmd(&cmd_query_split);
+
+	// Sub receiver queries (IC-7610, IC-7851, IC-7760 only)
+	if (g_civ_control.has_sub_rx) {
+		g_civ_control.waiting_sub_freq = true;
+		g_civ_control.waiting_sub_mode = true;
+
+		usleep(110000);
+
+		uint8_t q_sub_freq[] = {0xFE, 0xFE, addr, 0xE0, 0x25, 0x01, 0xFD};
+		init_cmd(&cmd_set_sub_freq, "querySubFreq", q_sub_freq, sizeof(q_sub_freq));
+		send_cmd(&cmd_set_sub_freq);
+
+		usleep(110000);
+
+		uint8_t q_sub_mode[] = {0xFE, 0xFE, addr, 0xE0, 0x26, 0x01, 0xFD};
+		init_cmd(&cmd_set_sub_mode, "querySubMode", q_sub_mode, sizeof(q_sub_mode));
+		send_cmd(&cmd_set_sub_mode);
+	}
 }
 
 static void query_on_mode_change(void) {
@@ -650,6 +688,123 @@ int civ_control_set_sub_vfo_freq(uint32_t freq) {
 	                    bcd[0], bcd[1], bcd[2], bcd[3], bcd[4], 0xFD};
 	init_cmd(&cmd_set_sub_freq, "setSubFreq", packet, sizeof(packet));
 	return send_cmd(&cmd_set_sub_freq);
+}
+
+//
+// Sub receiver mode / filter (IC-7610, IC-7851, IC-7760)
+//
+
+int civ_control_set_sub_mode(int mode_idx) {
+	civ_control_t* civ = &g_civ_control;
+	if (!civ->has_sub_rx) {
+		log_error("sub receiver not supported on this model");
+		return -1;
+	}
+	if (mode_idx < 0 || mode_idx >= (int)CIV_OPERATING_MODES_COUNT) return -1;
+	// 0x26 0x01 <mode> <filter> — keep current filter
+	uint8_t filter_code = civ_filters[civ->sub_filter_idx].code;
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x26, 0x01,
+	                    civ_operating_modes[mode_idx].code, filter_code, 0xFD};
+	init_cmd(&cmd_set_sub_mode, "setSubMode", packet, sizeof(packet));
+	int result = send_cmd(&cmd_set_sub_mode);
+	if (result == 0) {
+		civ->sub_mode_idx = mode_idx;
+		status_log_report_sub_mode(
+			civ_operating_modes[mode_idx].name,
+			civ->sub_data_mode != 0,
+			civ_filters[civ->sub_filter_idx].name);
+	}
+	return result;
+}
+
+int civ_control_inc_sub_mode(void) {
+	civ_control_t* civ = &g_civ_control;
+	if (!civ->dualwatch) {
+		log_error("enable dualwatch first (w)");
+		return -1;
+	}
+	int idx = (civ->sub_mode_idx + 1) % (int)CIV_OPERATING_MODES_COUNT;
+	return civ_control_set_sub_mode(idx);
+}
+
+int civ_control_set_sub_filter(int filter_idx) {
+	civ_control_t* civ = &g_civ_control;
+	if (!civ->has_sub_rx) {
+		log_error("sub receiver not supported on this model");
+		return -1;
+	}
+	if (!civ->dualwatch) {
+		log_error("enable dualwatch first (w)");
+		return -1;
+	}
+	if (filter_idx < 0 || filter_idx >= (int)CIV_FILTERS_COUNT) return -1;
+	uint8_t mode_code = civ_operating_modes[civ->sub_mode_idx].code;
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x26, 0x01,
+	                    mode_code, civ_filters[filter_idx].code, 0xFD};
+	init_cmd(&cmd_set_sub_filter, "setSubFilter", packet, sizeof(packet));
+	int result = send_cmd(&cmd_set_sub_filter);
+	if (result == 0) {
+		civ->sub_filter_idx = filter_idx;
+		status_log_report_sub_mode(
+			civ_operating_modes[civ->sub_mode_idx].name,
+			civ->sub_data_mode != 0,
+			civ_filters[filter_idx].name);
+	}
+	return result;
+}
+
+int civ_control_inc_sub_filter(void) {
+	civ_control_t* civ = &g_civ_control;
+	int idx = (civ->sub_filter_idx + 1) % (int)CIV_FILTERS_COUNT;
+	return civ_control_set_sub_filter(idx);
+}
+
+int civ_control_exchange_main_sub(void) {
+	civ_control_t* civ = &g_civ_control;
+	if (!civ->has_sub_rx) {
+		log_error("sub receiver not supported on this model");
+		return -1;
+	}
+	// Toggle focus: D0 = main, D1 = sub
+	bool new_sub_active = !civ->sub_active;
+	uint8_t subcmd = new_sub_active ? 0xD1 : 0xD0;
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x07, subcmd, 0xFD};
+	init_cmd(&cmd_exchange_main_sub, "focusMainSub", packet, sizeof(packet));
+	int result = send_cmd(&cmd_exchange_main_sub);
+	if (result == 0) {
+		civ->sub_active = new_sub_active;
+		log_print("focus: %s", new_sub_active ? "SUB" : "MAIN");
+		// Re-query the newly focused receiver's freq and mode so the status bar
+		// reflects current state (0x03/0x04 always return the focused VFO).
+		usleep(150000);
+		uint8_t addr = civ_addr();
+		uint8_t q_freq[] = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
+		init_cmd(&cmd_query_freq, "queryFreqAfterFocus", q_freq, sizeof(q_freq));
+		send_cmd(&cmd_query_freq);
+		usleep(110000);
+		uint8_t q_mode[] = {0xFE, 0xFE, addr, 0xE0, 0x04, 0xFD};
+		init_cmd(&cmd_query_mode, "queryModeAfterFocus", q_mode, sizeof(q_mode));
+		send_cmd(&cmd_query_mode);
+	}
+	return result;
+}
+
+int civ_control_toggle_dualwatch(void) {
+	civ_control_t* civ = &g_civ_control;
+	if (!civ->has_sub_rx) {
+		log_error("sub receiver not supported on this model");
+		return -1;
+	}
+	civ->dualwatch = !civ->dualwatch;
+	uint8_t subcmd = civ->dualwatch ? 0xC1 : 0xC0;
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x07, subcmd, 0xFD};
+	init_cmd(&cmd_dualwatch, "toggleDualwatch", packet, sizeof(packet));
+	int result = send_cmd(&cmd_dualwatch);
+	if (result == 0)
+		log_print("dualwatch: %s", civ->dualwatch ? "ON" : "OFF");
+	else
+		civ->dualwatch = !civ->dualwatch;  // revert on failure
+	return result;
 }
 
 int civ_control_inc_freq(void) {
@@ -983,6 +1138,31 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 			}
 			break;
 
+		case 0x07:
+			if (payload_len >= 1) {
+				switch (payload[0]) {
+					case 0xD0:
+						civ->sub_active = false;
+						log_debug("civ: focus -> MAIN");
+						break;
+					case 0xD1:
+						civ->sub_active = true;
+						log_debug("civ: focus -> SUB");
+						break;
+					case 0xC0:
+						civ->dualwatch = false;
+						log_debug("civ: dualwatch OFF");
+						break;
+					case 0xC1:
+						civ->dualwatch = true;
+						log_debug("civ: dualwatch ON");
+						break;
+					default:
+						break;
+				}
+			}
+			break;
+
 		case 0x0F:
 			if (payload_len >= 1) {
 				switch (payload[0]) {
@@ -1157,7 +1337,27 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 					if (changed) log_freqmode(civ);
 				} else if (payload[0] == 0x01) {
 					civ->sub_freq = freq;
+					civ->waiting_sub_freq = false;
+					if (freq > 0) status_log_report_sub_frequency(freq);
 				}
+			}
+			break;
+
+		case 0x26:
+			// Sub receiver mode/filter (IC-7610, IC-7851, IC-7760)
+			if (payload_len >= 3 && payload[0] == 0x01) {
+				int mode_idx   = find_mode_idx(payload[1]);
+				int filter_idx = find_filter_idx(payload[2]);
+				civ->sub_mode_idx   = mode_idx;
+				civ->sub_filter_idx = filter_idx;
+				civ->waiting_sub_mode = false;
+				status_log_report_sub_mode(
+					civ_operating_modes[mode_idx].name,
+					civ->sub_data_mode != 0,
+					civ_filters[filter_idx].name);
+				log_debug("civ: sub mode=%s filter=%s",
+				          civ_operating_modes[mode_idx].name,
+				          civ_filters[filter_idx].name);
 			}
 			break;
 
