@@ -120,8 +120,25 @@ static void audio_queue_play(audio_stream_t* s, const uint8_t* data, size_t len)
     pthread_mutex_lock(&s->pa_mutex);
     if (s->playback_stream) {
         int error;
-        if (pa_simple_write(s->playback_stream, data, len, &error) < 0)
-            log_error("PulseAudio write failed: %s", pa_strerror(error));
+        //
+        // In stereo mode with dual watch off, the radio only populates the L
+        // channel. Copy L to R so the listener hears audio in both ears.
+        //
+        if (args_stereo && !g_civ_control.dualwatch && len >= 4 && (len % 4) == 0) {
+            uint8_t buf[len];
+            const int16_t* src = (const int16_t*)data;
+            int16_t* dst = (int16_t*)buf;
+            size_t frames = len / 4;
+            for (size_t i = 0; i < frames; i++) {
+                dst[i * 2]     = src[i * 2];      // L
+                dst[i * 2 + 1] = src[i * 2];      // R = L
+            }
+            if (pa_simple_write(s->playback_stream, buf, len, &error) < 0)
+                log_error("PulseAudio write failed: %s", pa_strerror(error));
+        } else {
+            if (pa_simple_write(s->playback_stream, data, len, &error) < 0)
+                log_error("PulseAudio write failed: %s", pa_strerror(error));
+        }
     }
     pthread_mutex_unlock(&s->pa_mutex);
 }
