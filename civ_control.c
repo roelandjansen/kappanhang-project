@@ -376,7 +376,7 @@ static int send_cmd(civ_cmd_t* cmd) {
 	if (g_reply_queue_len < REPLY_QUEUE_SIZE) {
 		reply_entry_t* e = &g_reply_queue[g_reply_queue_head];
 		memset(e, 0, sizeof(*e));
-		strncpy(e->name, cmd->name, sizeof(e->name) - 1);
+		memcpy(e->name, cmd->name, sizeof(e->name));
 		e->cmd_byte  = cmd->cmd_len >= 5 ? cmd->cmd[4] : 0;
 		e->has_sub   = cmd->cmd_len >= 6;
 		e->sub_byte  = e->has_sub ? cmd->cmd[5] : 0;
@@ -390,7 +390,7 @@ static int send_cmd(civ_cmd_t* cmd) {
 		// head was not advanced — overwrite the slot head points to
 		reply_entry_t* e = &g_reply_queue[g_reply_queue_head];
 		memset(e, 0, sizeof(*e));
-		strncpy(e->name, cmd->name, sizeof(e->name) - 1);
+		memcpy(e->name, cmd->name, sizeof(e->name));
 		e->cmd_byte  = cmd->cmd_len >= 5 ? cmd->cmd[4] : 0;
 		e->has_sub   = cmd->cmd_len >= 6;
 		e->sub_byte  = e->has_sub ? cmd->cmd[5] : 0;
