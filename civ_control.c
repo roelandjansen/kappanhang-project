@@ -1451,25 +1451,67 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 			}
 			break;
 
-		case 0xfa:
-			// NG reply — command rejected by the rig (e.g. frequency out of range).
-			// If the rejected command was setMainFreq, roll back the optimistic freq
-			// update, report the error, and re-query the rig for the actual frequency.
-			if (strcmp(g_last_sent_cmd_name, "setMainFreq") == 0) {
+		case 0xfa: {
+			// NG reply — command rejected by the rig.
+			// For commands with optimistic local state updates, roll back by
+			// re-querying the rig so the display reflects the actual state.
+			uint8_t addr = civ_addr();
+			const char* cn = g_last_sent_cmd_name;
+
+			if (strcmp(cn, "setMainFreq") == 0) {
 				char freq_str[32];
 				format_freq(g_last_sent_main_freq, freq_str, sizeof(freq_str));
-				log_print("frequency rejected by rig: %s is out of range — keeping current freq", freq_str);
-				civ->freq = 0;  // force 0x03 reply to update freq and redisplay
-				uint8_t addr = civ_addr();
-				uint8_t q_freq[] = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
-				init_cmd(&cmd_query_freq, "queryFreq", q_freq, sizeof(q_freq));
+				log_print("rejected by rig: %s out of range — keeping current freq", freq_str);
+				civ->freq = 0;  // force 0x03 reply to update and redisplay
+				uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
+				init_cmd(&cmd_query_freq, "queryFreq", q, sizeof(q));
 				pthread_mutex_unlock(&civ->mutex);
 				send_cmd(&cmd_query_freq);
 				pthread_mutex_lock(&civ->mutex);
+
+			} else if (strcmp(cn, "setSubFreq") == 0) {
+				char freq_str[32];
+				format_freq(civ->sub_freq, freq_str, sizeof(freq_str));
+				log_print("rejected by rig: sub freq %s out of range — keeping current sub freq", freq_str);
+				civ->sub_freq = 0;  // force 0x25 0x01 reply to update
+				uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x25, 0x01, 0xFD};
+				init_cmd(&cmd_set_sub_freq, "querySubFreq", q, sizeof(q));
+				pthread_mutex_unlock(&civ->mutex);
+				send_cmd(&cmd_set_sub_freq);
+				pthread_mutex_lock(&civ->mutex);
+
+			} else if (strcmp(cn, "setMode") == 0 || strcmp(cn, "setDataMode") == 0) {
+				log_print("rejected by rig: mode/filter change not accepted — re-querying");
+				uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x04, 0xFD};
+				init_cmd(&cmd_query_mode, "queryMode", q, sizeof(q));
+				pthread_mutex_unlock(&civ->mutex);
+				send_cmd(&cmd_query_mode);
+				pthread_mutex_lock(&civ->mutex);
+
+			} else if (strcmp(cn, "setSplit") == 0) {
+				log_print("rejected by rig: split change not accepted — re-querying");
+				uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x0F, 0xFD};
+				init_cmd(&cmd_query_split, "querySplit", q, sizeof(q));
+				pthread_mutex_unlock(&civ->mutex);
+				send_cmd(&cmd_query_split);
+				pthread_mutex_lock(&civ->mutex);
+
+			} else if (strcmp(cn, "setVFO") == 0 || strcmp(cn, "focusMainSub") == 0) {
+				log_print("rejected by rig: VFO change not accepted — re-querying");
+				uint8_t q_freq[] = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
+				uint8_t q_mode[] = {0xFE, 0xFE, addr, 0xE0, 0x04, 0xFD};
+				init_cmd(&cmd_query_freq, "queryFreq", q_freq, sizeof(q_freq));
+				init_cmd(&cmd_query_mode, "queryMode", q_mode, sizeof(q_mode));
+				pthread_mutex_unlock(&civ->mutex);
+				send_cmd(&cmd_query_freq);
+				send_cmd(&cmd_query_mode);
+				pthread_mutex_lock(&civ->mutex);
+
 			} else {
-				log_debug("civ: NG ack for cmd=%s", g_last_sent_cmd_name);
+				log_debug("civ: NG ack for cmd=%s", cn);
 			}
 			break;
+		}
 
 		case 0xfb:
 			log_debug("civ: OK ack");
