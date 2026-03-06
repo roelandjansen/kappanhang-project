@@ -16,6 +16,7 @@
 #include <sys/wait.h>
 #include <fcntl.h>
 #define AUDIO_CHANNELS     1
+#define AUDIO_CHANNELS_STEREO 2
 extern void report_error(const char* error_msg, bool need_wait);
 audio_stream_t g_audio_stream = {0};
 // Check if a PulseAudio sink with the given name exists.
@@ -63,7 +64,7 @@ static pa_simple* audio_pa_open(const char* device_name) {
     pa_sample_spec ss = {
         .format   = PA_SAMPLE_S16LE,
         .rate     = AUDIO_SAMPLE_RATE,
-        .channels = AUDIO_CHANNELS
+        .channels = args_stereo ? AUDIO_CHANNELS_STEREO : AUDIO_CHANNELS
     };
     int error;
     // Check if the named sink exists before trying to open it.

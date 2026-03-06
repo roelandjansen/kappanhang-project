@@ -177,7 +177,7 @@ int control_stream_send_request_serial_and_audio(control_stream_t* s) {
 
 	memcpy(&pkt[96], username_encoded, 16);
 	pkt[112] = 0x01; pkt[113] = 0x01;
-	pkt[114] = 0x04; pkt[115] = 0x04;
+	pkt[114] = args_stereo ? 0x10 : 0x04; pkt[115] = 0x04;
 	pkt[118] = (AUDIO_SAMPLE_RATE >> 8) & 0xff;
 	pkt[119] =  AUDIO_SAMPLE_RATE & 0xff;
 	pkt[122] = (AUDIO_SAMPLE_RATE >> 8) & 0xff;

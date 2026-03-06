@@ -21,6 +21,7 @@ extern int args_radio_model;  // Radio model override: 705, 7610, 7851, 9700, et
 // Mutually exclusive. CI-V address is auto-discovered unless -c is given.
 extern bool args_power_on;
 extern bool args_power_off;
+extern bool args_stereo;
 int parse_args(int argc, char** argv);
 void print_usage(const char* program_name);
 void args_cleanup(void);
