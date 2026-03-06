@@ -1632,6 +1632,7 @@ static void* civ_control_loop(void* arg) {
 	civ_control_t* civ = (civ_control_t*)arg;
 	time_t last_tune_poll    = 0;
 	time_t last_status_print = 0;
+	time_t last_dw_poll      = 0;
 
 	while (!civ->stop_requested) {
 		time_t now = time(NULL);
@@ -1678,6 +1679,15 @@ static void* civ_control_loop(void* arg) {
 			uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x1C, 0x01, 0xFD};
 			init_cmd(&cmd_query_tune, "queryTune", q, sizeof(q));
 			send_cmd(&cmd_query_tune);
+		}
+
+		if (args_stereo && civ->has_sub_rx && now - last_dw_poll >= 2) {
+			last_dw_poll = now;
+			uint8_t addr = civ->radio_address ? civ->radio_address : args_civ_address;
+			uint8_t q_dw[] = {0xFE, 0xFE, addr, 0xE0, 0x07, 0xC2, 0xFD};
+			static civ_cmd_t cmd_poll_dualwatch;
+			init_cmd(&cmd_poll_dualwatch, "pollDualwatch", q_dw, sizeof(q_dw));
+			send_cmd(&cmd_poll_dualwatch);
 		}
 
 		if (civ->power_on_pending && civ->freq == 0) {
