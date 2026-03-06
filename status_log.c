@@ -51,9 +51,8 @@ typedef struct {
     char tx_power[32];
     char rf_gain[32];
     char sql[32];
-    char nr[32];
-    
     bool nr_enabled;
+    bool nb_enabled;
     char s[16];
     bool ovf;
     char swr[16];
@@ -328,6 +327,14 @@ void status_log_report_nr_enabled(bool enabled) {
     pthread_mutex_unlock(&g_status_log.mutex);
 }
 
+void status_log_report_nb_enabled(bool enabled) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        g_status_log.data->nb_enabled = enabled;
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
 void status_log_report_s(const char* s_value) {
     pthread_mutex_lock(&g_status_log.mutex);
     if (g_status_log.data) {
@@ -404,14 +411,6 @@ void status_log_report_sql(int percent) {
     pthread_mutex_unlock(&g_status_log.mutex);
 }
 
-void status_log_report_nr(int percent) {
-    pthread_mutex_lock(&g_status_log.mutex);
-    if (g_status_log.data) {
-        snprintf(g_status_log.data->nr, sizeof(g_status_log.data->nr), "%d%%", percent);
-    }
-    pthread_mutex_unlock(&g_status_log.mutex);
-}
-
 void status_log_report_split(int mode, const char* split) {
     pthread_mutex_lock(&g_status_log.mutex);
     if (g_status_log.data) {
@@ -450,13 +449,11 @@ static void status_log_update(void) {
         strcat(line1_tmp, " ");
         strcat(line1_tmp, d->agc);
     }
-    if (d->nr[0]) {
+    if (d->nr_enabled) {
         strcat(line1_tmp, " NR");
-        if (d->nr_enabled) {
-            strcat(line1_tmp, d->nr);
-        } else {
-            strcat(line1_tmp, "-");
-        }
+    }
+    if (d->nb_enabled) {
+        strcat(line1_tmp, " NB");
     }
     if (d->rf_gain[0]) {
         strcat(line1_tmp, " rfg ");

@@ -160,7 +160,7 @@ static void select_band_table(const char* device_name) {
 }
 
 static civ_cmd_t cmd_set_ptt, cmd_set_tune, cmd_tune_cycle, cmd_set_pwr, cmd_set_rf_gain;
-static civ_cmd_t cmd_set_sql, cmd_set_nr, cmd_set_main_freq, cmd_set_sub_freq;
+static civ_cmd_t cmd_set_sql, cmd_set_main_freq, cmd_set_sub_freq;
 static civ_cmd_t cmd_set_sub_mode, cmd_set_sub_filter, cmd_exchange_main_sub;
 static civ_cmd_t cmd_dualwatch;
 static civ_cmd_t cmd_set_mode, cmd_set_data_mode, cmd_set_preamp, cmd_set_agc;
@@ -169,7 +169,7 @@ static civ_cmd_t cmd_set_power;
 // Each query type gets its own static so concurrent send_cmd calls don't
 // overwrite each other's packet data before serial_stream_send reads it.
 static civ_cmd_t cmd_query_freq, cmd_query_mode, cmd_query_ptt;
-static civ_cmd_t cmd_query_data, cmd_query_ts, cmd_query_nr_en, cmd_query_nr, cmd_query_nb_en;
+static civ_cmd_t cmd_query_data, cmd_query_ts, cmd_query_nr_en, cmd_query_nb_en;
 static civ_cmd_t cmd_query_ts_set, cmd_query_tune;
 
 static int send_cmd(civ_cmd_t* cmd);
@@ -405,10 +405,6 @@ static void civ_control_query_state(void) {
 	init_cmd(&cmd_query_nb_en, "queryNBEnabled", q_nb_en, sizeof(q_nb_en));
 	send_cmd(&cmd_query_nb_en);
 
-	uint8_t q_nr[] = {0xFE, 0xFE, addr, 0xE0, 0x14, 0x06, 0xFD};
-	init_cmd(&cmd_query_nr, "queryNR", q_nr, sizeof(q_nr));
-	send_cmd(&cmd_query_nr);
-
 	uint8_t q_split[] = {0xFE, 0xFE, addr, 0xE0, 0x0F, 0xFD};
 	init_cmd(&cmd_query_split, "querySplit", q_split, sizeof(q_split));
 	send_cmd(&cmd_query_split);
@@ -628,37 +624,6 @@ int civ_control_dec_sql(void) {
 // Noise reduction
 //
 
-static int civ_control_set_nr(int percent) {
-	uint16_t v = (uint16_t)(0x0255 * (percent / 100.0));
-	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x14, 0x06,
-	                    (uint8_t)(v >> 8), (uint8_t)(v & 0xFF), 0xFD};
-	init_cmd(&cmd_set_nr, "setNR", packet, sizeof(packet));
-	return send_cmd(&cmd_set_nr);
-}
-
-int civ_control_inc_nr(void) {
-	civ_control_t* civ = &g_civ_control;
-	// Enable NR on first increment if not already on
-	if (!civ->nr_enabled) civ_control_toggle_nr();
-	if (civ->nr_percent < 100) {
-		civ->nr_percent++;
-		return civ_control_set_nr(civ->nr_percent);
-	}
-	return 0;
-}
-
-int civ_control_dec_nr(void) {
-	civ_control_t* civ = &g_civ_control;
-	if (!civ->nr_enabled) return 0;
-	// If level unknown (0), assume 50 and step down from there
-	if (civ->nr_percent == 0) civ->nr_percent = 50;
-	if (civ->nr_percent > 0) {
-		civ->nr_percent--;
-		return civ_control_set_nr(civ->nr_percent);
-	}
-	return 0;
-}
-
 int civ_control_toggle_nr(void) {
 	civ_control_t* civ = &g_civ_control;
 	uint8_t b = civ->nr_enabled ? 0 : 1;
@@ -719,6 +684,9 @@ int civ_control_set_sub_vfo_freq(uint32_t freq) {
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x25, 0x01,
 	                    bcd[0], bcd[1], bcd[2], bcd[3], bcd[4], 0xFD};
 	init_cmd(&cmd_set_sub_freq, "setSubFreq", packet, sizeof(packet));
+	// Optimistic update — keeps local state consistent if tracking moves sub
+	// multiple times before the rig's 0x25 0x01 echo arrives.
+	g_civ_control.sub_freq = freq;
 	return send_cmd(&cmd_set_sub_freq);
 }
 
@@ -1346,7 +1314,6 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				switch (payload[0]) {
 					case 0x02: civ->rf_gain_percent = pct; break;
 					case 0x03: civ->sql_percent     = pct; break;
-					case 0x06: civ->nr_percent      = pct; break;
 					case 0x0A: civ->pwr_percent     = pct; break;
 				}
 			}
@@ -1367,8 +1334,8 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				switch (payload[0]) {
 					case 0x02: civ->preamp     = payload[1];        break;
 					case 0x12: civ->agc        = payload[1];        break;
-					case 0x22: civ->nb_enabled = (payload[1] != 0); break;
-				case 0x40: civ->nr_enabled = (payload[1] != 0); break;
+					case 0x22: civ->nb_enabled = (payload[1] != 0); status_log_report_nb_enabled(civ->nb_enabled); break;
+					case 0x40: civ->nr_enabled = (payload[1] != 0); status_log_report_nr_enabled(civ->nr_enabled); break;
 				}
 			}
 			break;

@@ -42,7 +42,6 @@ static void print_hotkey_help(void) {
 	       "  ' / ;           RF gain +/-\n"
 	       "  !-*(            RF gain 10-90%%\n"
 	       "  \" / :           Squelch +/-\n"
-	       "  . / ,           Noise reduction +/-\n"
 	       "  r / /           Toggle noise reduction (NR)\n"
 	       "  N               Toggle noise blanker (NB)\n"
 	       "  w               Toggle dualwatch (sub receiver on/off)\n"
@@ -208,8 +207,6 @@ void handle_hotkey(char key) {
 	case ';':  HOTKEY_CMD(civ_control_dec_rf_gain(),        "can't decrease rf gain"); break;
 	case '"':  HOTKEY_CMD(civ_control_inc_sql(),            "can't increase sql"); break;
 	case ':':  HOTKEY_CMD(civ_control_dec_sql(),            "can't decrease sql"); break;
-	case '.':  HOTKEY_CMD(civ_control_inc_nr(),             "can't increase nr");  break;
-	case ',':  HOTKEY_CMD(civ_control_dec_nr(),             "can't decrease nr");  break;
 	case '/':  /* fallthrough */
 	case 'r':  HOTKEY_CMD(civ_control_toggle_nr(),          "can't toggle nr");    break;
 	case 'N':  HOTKEY_CMD(civ_control_toggle_nb(),          "can't toggle nb");    break;
