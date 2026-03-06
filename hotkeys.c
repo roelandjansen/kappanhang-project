@@ -26,7 +26,7 @@ static void print_hotkey_help(void) {
 	       "  T               Start tune cycle\n"
 	       "  m / n           Mode next / prev\n"
 	       "  f / d           Filter next / prev\n"
-	       "  D               Toggle data mode\n"
+	       "  D               Cycle data mode (off/D1/D2/D3)\n"
 	       "  ] / [           Frequency +/- (by tuning step)\n"
 	       "  \xe2\x86\x92 / \xe2\x86\x90           Frequency +/- (by tuning step)\n"
 	       "  \xe2\x86\x91 / \xe2\x86\x93           Band next / prev\n"

@@ -1088,7 +1088,8 @@ int civ_control_dec_filter(void) {
 
 int civ_control_toggle_data_mode(void) {
 	civ_control_t* civ = &g_civ_control;
-	uint8_t b = civ->data_mode ? 0 : 1;
+	// Cycle through: 0 (off) → 1 (D1) → 2 (D2) → 3 (D3) → 0 (off)
+	uint8_t b = (civ->data_mode + 1) % 4;
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1A, 0x06, b, b, 0xFD};
 	init_cmd(&cmd_set_data_mode, "setDataMode", packet, sizeof(packet));
 	return send_cmd(&cmd_set_data_mode);
