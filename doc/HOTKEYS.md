@@ -23,7 +23,7 @@
 | `]` / `[` | Frequency +/- by current tuning step |
 | `>` / `<` | Frequency +/- 1 MHz |
 | `}` / `{` | Tuning step next / prev |
-| `F` _freq_ Enter | Set frequency in Hz (e.g. `F 14200000` → 14.200.000 Hz) |
+| `F` _freq_ Enter | Set frequency in Hz (e.g. `F 14200000` → 14.200.000 Hz). Use backspace to correct typos. Frequency must be within a valid band range. Press Esc to cancel. |
 | `F ?` | Show current frequency |
 
 Tuning steps (ICOM standard, selectable with `{`/`}`):\
