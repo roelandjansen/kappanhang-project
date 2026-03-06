@@ -272,6 +272,14 @@ static int find_band_idx(uint32_t freq) {
 	return 0;
 }
 
+// Check if frequency is within any valid band range
+static bool is_freq_in_range(uint32_t freq) {
+	for (int i = 0; i < civ_bands_count - 1; i++)
+		if (freq >= civ_bands[i].freq_from && freq <= civ_bands[i].freq_to)
+			return true;
+	return false;
+}
+
 //
 // Freq/mode/filter log — debounced to 200ms
 //
@@ -693,6 +701,11 @@ int civ_control_toggle_nb(void) {
 //
 
 int civ_control_set_main_vfo_freq(uint32_t freq) {
+	// Validate frequency is within a valid band range
+	if (!is_freq_in_range(freq)) {
+		log_print("frequency %u Hz is out of range for this radio", freq);
+		return -1;
+	}
 	uint8_t bcd[5];
 	encode_freq_data(freq, bcd);
 	log_debug("set_main_vfo_freq: setting freq to %u Hz, BCD: %02x %02x %02x %02x %02x",
@@ -730,6 +743,11 @@ int civ_control_set_main_vfo_freq(uint32_t freq) {
 }
 
 int civ_control_set_sub_vfo_freq(uint32_t freq) {
+	// Validate frequency is within a valid band range
+	if (!is_freq_in_range(freq)) {
+		log_print("sub frequency %u Hz is out of range for this radio", freq);
+		return -1;
+	}
 	uint8_t bcd[5];
 	encode_freq_data(freq, bcd);
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x25, 0x01,
