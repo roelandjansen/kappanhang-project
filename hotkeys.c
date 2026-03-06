@@ -114,6 +114,15 @@ static void freq_cmd_handle(char key) {
 		freq_cmd_reset();
 		return;
 	}
+	// Handle backspace (both DEL and BS)
+	if ((key == 0x7F || key == 0x08) && freq_len > 0) {
+		freq_len--;
+		freq_buf[freq_len] = '\0';
+		// Erase from screen: backspace, space (overwrite), backspace again
+		printf("\b \b");
+		fflush(stdout);
+		return;
+	}
 	if (key >= '0' && key <= '9' && freq_len < (int)sizeof(freq_buf) - 1) {
 		freq_buf[freq_len++] = key;
 		putchar(key);
