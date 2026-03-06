@@ -180,6 +180,22 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
     s->timeout_at = time(NULL) + (AUDIO_TIMEOUT_DURATION_MS / 1000);
     s->received_audio = true;
     pthread_mutex_unlock(&s->mutex);
+    
+    // DEBUG: Log audio packet details to understand DW behavior
+    // Log first 10 packets always, then every 50th packet
+    static int pkt_count = 0;
+    pkt_count++;
+    if (pkt_count <= 10 || (pkt_count % 50) == 0) {
+        size_t pcm_len = len - 24;
+        log_debug("audio pkt #%d: len=%zu pcm=%zu hdr=[%02x %02x %02x %02x %02x %02x %02x %02x] "
+                  "[%02x %02x %02x %02x %02x %02x %02x %02x] "
+                  "[%02x %02x %02x %02x %02x %02x %02x %02x]",
+                  pkt_count, len, pcm_len,
+                  data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
+                  data[8], data[9], data[10], data[11], data[12], data[13], data[14], data[15],
+                  data[16], data[17], data[18], data[19], data[20], data[21], data[22], data[23]);
+    }
+    
     audio_queue_play(s, &data[24], len - 24);
     return 0;
 }
