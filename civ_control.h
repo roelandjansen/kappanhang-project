@@ -36,8 +36,6 @@ typedef enum {
 } split_mode_t;
 
 typedef struct {
-	bool    pending;
-	time_t  sent_at;
 	char    name[32];
 	uint8_t cmd[32];
 	size_t  cmd_len;
@@ -52,10 +50,6 @@ typedef struct civ_control {
 
 	// Auto-detected or user-specified CI-V address of the radio (0x00 = not yet detected)
 	uint8_t radio_address;
-
-	civ_cmd_t* pending_cmds;
-	size_t     pending_cmds_count;
-	size_t     pending_cmds_capacity;
 
 	//
 	// Capability flags (set from device model on connect)

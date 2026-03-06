@@ -22,9 +22,27 @@ static int      g_pending_mode_idx = -1;
 static int      g_pending_filter_idx = -1;
 static struct timespec g_pending_at = {0};
 
-static uint32_t g_last_printed_freq      = 0;
-static char     g_last_sent_cmd_name[32] = {0};
-static uint32_t g_last_sent_main_freq    = 0;
+static uint32_t g_last_printed_freq = 0;
+
+// Reply queue — each sent command is pushed here so FA/FB can be matched
+// correctly even if multiple commands are in flight.
+// The rig always echoes the full command before sending FA/FB, so we match
+// on the echo (cmd byte + optional sub byte) to identify the pending entry,
+// then act on the subsequent FA/FB.
+#define REPLY_QUEUE_SIZE 8
+typedef struct {
+	char    name[32];
+	uint8_t cmd_byte;    // data[4] of the sent frame
+	uint8_t sub_byte;    // data[5] — used when has_sub is true
+	bool    has_sub;     // true when sub_byte is meaningful
+	bool    echo_seen;   // true after the echo frame has been matched
+	uint32_t freq;       // saved freq for setMainFreq/setSubFreq FA messages
+} reply_entry_t;
+
+static reply_entry_t g_reply_queue[REPLY_QUEUE_SIZE];
+static int           g_reply_queue_head = 0;  // next slot to write
+static int           g_reply_queue_tail = 0;  // next slot to read
+static int           g_reply_queue_len  = 0;
 static int      g_last_printed_mode_idx = -1;
 static int      g_last_printed_filter_idx = -1;
 static int      g_last_printed_data_mode = -1;
@@ -353,10 +371,34 @@ static int send_cmd(civ_cmd_t* cmd) {
 	}
 	
 	last_cmd_time = now;
-	cmd->pending  = true;
-	cmd->sent_at  = time(NULL);
-	strncpy(g_last_sent_cmd_name, cmd->name, sizeof(g_last_sent_cmd_name) - 1);
-	g_last_sent_cmd_name[sizeof(g_last_sent_cmd_name) - 1] = '\0';
+
+	// Push onto reply queue so the echo+FA/FB handler can identify this command.
+	if (g_reply_queue_len < REPLY_QUEUE_SIZE) {
+		reply_entry_t* e = &g_reply_queue[g_reply_queue_head];
+		memset(e, 0, sizeof(*e));
+		strncpy(e->name, cmd->name, sizeof(e->name) - 1);
+		e->cmd_byte  = cmd->cmd_len >= 5 ? cmd->cmd[4] : 0;
+		e->has_sub   = cmd->cmd_len >= 6;
+		e->sub_byte  = e->has_sub ? cmd->cmd[5] : 0;
+		e->echo_seen = false;
+		e->freq      = 0;
+		g_reply_queue_head = (g_reply_queue_head + 1) % REPLY_QUEUE_SIZE;
+		g_reply_queue_len++;
+	} else {
+		log_debug("send_cmd: reply queue full, dropping oldest entry");
+		g_reply_queue_tail = (g_reply_queue_tail + 1) % REPLY_QUEUE_SIZE;
+		// head was not advanced — overwrite the slot head points to
+		reply_entry_t* e = &g_reply_queue[g_reply_queue_head];
+		memset(e, 0, sizeof(*e));
+		strncpy(e->name, cmd->name, sizeof(e->name) - 1);
+		e->cmd_byte  = cmd->cmd_len >= 5 ? cmd->cmd[4] : 0;
+		e->has_sub   = cmd->cmd_len >= 6;
+		e->sub_byte  = e->has_sub ? cmd->cmd[5] : 0;
+		e->echo_seen = false;
+		e->freq      = 0;
+		g_reply_queue_head = (g_reply_queue_head + 1) % REPLY_QUEUE_SIZE;
+	}
+
 	return serial_stream_send(civ->stream, cmd->cmd, cmd->cmd_len);
 }
 
@@ -662,10 +704,14 @@ int civ_control_set_main_vfo_freq(uint32_t freq) {
 	                    bcd[0], bcd[1], bcd[2], bcd[3], bcd[4], 0xFD};
 	init_cmd(&cmd_set_main_freq, "setMainFreq", packet, sizeof(packet));
 	// Optimistic update so inc_freq/dec_freq guards don't block on the next keypress
-	g_last_sent_main_freq   = freq;
-	g_civ_control.freq      = freq;
-	g_civ_control.band_idx  = find_band_idx(freq);
+	g_civ_control.freq     = freq;
+	g_civ_control.band_idx = find_band_idx(freq);
 	int result = send_cmd(&cmd_set_main_freq);
+	// Save the attempted freq in the queue entry just pushed, for the FA error message.
+	if (result == 0 && g_reply_queue_len > 0) {
+		int last = (g_reply_queue_head - 1 + REPLY_QUEUE_SIZE) % REPLY_QUEUE_SIZE;
+		g_reply_queue[last].freq = freq;
+	}
 	// Apply tracking: move sub by same delta if tracking is on
 	if (result == 0 && g_civ_control.has_sub_rx && g_civ_control.tracking &&
 	    g_civ_control.sub_freq > 0) {
@@ -692,7 +738,13 @@ int civ_control_set_sub_vfo_freq(uint32_t freq) {
 	// Optimistic update — keeps local state consistent if tracking moves sub
 	// multiple times before the rig's 0x25 0x01 echo arrives.
 	g_civ_control.sub_freq = freq;
-	return send_cmd(&cmd_set_sub_freq);
+	int result = send_cmd(&cmd_set_sub_freq);
+	// Save the attempted freq in the queue entry just pushed, for the FA error message.
+	if (result == 0 && g_reply_queue_len > 0) {
+		int last = (g_reply_queue_head - 1 + REPLY_QUEUE_SIZE) % REPLY_QUEUE_SIZE;
+		g_reply_queue[last].freq = freq;
+	}
+	return result;
 }
 
 //
@@ -1154,6 +1206,23 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 	const uint8_t* payload     = data + 5;
 	size_t         payload_len = len - 6;
 
+	// Echo matching: the rig echoes every command back before sending FA/FB.
+	// Match echoes to queued entries so FA/FB can be correctly attributed.
+	// Echoes are addressed to us (data[2]==0xE0) and come from the rig.
+	if (data[2] == 0xE0 && cmd != 0xfa && cmd != 0xfb) {
+		for (int i = 0; i < g_reply_queue_len; i++) {
+			int idx = (g_reply_queue_tail + i) % REPLY_QUEUE_SIZE;
+			reply_entry_t* e = &g_reply_queue[idx];
+			if (!e->echo_seen && e->cmd_byte == cmd) {
+				if (!e->has_sub || (payload_len >= 1 && e->sub_byte == payload[0])) {
+					e->echo_seen = true;
+					log_debug("civ: echo matched cmd=0x%02x name=%s", cmd, e->name);
+					break;
+				}
+			}
+		}
+	}
+
 	pthread_mutex_lock(&civ->mutex);
 
 	switch (cmd) {
@@ -1452,15 +1521,30 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 			break;
 
 		case 0xfa: {
-			// NG reply — command rejected by the rig.
-			// For commands with optimistic local state updates, roll back by
-			// re-querying the rig so the display reflects the actual state.
+			// FA — rig rejected the command.
+			// Find the oldest queued entry whose echo has been seen and dispatch.
+			reply_entry_t* e = NULL;
+			for (int i = 0; i < g_reply_queue_len; i++) {
+				int idx = (g_reply_queue_tail + i) % REPLY_QUEUE_SIZE;
+				if (g_reply_queue[idx].echo_seen) {
+					e = &g_reply_queue[idx];
+					// Pop everything up to and including this entry
+					g_reply_queue_tail = (idx + 1) % REPLY_QUEUE_SIZE;
+					g_reply_queue_len -= (i + 1);
+					break;
+				}
+			}
+			if (!e) {
+				log_debug("civ: FA with no matching queued command");
+				break;
+			}
+			log_debug("civ: FA for cmd=%s", e->name);
 			uint8_t addr = civ_addr();
-			const char* cn = g_last_sent_cmd_name;
+			const char* cn = e->name;
 
 			if (strcmp(cn, "setMainFreq") == 0) {
 				char freq_str[32];
-				format_freq(g_last_sent_main_freq, freq_str, sizeof(freq_str));
+				format_freq(e->freq, freq_str, sizeof(freq_str));
 				log_print("rejected by rig: %s out of range — keeping current freq", freq_str);
 				civ->freq = 0;  // force 0x03 reply to update and redisplay
 				uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
@@ -1471,7 +1555,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 
 			} else if (strcmp(cn, "setSubFreq") == 0) {
 				char freq_str[32];
-				format_freq(civ->sub_freq, freq_str, sizeof(freq_str));
+				format_freq(e->freq, freq_str, sizeof(freq_str));
 				log_print("rejected by rig: sub freq %s out of range — keeping current sub freq", freq_str);
 				civ->sub_freq = 0;  // force 0x25 0x01 reply to update
 				uint8_t q[] = {0xFE, 0xFE, addr, 0xE0, 0x25, 0x01, 0xFD};
@@ -1508,14 +1592,28 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				pthread_mutex_lock(&civ->mutex);
 
 			} else {
-				log_debug("civ: NG ack for cmd=%s", cn);
+				log_debug("civ: FA unhandled for cmd=%s", cn);
 			}
 			break;
 		}
 
-		case 0xfb:
-			log_debug("civ: OK ack");
+		case 0xfb: {
+			// FB — rig accepted the command. Pop the oldest echo-seen queue entry.
+			bool popped = false;
+			for (int i = 0; i < g_reply_queue_len; i++) {
+				int idx = (g_reply_queue_tail + i) % REPLY_QUEUE_SIZE;
+				if (g_reply_queue[idx].echo_seen) {
+					log_debug("civ: FB for cmd=%s", g_reply_queue[idx].name);
+					g_reply_queue_tail = (idx + 1) % REPLY_QUEUE_SIZE;
+					g_reply_queue_len -= (i + 1);
+					popped = true;
+					break;
+				}
+			}
+			if (!popped)
+				log_debug("civ: FB with no matching queued command");
 			break;
+		}
 
 		default:
 			log_debug("civ: unhandled cmd=0x%02x payload_len=%zu", cmd, payload_len);
