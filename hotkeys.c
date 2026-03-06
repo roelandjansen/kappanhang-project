@@ -25,7 +25,7 @@ static void print_hotkey_help(void) {
 	       "  t               Toggle antenna tuner on/off\n"
 	       "  T               Start tune cycle\n"
 	       "  m / n           Mode next / prev\n"
-	       "  f / d           Filter next / prev\n"
+	       "  f               Cycle filter (FIL1/FIL2/FIL3)\n"
 	       "  D               Cycle data mode (off/D1/D2/D3)\n"
 	       "  ] / [           Frequency +/- (by tuning step)\n"
 	       "  \xe2\x86\x92 / \xe2\x86\x90           Frequency +/- (by tuning step)\n"
@@ -234,7 +234,6 @@ void handle_hotkey(char key) {
 	case 'm':  HOTKEY_CMD(civ_control_inc_operating_mode(),    "can't change mode");        break;
 	case 'n':  HOTKEY_CMD(civ_control_dec_operating_mode(),    "can't change mode");        break;
 	case 'f':  HOTKEY_CMD(civ_control_inc_filter(),            "can't change filter");      break;
-	case 'd':  HOTKEY_CMD(civ_control_dec_filter(),            "can't change filter");      break;
 	case 'D':  HOTKEY_CMD(civ_control_toggle_data_mode(),      "can't change datamode");    break;
 	case 'b':  HOTKEY_CMD(civ_control_inc_band(),              "can't change band");        break;
 	case 'v':  HOTKEY_CMD(civ_control_dec_band(),              "can't change band");        break;

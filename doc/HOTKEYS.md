@@ -57,8 +57,8 @@ Tuning steps (ICOM standard, selectable with `{`/`}`):\
 | Key | Action |
 |-----|--------|
 | `m` / `n` | Mode next / prev |
-| `f` / `d` | Filter next / prev (FIL1 / FIL2 / FIL3) |
-| `D` | Toggle data mode (off / D1 / D2 / D3) |
+| `f` | Cycle filter (FIL1 / FIL2 / FIL3) |
+| `D` | Cycle data mode (off / D1 / D2 / D3) |
 
 ## Audio
 
