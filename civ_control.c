@@ -22,7 +22,9 @@ static int      g_pending_mode_idx = -1;
 static int      g_pending_filter_idx = -1;
 static struct timespec g_pending_at = {0};
 
-static uint32_t g_last_printed_freq = 0;
+static uint32_t g_last_printed_freq      = 0;
+static char     g_last_sent_cmd_name[32] = {0};
+static uint32_t g_last_sent_main_freq    = 0;
 static int      g_last_printed_mode_idx = -1;
 static int      g_last_printed_filter_idx = -1;
 static int      g_last_printed_data_mode = -1;
@@ -353,6 +355,8 @@ static int send_cmd(civ_cmd_t* cmd) {
 	last_cmd_time = now;
 	cmd->pending  = true;
 	cmd->sent_at  = time(NULL);
+	strncpy(g_last_sent_cmd_name, cmd->name, sizeof(g_last_sent_cmd_name) - 1);
+	g_last_sent_cmd_name[sizeof(g_last_sent_cmd_name) - 1] = '\0';
 	return serial_stream_send(civ->stream, cmd->cmd, cmd->cmd_len);
 }
 
@@ -658,6 +662,7 @@ int civ_control_set_main_vfo_freq(uint32_t freq) {
 	                    bcd[0], bcd[1], bcd[2], bcd[3], bcd[4], 0xFD};
 	init_cmd(&cmd_set_main_freq, "setMainFreq", packet, sizeof(packet));
 	// Optimistic update so inc_freq/dec_freq guards don't block on the next keypress
+	g_last_sent_main_freq   = freq;
 	g_civ_control.freq      = freq;
 	g_civ_control.band_idx  = find_band_idx(freq);
 	int result = send_cmd(&cmd_set_main_freq);
@@ -1443,6 +1448,26 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				log_debug("civ: sub mode=%s filter=%s",
 				          civ_operating_modes[mode_idx].name,
 				          civ_filters[filter_idx].name);
+			}
+			break;
+
+		case 0xfa:
+			// NG reply — command rejected by the rig (e.g. frequency out of range).
+			// If the rejected command was setMainFreq, roll back the optimistic freq
+			// update, report the error, and re-query the rig for the actual frequency.
+			if (strcmp(g_last_sent_cmd_name, "setMainFreq") == 0) {
+				char freq_str[32];
+				format_freq(g_last_sent_main_freq, freq_str, sizeof(freq_str));
+				log_print("frequency rejected by rig: %s is out of range — keeping current freq", freq_str);
+				civ->freq = 0;  // force 0x03 reply to update freq and redisplay
+				uint8_t addr = civ_addr();
+				uint8_t q_freq[] = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
+				init_cmd(&cmd_query_freq, "queryFreq", q_freq, sizeof(q_freq));
+				pthread_mutex_unlock(&civ->mutex);
+				send_cmd(&cmd_query_freq);
+				pthread_mutex_lock(&civ->mutex);
+			} else {
+				log_debug("civ: NG ack for cmd=%s", g_last_sent_cmd_name);
 			}
 			break;
 
