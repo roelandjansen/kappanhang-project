@@ -29,7 +29,10 @@ void status_log_print(void);
 void status_log_start_periodic_print(void);
 void status_log_stop_periodic_print(void);
 
-// Report functions for updating status
+//
+// Report functions for updating status display fields
+//
+
 void status_log_report_rtt_latency(uint32_t ms);
 void status_log_report_audio_mon(bool enabled);
 void status_log_report_audio_rec(bool enabled);
@@ -40,6 +43,7 @@ void status_log_report_sub_mode(const char* mode, bool data_mode, const char* fi
 void status_log_report_preamp(int preamp);
 void status_log_report_agc(const char* agc);
 void status_log_report_nr_enabled(bool enabled);
+void status_log_report_nb_enabled(bool enabled);
 void status_log_report_s(const char* s_value);
 void status_log_report_ovf(bool ovf);
 void status_log_report_swr(double swr);
@@ -48,7 +52,6 @@ void status_log_report_ptt(bool ptt, bool tune);
 void status_log_report_tx_power(int percent);
 void status_log_report_rf_gain(int percent);
 void status_log_report_sql(int percent);
-void status_log_report_nr(int percent);
 void status_log_report_split(int mode, const char* split);
 
 // Deinitialize status log

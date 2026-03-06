@@ -21,10 +21,12 @@
 |-----|--------|
 | `→` / `←` | Frequency +/- by current tuning step |
 | `]` / `[` | Frequency +/- by current tuning step |
+| `>` / `<` | Frequency +/- 1 MHz |
 | `}` / `{` | Tuning step next / prev |
 | `F` _freq_ Enter | Set frequency in Hz (e.g. `F 14200000` → 14.200.000 Hz) |
+| `F ?` | Show current frequency |
 
-Tuning steps (ICOM standard, selectable with `{`/`}`):
+Tuning steps (ICOM standard, selectable with `{`/`}`):\
 
 | Step | Hz |
 |------|----|
@@ -85,7 +87,6 @@ Tuning steps (ICOM standard, selectable with `{`/`}`):
 | Key | Action |
 |-----|--------|
 | `"` / `:` | Squelch +/- |
-| `.` / `,` | Noise reduction level +/- |
 | `r` / `/` | Toggle noise reduction (NR) on/off |
 | `N` | Toggle noise blanker (NB) on/off |
 

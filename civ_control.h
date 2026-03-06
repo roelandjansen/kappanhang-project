@@ -13,146 +13,145 @@ typedef struct serial_stream serial_stream_t;
 #define TUNE_TIMEOUT_SEC           30
 
 typedef struct {
-    const char* name;
-    uint8_t     code;
+	const char* name;
+	uint8_t     code;
 } civ_operating_mode_t;
 
 typedef struct {
-    const char* name;
-    uint8_t     code;
+	const char* name;
+	uint8_t     code;
 } civ_filter_t;
 
 typedef struct {
-    uint32_t freq_from;
-    uint32_t freq_to;
-    uint32_t freq;
+	uint32_t freq_from;
+	uint32_t freq_to;
+	uint32_t freq;
 } civ_band_t;
 
 typedef enum {
-    SPLIT_MODE_OFF = 0,
-    SPLIT_MODE_ON,
-    SPLIT_MODE_DUP_MINUS,
-    SPLIT_MODE_DUP_PLUS
+	SPLIT_MODE_OFF = 0,
+	SPLIT_MODE_ON,
+	SPLIT_MODE_DUP_MINUS,
+	SPLIT_MODE_DUP_PLUS
 } split_mode_t;
 
 typedef struct {
-    bool    pending;
-    time_t  sent_at;
-    char    name[32];
-    uint8_t cmd[32];
-    size_t  cmd_len;
+	bool    pending;
+	time_t  sent_at;
+	char    name[32];
+	uint8_t cmd[32];
+	size_t  cmd_len;
 } civ_cmd_t;
 
 typedef struct civ_control {
-    serial_stream_t* stream;
-    pthread_t        thread;
-    pthread_mutex_t  mutex;
-    bool             running;
-    bool             stop_requested;
+	serial_stream_t* stream;
+	pthread_t        thread;
+	pthread_mutex_t  mutex;
+	bool             running;
+	bool             stop_requested;
 
-    // Auto-detected or user-specified CI-V address of the radio (0x00 = not yet detected)
-    uint8_t radio_address;
+	// Auto-detected or user-specified CI-V address of the radio (0x00 = not yet detected)
+	uint8_t radio_address;
 
-    civ_cmd_t* pending_cmds;
-    size_t     pending_cmds_count;
-    size_t     pending_cmds_capacity;
+	civ_cmd_t* pending_cmds;
+	size_t     pending_cmds_count;
+	size_t     pending_cmds_capacity;
 
-    //
-    // Capability flags (set from device model on connect)
-    //
-    bool has_sub_rx;             // true for IC-7610, IC-7851, IC-7760
+	//
+	// Capability flags (set from device model on connect)
+	//
+	bool has_sub_rx;             // true for IC-7610, IC-7851, IC-7760
 
-    //
-    // VFO state
-    //
-    uint32_t     freq;
-    uint32_t     sub_freq;
-    int          band_idx;
-    bool         vfo_b_active;
-    split_mode_t split_mode;
-    bool         dualwatch;
-    bool         sub_active;        // true = sub receiver has focus (D1), false = main (D0)
-    bool         tracking;          // true = sub follows main with fixed offset
-    int32_t      tracking_offset;   // sub_freq - main_freq when tracking enabled
+	//
+	// VFO state
+	//
+	uint32_t     freq;
+	uint32_t     sub_freq;
+	int          band_idx;
+	bool         vfo_b_active;
+	split_mode_t split_mode;
+	bool         dualwatch;
+	bool         sub_active;        // true = sub receiver has focus (D1), false = main (D0)
+	bool         tracking;          // true = sub follows main with fixed offset
+	int32_t      tracking_offset;   // sub_freq - main_freq when tracking enabled
 
-    //
-    // Mode / filter
-    //
-    int  operating_mode_idx;
-    int  data_mode;              // 0=off, 1=D1, 2=D2, 3=D3
-    int  filter_idx;
+	//
+	// Mode / filter
+	//
+	int  operating_mode_idx;
+	int  data_mode;              // 0=off, 1=D1, 2=D2, 3=D3
+	int  filter_idx;
 
-    //
-    // Sub receiver mode / filter (has_sub_rx models only)
-    //
-    int  sub_mode_idx;
-    int  sub_data_mode;          // 0=off, 1=D1, 2=D2, 3=D3
-    int  sub_filter_idx;
+	//
+	// Sub receiver mode / filter (has_sub_rx models only)
+	//
+	int  sub_mode_idx;
+	int  sub_data_mode;          // 0=off, 1=D1, 2=D2, 3=D3
+	int  sub_filter_idx;
 
-    //
-    // Tuning step
-    //
-    uint8_t  ts_value;
-    uint32_t ts;
+	//
+	// Tuning step
+	//
+	uint8_t  ts_value;
+	uint32_t ts;
 
-    //
-    // PTT / tune
-    //
-    bool            ptt;
-    bool            tune;
-    time_t          ptt_timeout_at;
-    time_t          tune_timeout_at;
-    bool            tune_cycling;         // tune cycle (0x02) actively running
-    bool            tune_log_next_reply;  // always log state on next 0x1C 0x01 reply
-    bool            tune_cycle_pending;   // fire tune-cycle packet after short delay
-    struct timespec tune_cycle_after;     // monotonic time after which to fire it
+	//
+	// PTT / tune
+	//
+	bool            ptt;
+	bool            tune;
+	time_t          ptt_timeout_at;
+	time_t          tune_timeout_at;
+	bool            tune_cycling;         // tune cycle (0x02) actively running
+	bool            tune_log_next_reply;  // always log state on next 0x1C 0x01 reply
+	bool            tune_cycle_pending;   // fire tune-cycle packet after short delay
+	struct timespec tune_cycle_after;     // monotonic time after which to fire it
 
-    //
-    // RF controls
-    //
-    int  pwr_percent;
-    int  rf_gain_percent;
-    int  sql_percent;
-    int  nr_percent;
-    bool nr_enabled;
-    bool nb_enabled;
-    int  preamp;
-    int  agc;
+	//
+	// RF controls
+	//
+	int  pwr_percent;
+	int  rf_gain_percent;
+	int  sql_percent;
+	bool nr_enabled;
+	bool nb_enabled;
+	int  preamp;
+	int  agc;
 
-    //
-    // Receive timestamps (used by status_log)
-    //
-    time_t last_s_received_at;
-    time_t last_ovf_received_at;
-    time_t last_swr_received_at;
-    time_t last_vfo_freq_received_at;
+	//
+	// Receive timestamps (used by status_log)
+	//
+	time_t last_s_received_at;
+	time_t last_ovf_received_at;
+	time_t last_swr_received_at;
+	time_t last_vfo_freq_received_at;
 
-    //
-    // Power command mode: set when --power-on or --power-off is used.
-    // After address discovery the command is sent and the flag cleared.
-    // main() checks power_cmd_sent to know when to exit cleanly.
-    //
-    int  power_cmd;          // 1=send power-on, -1=send power-off, 0=none
-    bool power_cmd_sent;
+	//
+	// Power command mode: set when --power-on or --power-off is used.
+	// After address discovery the command is sent and the flag cleared.
+	// main() checks power_cmd_sent to know when to exit cleanly.
+	//
+	int  power_cmd;          // 1=send power-on, -1=send power-off, 0=none
+	bool power_cmd_sent;
 
-    // Set whenever power-off/standby is sent (CLI or hotkey).
-    // Used to suppress the audio timeout error that follows normally.
-    bool power_off_sent;
+	// Set whenever power-off/standby is sent (CLI or hotkey).
+	// Used to suppress the audio timeout error that follows normally.
+	bool power_off_sent;
 
-    // Set when audio timeout fires without power_off_sent — rig is reachable
-    // on the network but not powered on. Only P and q are accepted in this state.
-    bool standby_wait;
+	// Set when audio timeout fires without power_off_sent — rig is reachable
+	// on the network but not powered on. Only P and q are accepted in this state.
+	bool standby_wait;
 
-    // Set by query_state() — each flag is cleared when the corresponding query
-    // reply arrives.  Logging is suppressed until all three are cleared.
-    bool waiting_freq;
-    bool waiting_mode;
-    bool waiting_data;
-    bool waiting_sub_freq;
-    bool waiting_sub_mode;
+	// Set by query_state() — each flag is cleared when the corresponding query
+	// reply arrives.  Logging is suppressed until all three are cleared.
+	bool waiting_freq;
+	bool waiting_mode;
+	bool waiting_data;
+	bool waiting_sub_freq;
+	bool waiting_sub_mode;
 
-    // Set after power-on, cleared when freq is known (rig has finished booting)
-    bool power_on_pending;
+	// Set after power-on, cleared when freq is known (rig has finished booting)
+	bool power_on_pending;
 
 } civ_control_t;
 
@@ -206,11 +205,9 @@ int civ_control_inc_sql(void);
 int civ_control_dec_sql(void);
 
 //
-// Noise reduction
+// Noise reduction / noise blanker
 //
 
-int civ_control_inc_nr(void);
-int civ_control_dec_nr(void);
 int civ_control_toggle_nr(void);
 int civ_control_toggle_nb(void);
 
