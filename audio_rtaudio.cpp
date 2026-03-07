@@ -1,0 +1,279 @@
+// Note: This file must be compiled as C++ (.cpp) due to RtAudio
+// Use: g++ -c audio_rtaudio.cpp -o audio_rtaudio.o
+
+#include "audio_rtaudio.h"
+
+// C includes wrapped for C++ linkage
+extern "C" {
+#include "log.h"
+#include "args.h"
+#include "civ_control.h"
+}
+
+#include <cstdlib>
+#include <cstring>
+#include <pthread.h>
+#include <RtAudio.h>
+
+//
+// Ring buffer for audio samples
+//
+
+#define RING_BUFFER_SIZE (48000 * 4)  // 1 second at 48kHz stereo 16-bit
+
+typedef struct {
+	int16_t buffer[RING_BUFFER_SIZE];
+	size_t  write_pos;
+	size_t  read_pos;
+	size_t  available;
+	pthread_mutex_t mutex;
+} ring_buffer_t;
+
+static ring_buffer_t g_ring_buffer = {0};
+
+//
+// Ring buffer operations
+//
+
+static void ring_buffer_init(ring_buffer_t* rb) {
+	memset(rb->buffer, 0, sizeof(rb->buffer));
+	rb->write_pos = 0;
+	rb->read_pos  = 0;
+	rb->available = 0;
+	pthread_mutex_init(&rb->mutex, NULL);
+}
+
+static void ring_buffer_deinit(ring_buffer_t* rb) {
+	pthread_mutex_destroy(&rb->mutex);
+}
+
+static size_t ring_buffer_write(ring_buffer_t* rb, const int16_t* data, size_t samples) {
+	pthread_mutex_lock(&rb->mutex);
+	
+	size_t space = RING_BUFFER_SIZE - rb->available;
+	if (samples > space) {
+		// Buffer overrun — drop oldest samples
+		log_debug("rtaudio: ring buffer overrun, dropping %zu samples", samples - space);
+		samples = space;
+	}
+	
+	size_t to_write = samples;
+	while (to_write > 0) {
+		size_t chunk = RING_BUFFER_SIZE - rb->write_pos;
+		if (chunk > to_write)
+			chunk = to_write;
+		
+		memcpy(&rb->buffer[rb->write_pos], data, chunk * sizeof(int16_t));
+		rb->write_pos = (rb->write_pos + chunk) % RING_BUFFER_SIZE;
+		data += chunk;
+		to_write -= chunk;
+	}
+	
+	rb->available += samples;
+	pthread_mutex_unlock(&rb->mutex);
+	return samples;
+}
+
+static size_t ring_buffer_read(ring_buffer_t* rb, int16_t* out, size_t samples) {
+	pthread_mutex_lock(&rb->mutex);
+	
+	if (samples > rb->available)
+		samples = rb->available;
+	
+	size_t to_read = samples;
+	while (to_read > 0) {
+		size_t chunk = RING_BUFFER_SIZE - rb->read_pos;
+		if (chunk > to_read)
+			chunk = to_read;
+		
+		memcpy(out, &rb->buffer[rb->read_pos], chunk * sizeof(int16_t));
+		rb->read_pos = (rb->read_pos + chunk) % RING_BUFFER_SIZE;
+		out += chunk;
+		to_read -= chunk;
+	}
+	
+	rb->available -= samples;
+	pthread_mutex_unlock(&rb->mutex);
+	return samples;
+}
+
+//
+// RtAudio callback
+//
+
+static int rtaudio_callback(void* outputBuffer, void* inputBuffer,
+                            unsigned int nFrames, double streamTime,
+                            RtAudioStreamStatus status, void* userData) {
+	(void)inputBuffer;
+	(void)streamTime;
+	
+	audio_rtaudio_t* audio = (audio_rtaudio_t*)userData;
+	int16_t* out = (int16_t*)outputBuffer;
+	
+	if (status)
+		log_debug("rtaudio: stream status flags: 0x%x", status);
+	
+	if (!audio->playback_enabled) {
+		memset(out, 0, nFrames * audio->channels * sizeof(int16_t));
+		return 0;
+	}
+	
+	size_t samples_needed = nFrames * audio->channels;
+	size_t samples_read = ring_buffer_read(&g_ring_buffer, out, samples_needed);
+	
+	// Fill remainder with silence if buffer underrun
+	if (samples_read < samples_needed) {
+		memset(&out[samples_read], 0, (samples_needed - samples_read) * sizeof(int16_t));
+		if (samples_read == 0) {
+			// Only log if we got nothing at all (full underrun)
+			static int underrun_count = 0;
+			if (underrun_count++ % 100 == 0)
+				log_debug("rtaudio: buffer underrun (count=%d)", underrun_count);
+		}
+	}
+	
+	return 0;
+}
+
+//
+// Initialize RtAudio
+//
+
+int audio_rtaudio_init(audio_rtaudio_t* audio, const char* device_name, int channels) {
+	memset(audio, 0, sizeof(*audio));
+	audio->channels = channels;
+	
+	ring_buffer_init(&g_ring_buffer);
+	
+	try {
+		audio->dac = new RtAudio();
+	} catch (RtAudioError& e) {
+		log_error("rtaudio: failed to create RtAudio instance: %s", e.getMessage().c_str());
+		return -1;
+	}
+	
+	if (audio->dac->getDeviceCount() < 1) {
+		log_error("rtaudio: no audio devices found");
+		delete audio->dac;
+		audio->dac = NULL;
+		return -1;
+	}
+	
+	RtAudio::StreamParameters params;
+	
+	// If device_name specified, try to find it
+	if (device_name && device_name[0]) {
+		bool found = false;
+		unsigned int devices = audio->dac->getDeviceCount();
+		for (unsigned int i = 0; i < devices; i++) {
+			RtAudio::DeviceInfo info = audio->dac->getDeviceInfo(i);
+			if (info.name.find(device_name) != std::string::npos && info.outputChannels >= channels) {
+				params.deviceId = i;
+				found = true;
+				log_print("rtaudio: using device '%s' (id=%u)", info.name.c_str(), i);
+				break;
+			}
+		}
+		if (!found) {
+			log_print("rtaudio: device '%s' not found, using default", device_name);
+			params.deviceId = audio->dac->getDefaultOutputDevice();
+		}
+	} else {
+		params.deviceId = audio->dac->getDefaultOutputDevice();
+	}
+	
+	RtAudio::DeviceInfo info = audio->dac->getDeviceInfo(params.deviceId);
+	log_print("rtaudio: opening device '%s'", info.name.c_str());
+	
+	params.nChannels = channels;
+	params.firstChannel = 0;
+	
+	RtAudio::StreamOptions options;
+	options.flags = RTAUDIO_MINIMIZE_LATENCY | RTAUDIO_SCHEDULE_REALTIME;
+	options.numberOfBuffers = 4;
+	options.streamName = "kappanhang";
+	
+	// Buffer size: 256 frames = ~5.3ms at 48kHz
+	unsigned int bufferFrames = 256;
+	
+	try {
+		audio->dac->openStream(&params, NULL, RTAUDIO_SINT16, AUDIO_SAMPLE_RATE,
+		                       &bufferFrames, &rtaudio_callback, audio, &options);
+		audio->dac->startStream();
+		audio->playback_enabled = true;
+		log_print("rtaudio: stream started (buffer=%u frames, rate=%u Hz, channels=%d)",
+		          bufferFrames, AUDIO_SAMPLE_RATE, channels);
+	} catch (RtAudioError& e) {
+		log_error("rtaudio: failed to open stream: %s", e.getMessage().c_str());
+		delete audio->dac;
+		audio->dac = NULL;
+		return -1;
+	}
+	
+	return 0;
+}
+
+//
+// Cleanup RtAudio
+//
+
+void audio_rtaudio_deinit(audio_rtaudio_t* audio) {
+	if (audio->dac) {
+		try {
+			if (audio->dac->isStreamRunning())
+				audio->dac->stopStream();
+			if (audio->dac->isStreamOpen())
+				audio->dac->closeStream();
+		} catch (RtAudioError& e) {
+			log_error("rtaudio: cleanup error: %s", e.getMessage().c_str());
+		}
+		delete audio->dac;
+		audio->dac = NULL;
+	}
+	
+	ring_buffer_deinit(&g_ring_buffer);
+}
+
+//
+// Queue audio for playback
+//
+
+void audio_rtaudio_queue(audio_rtaudio_t* audio, const uint8_t* data, size_t len) {
+	if (!audio->playback_enabled)
+		return;
+	
+	const int16_t* samples = (const int16_t*)data;
+	size_t num_samples = len / sizeof(int16_t);
+	
+	//
+	// In stereo mode with dual watch off, the radio only populates the L
+	// channel. Copy L to R so the listener hears audio in both ears.
+	//
+	if (args_stereo && !g_civ_control.dualwatch && num_samples >= 2 && (num_samples % 2) == 0) {
+		int16_t* buf = (int16_t*)malloc(len);
+		if (!buf) {
+			log_error("rtaudio: failed to allocate stereo buffer");
+			return;
+		}
+		
+		size_t frames = num_samples / 2;
+		for (size_t i = 0; i < frames; i++) {
+			buf[i * 2]     = samples[i * 2];      // L
+			buf[i * 2 + 1] = samples[i * 2];      // R = L
+		}
+		
+		ring_buffer_write(&g_ring_buffer, buf, num_samples);
+		free(buf);
+	} else {
+		ring_buffer_write(&g_ring_buffer, samples, num_samples);
+	}
+}
+
+//
+// Toggle playback on/off
+//
+
+void audio_rtaudio_toggle_playback(audio_rtaudio_t* audio) {
+	audio->playback_enabled = !audio->playback_enabled;
+	log_print("rtaudio: playback %s", audio->playback_enabled ? "ON" : "OFF");
+}
