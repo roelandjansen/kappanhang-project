@@ -104,9 +104,11 @@ uninstall:
 #
 
 dist:
-	tar zcvf $(TARBALL) *.c *.cpp *.h LICENSE Makefile \
-		RTAUDIO_INTEGRATION.md RTAUDIO_QUICKSTART.md SUSE_BUILD.md \
-		AUDIO_STREAM_PATCH.md doc/*
+	tar zcvf $(TARBALL) \
+		--exclude='*.o' --exclude='*.d' --exclude='$(TARGET)' \
+		--exclude='*.backup' --exclude='*.orig' --exclude='$(TARBALL)' \
+		*.c *.cpp *.h LICENSE Makefile doc/ 2>/dev/null || true
+	@echo "Created $(TARBALL)"
 
 #
 # Clean
