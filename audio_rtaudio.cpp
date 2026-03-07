@@ -27,7 +27,7 @@ extern "C" {
 // Ring buffer for audio samples
 //
 
-#define RING_BUFFER_SIZE (48000 * 4)  // 1 second at 48kHz stereo 16-bit
+#define RING_BUFFER_SIZE (48000 * 8)  // 4 seconds at 48kHz stereo 16-bit (increased from 1s)
 
 typedef struct {
 	int16_t buffer[RING_BUFFER_SIZE];
@@ -132,12 +132,9 @@ static int rtaudio_callback(void* outputBuffer, void* inputBuffer,
 	// Fill remainder with silence if buffer underrun
 	if (samples_read < samples_needed) {
 		memset(&out[samples_read], 0, (samples_needed - samples_read) * sizeof(int16_t));
-		if (samples_read == 0) {
-			// Only log if we got nothing at all (full underrun)
-			static int underrun_count = 0;
-			if (underrun_count++ % 100 == 0)
-				log_debug("rtaudio: buffer underrun (count=%d)", underrun_count);
-		}
+		// Log ALL underruns to diagnose rattling
+		log_debug("rtaudio: buffer underrun! read=%zu needed=%zu deficit=%zu", 
+		          samples_read, samples_needed, samples_needed - samples_read);
 	}
 	
 	return 0;
@@ -162,8 +159,6 @@ int audio_rtaudio_init(audio_rtaudio_t* audio, const char* device_name, int chan
 		log_error("rtaudio: failed to create RtAudio instance (unknown error)");
 		return -1;
 	}
-	
-	RtAudio* dac = (RtAudio*)audio->dac;
 	
 	RtAudio* dac = (RtAudio*)audio->dac;
 	
@@ -206,11 +201,11 @@ int audio_rtaudio_init(audio_rtaudio_t* audio, const char* device_name, int chan
 	
 	RtAudio::StreamOptions options;
 	options.flags = RTAUDIO_MINIMIZE_LATENCY | RTAUDIO_SCHEDULE_REALTIME;
-	options.numberOfBuffers = 4;
+	options.numberOfBuffers = 8;  // Increased from 4
 	options.streamName = "kappanhang";
 	
-	// Buffer size: 256 frames = ~5.3ms at 48kHz
-	unsigned int bufferFrames = 256;
+	// Buffer size: 512 frames = ~10.7ms at 48kHz (increased from 256 to reduce rattling)
+	unsigned int bufferFrames = 512;
 	
 	try {
 		dac->openStream(&params, NULL, RTAUDIO_SINT16, AUDIO_SAMPLE_RATE,
@@ -274,20 +269,21 @@ void audio_rtaudio_queue(audio_rtaudio_t* audio, const uint8_t* data, size_t len
 	// channel. Copy L to R so the listener hears audio in both ears.
 	//
 	if (args_stereo && !g_civ_control.dualwatch && num_samples >= 2 && (num_samples % 2) == 0) {
-		int16_t* buf = (int16_t*)malloc(len);
-		if (!buf) {
-			log_error("rtaudio: failed to allocate stereo buffer");
+		// Use static buffer to avoid malloc/free on every packet
+		static int16_t stereo_buf[2048];  // Max packet is ~960 samples = 1920 int16s
+		
+		if (num_samples > 2048) {
+			log_error("rtaudio: stereo buffer too small (%zu > 2048)", num_samples);
 			return;
 		}
 		
 		size_t frames = num_samples / 2;
 		for (size_t i = 0; i < frames; i++) {
-			buf[i * 2]     = samples[i * 2];      // L
-			buf[i * 2 + 1] = samples[i * 2];      // R = L
+			stereo_buf[i * 2]     = samples[i * 2];      // L
+			stereo_buf[i * 2 + 1] = samples[i * 2];      // R = L
 		}
 		
-		ring_buffer_write(&g_ring_buffer, buf, num_samples);
-		free(buf);
+		ring_buffer_write(&g_ring_buffer, stereo_buf, num_samples);
 	} else {
 		ring_buffer_write(&g_ring_buffer, samples, num_samples);
 	}

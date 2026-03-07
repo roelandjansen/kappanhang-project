@@ -127,6 +127,7 @@ static void audio_pa_cleanup(audio_stream_t* s) {
 static void audio_queue_play(audio_stream_t* s, const uint8_t* data, size_t len) {
 #ifdef USE_RTAUDIO
 	audio_rtaudio_queue(&g_rtaudio, data, len);
+	(void)s;  // Unused in RtAudio mode
 #else
     pthread_mutex_lock(&s->pa_mutex);
     if (s->playback_stream) {
@@ -309,6 +310,17 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
         pthread_cond_destroy(&s->cond);
         return -1;
     }
+#ifdef USE_RTAUDIO
+	int channels = args_stereo ? AUDIO_CHANNELS_STEREO : AUDIO_CHANNELS;
+	if (audio_rtaudio_init(&g_rtaudio, device_name, channels) != 0) {
+		stream_common_deinit(&s->common);
+		free(s->device_name);
+		pthread_mutex_destroy(&s->pa_mutex);
+		pthread_mutex_destroy(&s->mutex);
+		pthread_cond_destroy(&s->cond);
+		return -1;
+	}
+#else
     if (audio_pa_init(s, device_name) != 0) {
         stream_common_deinit(&s->common);
         free(s->device_name);
@@ -317,8 +329,13 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
         pthread_cond_destroy(&s->cond);
         return -1;
     }
+#endif
     if (stream_common_start(&s->common) != 0) {
+#ifdef USE_RTAUDIO
+        audio_rtaudio_deinit(&g_rtaudio);
+#else
         audio_pa_cleanup(s);
+#endif
         stream_common_deinit(&s->common);
         free(s->device_name);
         pthread_mutex_destroy(&s->pa_mutex);
@@ -356,8 +373,12 @@ static void audio_stream_deinit_internal(audio_stream_t* s) {
         pthread_join(s->thread, NULL);
         s->thread_running = false;
     }
-    // Now safe to free PulseAudio — loop thread is gone
+    // Now safe to free audio backend — loop thread is gone
+#ifdef USE_RTAUDIO
+    audio_rtaudio_deinit(&g_rtaudio);
+#else
     audio_pa_cleanup(s);
+#endif
     stream_common_deinit(&s->common);
     if (s->device_name) { free(s->device_name); s->device_name = NULL; }
     pthread_mutex_destroy(&s->mutex);
