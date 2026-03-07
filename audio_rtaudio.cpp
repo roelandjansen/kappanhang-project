@@ -13,7 +13,15 @@ extern "C" {
 #include <cstdlib>
 #include <cstring>
 #include <pthread.h>
+
+// RtAudio header location varies by installation method:
+// - From package: <rtaudio/RtAudio.h>
+// - From source:  <RtAudio.h>
+#ifdef RTAUDIO_SYSTEM_HEADER
+#include <rtaudio/RtAudio.h>
+#else
 #include <RtAudio.h>
+#endif
 
 //
 // Ring buffer for audio samples
@@ -29,7 +37,7 @@ typedef struct {
 	pthread_mutex_t mutex;
 } ring_buffer_t;
 
-static ring_buffer_t g_ring_buffer = {0};
+static ring_buffer_t g_ring_buffer = {{0}, 0, 0, 0, PTHREAD_MUTEX_INITIALIZER};
 
 //
 // Ring buffer operations
@@ -146,15 +154,22 @@ int audio_rtaudio_init(audio_rtaudio_t* audio, const char* device_name, int chan
 	ring_buffer_init(&g_ring_buffer);
 	
 	try {
-		audio->dac = new RtAudio();
-	} catch (RtAudioError& e) {
-		log_error("rtaudio: failed to create RtAudio instance: %s", e.getMessage().c_str());
+		audio->dac = (RtAudioOpaque*)new RtAudio();
+	} catch (RtAudioErrorType& e) {
+		log_error("rtaudio: failed to create RtAudio instance (error type: %d)", e);
+		return -1;
+	} catch (...) {
+		log_error("rtaudio: failed to create RtAudio instance (unknown error)");
 		return -1;
 	}
 	
-	if (audio->dac->getDeviceCount() < 1) {
+	RtAudio* dac = (RtAudio*)audio->dac;
+	
+	RtAudio* dac = (RtAudio*)audio->dac;
+	
+	if (dac->getDeviceCount() < 1) {
 		log_error("rtaudio: no audio devices found");
-		delete audio->dac;
+		delete dac;
 		audio->dac = NULL;
 		return -1;
 	}
@@ -164,10 +179,11 @@ int audio_rtaudio_init(audio_rtaudio_t* audio, const char* device_name, int chan
 	// If device_name specified, try to find it
 	if (device_name && device_name[0]) {
 		bool found = false;
-		unsigned int devices = audio->dac->getDeviceCount();
+		unsigned int devices = dac->getDeviceCount();
 		for (unsigned int i = 0; i < devices; i++) {
-			RtAudio::DeviceInfo info = audio->dac->getDeviceInfo(i);
-			if (info.name.find(device_name) != std::string::npos && info.outputChannels >= channels) {
+			RtAudio::DeviceInfo info = dac->getDeviceInfo(i);
+			if (info.name.find(device_name) != std::string::npos && 
+			    info.outputChannels >= (unsigned int)channels) {
 				params.deviceId = i;
 				found = true;
 				log_print("rtaudio: using device '%s' (id=%u)", info.name.c_str(), i);
@@ -176,13 +192,13 @@ int audio_rtaudio_init(audio_rtaudio_t* audio, const char* device_name, int chan
 		}
 		if (!found) {
 			log_print("rtaudio: device '%s' not found, using default", device_name);
-			params.deviceId = audio->dac->getDefaultOutputDevice();
+			params.deviceId = dac->getDefaultOutputDevice();
 		}
 	} else {
-		params.deviceId = audio->dac->getDefaultOutputDevice();
+		params.deviceId = dac->getDefaultOutputDevice();
 	}
 	
-	RtAudio::DeviceInfo info = audio->dac->getDeviceInfo(params.deviceId);
+	RtAudio::DeviceInfo info = dac->getDeviceInfo(params.deviceId);
 	log_print("rtaudio: opening device '%s'", info.name.c_str());
 	
 	params.nChannels = channels;
@@ -197,15 +213,20 @@ int audio_rtaudio_init(audio_rtaudio_t* audio, const char* device_name, int chan
 	unsigned int bufferFrames = 256;
 	
 	try {
-		audio->dac->openStream(&params, NULL, RTAUDIO_SINT16, AUDIO_SAMPLE_RATE,
+		dac->openStream(&params, NULL, RTAUDIO_SINT16, AUDIO_SAMPLE_RATE,
 		                       &bufferFrames, &rtaudio_callback, audio, &options);
-		audio->dac->startStream();
+		dac->startStream();
 		audio->playback_enabled = true;
 		log_print("rtaudio: stream started (buffer=%u frames, rate=%u Hz, channels=%d)",
 		          bufferFrames, AUDIO_SAMPLE_RATE, channels);
-	} catch (RtAudioError& e) {
-		log_error("rtaudio: failed to open stream: %s", e.getMessage().c_str());
-		delete audio->dac;
+	} catch (RtAudioErrorType& e) {
+		log_error("rtaudio: failed to open stream (error type: %d)", e);
+		delete dac;
+		audio->dac = NULL;
+		return -1;
+	} catch (...) {
+		log_error("rtaudio: failed to open stream (unknown error)");
+		delete dac;
 		audio->dac = NULL;
 		return -1;
 	}
@@ -219,15 +240,18 @@ int audio_rtaudio_init(audio_rtaudio_t* audio, const char* device_name, int chan
 
 void audio_rtaudio_deinit(audio_rtaudio_t* audio) {
 	if (audio->dac) {
+		RtAudio* dac = (RtAudio*)audio->dac;
 		try {
-			if (audio->dac->isStreamRunning())
-				audio->dac->stopStream();
-			if (audio->dac->isStreamOpen())
-				audio->dac->closeStream();
-		} catch (RtAudioError& e) {
-			log_error("rtaudio: cleanup error: %s", e.getMessage().c_str());
+			if (dac->isStreamRunning())
+				dac->stopStream();
+			if (dac->isStreamOpen())
+				dac->closeStream();
+		} catch (RtAudioErrorType& e) {
+			log_error("rtaudio: cleanup error (error type: %d)", e);
+		} catch (...) {
+			log_error("rtaudio: cleanup error (unknown)");
 		}
-		delete audio->dac;
+		delete dac;
 		audio->dac = NULL;
 	}
 	

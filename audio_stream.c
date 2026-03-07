@@ -9,8 +9,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef USE_RTAUDIO
+#include "audio_rtaudio.h"
+static audio_rtaudio_t g_rtaudio = {0};
+#else
 #include <pulse/simple.h>
 #include <pulse/error.h>
+#endif
+
 #include <time.h>
 #include <stdio.h>
 #include <sys/wait.h>
@@ -19,6 +25,7 @@
 #define AUDIO_CHANNELS_STEREO 2
 extern void report_error(const char* error_msg, bool need_wait);
 audio_stream_t g_audio_stream = {0};
+#ifndef USE_RTAUDIO
 // Check if a PulseAudio sink with the given name exists.
 // Uses fork/execvp so the device_name is never interpolated into a shell command.
 static bool pulse_sink_exists(const char* device_name) {
@@ -115,8 +122,12 @@ static void audio_pa_cleanup(audio_stream_t* s) {
     }
     pthread_mutex_unlock(&s->pa_mutex);
 }
+#endif
 // Play audio — protected by pa_mutex to prevent use-after-free
 static void audio_queue_play(audio_stream_t* s, const uint8_t* data, size_t len) {
+#ifdef USE_RTAUDIO
+	audio_rtaudio_queue(&g_rtaudio, data, len);
+#else
     pthread_mutex_lock(&s->pa_mutex);
     if (s->playback_stream) {
         int error;
@@ -141,6 +152,7 @@ static void audio_queue_play(audio_stream_t* s, const uint8_t* data, size_t len)
         }
     }
     pthread_mutex_unlock(&s->pa_mutex);
+#endif
 }
 static int audio_stream_send_part1(audio_stream_t* s, const uint8_t* pcm_data, size_t len) {
     if (len != AUDIO_PART1_PCM_SIZE) return -1;
@@ -362,6 +374,9 @@ void audio_stream_deinit(void) {
 // Toggle audio monitor (playback) on/off
 // pa_simple has no pause — free to stop, recreate to start
 void audio_stream_toggle_playback(void) {
+#ifdef USE_RTAUDIO
+	audio_rtaudio_toggle_playback(&g_rtaudio);
+#else
     audio_stream_t* s = &g_audio_stream;
     if (!s->initialized) return;
     pthread_mutex_lock(&s->pa_mutex);
@@ -386,6 +401,7 @@ void audio_stream_toggle_playback(void) {
             status_log_report_audio_mon(true);
         }
     }
+#endif
 }
 // Toggle TX recording — PTT + recording not yet implemented
 void audio_stream_toggle_recording(void) {

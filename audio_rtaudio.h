@@ -3,19 +3,21 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>  // for size_t
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#include <RtAudio.h>
+// Opaque pointer - actual type defined in .cpp file
+typedef struct RtAudioOpaque RtAudioOpaque;
 
 #define AUDIO_SAMPLE_RATE 48000
 
 typedef struct {
-	RtAudio* dac;
-	bool     playback_enabled;
-	int      channels;
+	RtAudioOpaque* dac;
+	bool           playback_enabled;
+	int            channels;
 } audio_rtaudio_t;
 
 //
