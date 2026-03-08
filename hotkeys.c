@@ -1,5 +1,6 @@
 #include "hotkeys.h"
 #include "civ_control.h"
+#include "control_stream.h"
 #include "log.h"
 #include "audio_stream.h"
 #include "status_log.h"
@@ -18,9 +19,11 @@
 // - Escape sequences (arrow keys arrive as ESC [ A/B/C/D)
 // - Frequency command mode (F <digits> Enter sets frequency)
 // - Standby mode (limited commands when radio is off)
+// - Not connected mode (limited commands before connection established)
 //
 
 extern volatile sig_atomic_t g_quit_requested;
+extern control_stream_t g_control_stream;
 
 //
 // Helper macro for hotkey commands with error logging
@@ -164,7 +167,12 @@ static void freq_cmd_handle(char key) {
 	// '?' with empty buffer shows current frequency
 	if (key == '?' && freq_len == 0) {
 		printf("\n");
-		civ_control_print_freqmode();
+		if (g_control_stream.common.connected && 
+		    !g_civ_control.waiting_freq && !g_civ_control.waiting_mode) {
+			civ_control_print_freqmode();
+		} else {
+			log_print("press P to power on, X to power off, q to quit, ? for help");
+		}
 		freq_cmd_reset();
 		return;
 	}
@@ -248,6 +256,24 @@ void handle_hotkey(char key) {
 		esc_buf[0] = key;
 		esc_len    = 1;
 		return;
+	}
+
+	//
+	// Not connected yet OR waiting for initial state: Limited commands
+	//
+
+	if (!g_control_stream.common.connected || 
+	    g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+		switch (key) {
+		case 'P':  HOTKEY_CMD(civ_control_power_on(),  "can't send power-on");  return;
+		case 'X':  HOTKEY_CMD(civ_control_power_off(), "can't send power-off"); return;
+		case 'q':
+		case 'Q':  g_quit_requested = 1;                                        return;
+		case '?':  print_hotkey_help();                                         return;
+		default:
+			log_print("press P to power on, X to power off, q to quit, ? for help");
+			return;
+		}
 	}
 
 	//
