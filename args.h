@@ -4,40 +4,64 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-
-extern bool 	args_verbose_log;			// verose output
-extern bool 	args_quiet_log;				
-extern char* 	args_connect_address;			// the IPv4 address or hostname
-extern char* 	args_username;				
-extern char* 	args_password;
-extern uint8_t 	args_civ_address;			// the override CI-V address
-extern uint16_t args_base_port;				// the override base port, defaults to 50001
-extern uint16_t args_serial_tcp_port;			// the serial port
-extern bool 	args_enable_serial_device;		
-extern uint16_t args_rigctld_port;			// the tcp rigctld port
-extern char* 	args_run_cmd;
-extern char* 	args_run_cmd_on_serial_port_created;
-extern uint32_t args_status_log_interval_ms;
-extern bool 	args_set_data_mode_on_tx;
-extern int 	args_radio_model;  			// Radio model override: 705, 7610, 7851, 9700, etc.
-
-// Power control: connect, send power-on or power-off command, then exit.
-// Mutually exclusive. CI-V address is auto-discovered unless -c is given.
 //
-extern bool 	args_power_on;
-extern bool 	args_power_off;
-
-// 
-//  the switch for L/R reception
+// Logging
 //
 
-extern bool 	args_stereo;
+extern bool     args_verbose_log;                   // Enable verbose (debug) logging
+extern bool     args_quiet_log;                     // Suppress all but fatal errors
 
 //
-// the switch for the use of rtaudio
+// Connection
 //
 
-extern bool 	args_rtaudio;  				// Use RtAudio backend instead of PulseAudio
+extern char*    args_connect_address;               // Radio IP address or hostname
+extern char*    args_username;                      // RS-BA1 username (default: beer)
+extern char*    args_password;                      // RS-BA1 password (default: beerbeer)
+extern uint16_t args_base_port;                     // UDP base port (default: 50001)
+                                                    // Control=base, Serial=base+1, Audio=base+2
+
+//
+// Radio control
+//
+
+extern uint8_t  args_civ_address;                   // CI-V address override (0x00 = auto-detect)
+extern int      args_radio_model;                   // Radio model override (705, 7610, 7851, 9700, etc.)
+extern bool     args_set_data_mode_on_tx;           // Automatically enable data mode on TX
+
+//
+// Power control (connect, send command, exit)
+//
+
+extern bool     args_power_on;                      // Send power-on command, then exit
+extern bool     args_power_off;                     // Send power-off/standby command, then exit
+
+//
+// Serial port
+//
+
+extern uint16_t args_serial_tcp_port;               // TCP port for serial stream (default: 4531)
+extern bool     args_enable_serial_device;          // Expose virtual serial device (/dev/pts/N)
+extern char*    args_run_cmd_on_serial_port_created; // Command to run when PTY created
+extern uint16_t args_rigctld_port;                  // TCP port for rigctld (default: 4532)
+
+//
+// Audio
+//
+
+extern bool     args_stereo;                        // Request stereo audio (L=Main, R=Sub)
+extern bool     args_rtaudio;                       // Use RtAudio backend (default: PulseAudio)
+
+//
+// Misc
+//
+
+extern char*    args_run_cmd;                       // Command to run when connected
+extern uint32_t args_status_log_interval_ms;        // Status bar refresh interval (default: 100ms)
+
+//
+// Functions
+//
 
 int parse_args(int argc, char** argv);
 void print_usage(const char* program_name);
