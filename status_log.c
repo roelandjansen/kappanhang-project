@@ -12,7 +12,55 @@
 #include <sys/time.h>
 #include <math.h>
 
+//
+// Status log - Real-time status bar display
+//
+// Displays live radio status in a compact 3-line format with ANSI colors.
+// Updates continuously while radio is active.
+//
+// Display format (3 lines):
+// Line 1: Frequency, Mode, Filter, S-meter, Preamp, AGC, TX power
+// Line 2: Network stats (BPS up/down, latency, packet loss, retransmits)
+// Line 3: Audio state, Runtime, Split mode
+//
+// Features:
+// - Color-coded TX/RX/TUNE states
+// - Live S-meter display
+// - Network performance monitoring
+// - Audio recording/monitoring indicators
+// - Split mode visualization
+// - Overflow (OVF) warnings
+//
+// Colors:
+// - RX: White on green
+// - TX: White on red (blinking during TX)
+// - TUNE: White on yellow
+// - OFF: White on white
+// - OVF: Hi magenta (overflow warning)
+// - Split: White on green when active
+//
+// Update mechanism:
+// - Report functions called from various modules
+// - Mutex-protected data structure
+// - Background thread prints status every 500ms
+// - ANSI sequences move cursor and clear lines
+//
+// Integration:
+// - civ_control reports: frequency, mode, PTT, S-meter, etc.
+// - netstat reports: bandwidth, latency, packet loss
+// - audio_stream reports: monitoring/recording state
+// - pkt7 reports: RTT latency
+//
+// Thread safety:
+// - All report_* functions are mutex-protected
+// - Print loop runs in dedicated thread
+// - Safe concurrent updates from multiple sources
+//
+
+//
 // ANSI color codes
+//
+
 #define COLOR_RESET         "\033[0m"
 #define COLOR_WHITE_ON_WHITE "\033[97;47m"
 #define COLOR_WHITE_ON_GREEN "\033[97;42m"
@@ -21,63 +69,82 @@
 #define COLOR_WHITE_ON_YELLOW "\033[97;43m"
 #define COLOR_HI_MAGENTA    "\033[95m"
 
+//
 // ANSI control sequences
+//
+
 #define ANSI_CLEAR_LINE     "\033[2K"
 #define ANSI_CURSOR_UP      "\033[1A"
 
-// External keyboard module (stub for now)
+//
+// External keyboard module
+//
+
 extern bool keyboard_is_initialized(void);
 
+//
 // Status log data structure
+//
+// Contains all radio state for display.
+//
+
 typedef struct {
-    char line1[256];
-    char line2[256];
-    char line3[256];
-    
-    bool ptt;
-    bool tune;
-    uint32_t frequency;
-    uint32_t sub_frequency;
-    
-    char mode[32];
-    char data_mode[8];
-    char filter[32];
-    char sub_mode[32];
-    char sub_data_mode[8];
-    char sub_filter[32];
-    
-    char preamp[32];
-    char agc[32];
-    char tx_power[32];
-    char rf_gain[32];
-    char sql[32];
-    bool nr_enabled;
-    bool nb_enabled;
-    char s[16];
-    bool ovf;
-    char swr[16];
-    char ts[32];
-    char split[64];
-    int split_mode;
-    
-    time_t start_time;
-    char rtt_str[16];
-    
-    bool audio_mon_on;
-    bool audio_rec_on;
-    char audio_state_str[32];
+	char line1[256];  // Frequency, mode, S-meter, controls
+	char line2[256];  // Network statistics
+	char line3[256];  // Audio state, runtime, split
+
+	// Radio state
+	bool ptt;
+	bool tune;
+	uint32_t frequency;
+	uint32_t sub_frequency;
+
+	// Mode and filter
+	char mode[32];
+	char data_mode[8];
+	char filter[32];
+	char sub_mode[32];
+	char sub_data_mode[8];
+	char sub_filter[32];
+
+	// Controls and meters
+	char preamp[32];
+	char agc[32];
+	char tx_power[32];
+	char rf_gain[32];
+	char sql[32];
+	bool nr_enabled;
+	bool nb_enabled;
+	char s[16];          // S-meter
+	bool ovf;            // Overflow
+	char swr[16];        // SWR meter
+	char ts[32];         // Tuning step
+	char split[64];      // Split mode display
+	int split_mode;      // Split mode status
+
+	// Timing
+	time_t start_time;
+	char rtt_str[16];    // RTT latency
+
+	// Audio state
+	bool audio_mon_on;
+	bool audio_rec_on;
+	char audio_state_str[32];
 } status_log_data_t;
 
-// Pre-generated color strings
+//
+// Pre-generated color strings (for performance)
+//
+
 typedef struct {
-    char rx_color_start[32];
-    char state_tx[32];
-    char state_tune[32];
-    char audio_off[32];
-    char audio_mon_on[32];
-    char audio_rec[32];
-    char ovf[32];
-    char split_color_start[32];
+	char rx_color_start[32];
+	char state_tx[32];
+	char state_tune[32];
+	char audio_off[32];
+	char audio_mon_on[32];
+	char audio_rec[32];
+	char ovf[32];
+	char split_color_start[32];
     char color_end[32];
 } pregenerated_t;
 

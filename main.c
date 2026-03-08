@@ -20,26 +20,85 @@
 #include "common.h"
 #include "civ_control.h"
 
-#define WAIT_BETWEEN_RETRIES  1
-#define RETRY_COUNT           5
-#define WAIT_ON_RETRY_FAILURE 65
-#define POWER_CMD_FLUSH_MS    300
+//
+// kappanhang - ICOM RS-BA1 remote control client
+//
+// Main program entry point and initialization/cleanup orchestration.
+//
+// Architecture:
+// - Control stream: RS-BA1 protocol, CI-V commands, keepalive (pkt0/pkt7)
+// - Audio stream: UDP audio RX (stereo optional)
+// - Serial stream: Virtual serial port for CAT control
+// - Rigctld server: Hamlib-compatible TCP interface
+// - Keyboard input: Raw mode, hotkey dispatcher
+// - Status logging: Real-time status bar updates
+//
+// Connection flow:
+// 1. Parse arguments (--address required)
+// 2. Initialize logging and keyboard
+// 3. Connect control stream (auth, device info, ping/pong)
+// 4. Initialize audio stream (with optional stereo)
+// 5. Initialize serial stream (if enabled)
+// 6. Start rigctld server
+// 7. Start status logging
+// 8. Main loop: monitor for errors, handle reconnection
+// 9. Cleanup on exit or signal
+//
+// Error handling:
+// - report_error() from any thread signals main loop
+// - Automatic reconnection with exponential backoff
+// - Clean shutdown on SIGINT/SIGTERM
+//
+// Power management (--power-on / --power-off):
+// - Connect, send power command, wait 300ms, exit
+// - No audio/serial/keyboard initialization
+//
+// Retry logic:
+// - RETRY_COUNT (5) attempts on connection failure
+// - WAIT_BETWEEN_RETRIES (1s) between attempts
+// - WAIT_ON_RETRY_FAILURE (65s) after exhausting retries
+//
+
+//
+// Retry and timing constants
+//
+
+#define WAIT_BETWEEN_RETRIES  1   // Seconds between connection retries
+#define RETRY_COUNT           5   // Number of retry attempts
+#define WAIT_ON_RETRY_FAILURE 65  // Seconds to wait after all retries fail
+#define POWER_CMD_FLUSH_MS    300 // Wait after power command before exit
+
+//
+// Control stream result
+//
 
 typedef struct {
-	bool should_exit;
-	bool require_wait;
-	int  exit_code;
+	bool should_exit;  // Exit program?
+	bool require_wait; // Wait before retry?
+	int  exit_code;    // Exit code (0 = success)
 } control_stream_result_t;
 
-static volatile sig_atomic_t got_signal    = 0;
-static volatile sig_atomic_t got_error     = 0;
-static volatile sig_atomic_t require_wait  = 0;
-volatile sig_atomic_t        g_quit_requested = 0;
+//
+// Global signal and error state (accessed from signal handler and threads)
+//
+
+static volatile sig_atomic_t got_signal    = 0;  // SIGINT/SIGTERM received?
+static volatile sig_atomic_t got_error     = 0;  // Error reported?
+static volatile sig_atomic_t require_wait  = 0;  // Wait before retry?
+volatile sig_atomic_t        g_quit_requested = 0;  // Quit requested (hotkey or signal)?
 
 static pthread_mutex_t error_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  error_cond  = PTHREAD_COND_INITIALIZER;
 
+//
+// Global control stream (accessed from civ_control for device_name)
+//
+
 control_stream_t g_control_stream;
+
+//
+// Forward declarations
+//
 
 const char* get_about_str(void);
 static void signal_handler(int signum);
@@ -48,10 +107,22 @@ void report_error(const char* error_msg, bool need_wait);
 static control_stream_result_t run_control_stream(void);
 static void do_cleanup(void);
 
+//
+// About string
+//
+
 const char* get_about_str(void) {
 	return "kappanhang (C version) by Norbert Varga HA2NON and Akos Marton ES1AKOS https://github.com/nonoo/kappanhang\n"
 	       "Converted to C by Claude (Anthropic) and Roeland";
 }
+
+//
+// Signal handler (SIGINT, SIGTERM)
+//
+// CRITICAL: Only async-signal-safe operations allowed here.
+// Do NOT call pthread_cond_signal() - it's not async-signal-safe and can deadlock.
+// Main loop wakes on 1s timedwait timeout instead.
+//
 
 static void signal_handler(int signum) {
 	(void)signum;
@@ -62,13 +133,25 @@ static void signal_handler(int signum) {
 	// The main loop wakes on its 1s timedwait timeout instead.
 }
 
+//
+// Wait with signal checking (polls every 100ms)
+//
+// Returns true if signal/quit received, false if timeout.
+//
+
 static bool wait_with_signal_check(int seconds) {
 	for (int i = 0; i < seconds * 10; i++) {
 		if (got_signal || g_quit_requested) return true;
-		usleep(100000);
+		usleep(100000);  // 100ms
 	}
 	return false;
 }
+
+//
+// Report error from any thread
+//
+// Signals main loop to handle reconnection or exit.
+//
 
 void report_error(const char* error_msg, bool need_wait) {
 	pthread_mutex_lock(&error_mutex);

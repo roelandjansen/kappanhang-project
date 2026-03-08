@@ -9,77 +9,158 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+//
+// Serial stream - RS-BA1 serial port protocol
+//
+// Handles CI-V command transport over RS-BA1 UDP protocol.
+// Bridges between virtual PTY (local CAT software) and radio via RS-BA1.
+//
+// Protocol details:
+// - Port: base_port + 1 (e.g., 50002 for base 50001)
+// - Packet type: 0xc1 (serial data)
+// - Open command: 0x05 magic byte
+// - Close command: 0x00 magic byte
+// - Data packets: 21-byte header + payload
+// - Sequence numbering: 16-bit send_seq
+//
+// Packet structure (data):
+// [0]    = 0x15 + len (packet length)
+// [1-7]  = 0x00 (reserved)
+// [8-15] = local_sid + remote_sid
+// [16]   = 0xc1 (serial data type)
+// [17]   = len (payload length)
+// [18]   = 0x00 (reserved)
+// [19-20] = send_seq (16-bit sequence number)
+// [21+]  = payload (CI-V data)
+//
+// Open/close packet:
+// [0]    = 0x16 (fixed length)
+// [1-15] = same as data packet
+// [16]   = 0xc1 (type)
+// [17]   = 0x01 (length)
+// [18]   = 0x00 (reserved)
+// [19-20] = send_seq
+// [21]   = magic (0x05 = open, 0x00 = close)
+//
+// Data flow:
+// TX: PTY/TCP → serial_stream_send() → pkt0 → UDP
+// RX: UDP → handle_serial_data() → civ_control_decode() / PTY/TCP
+//
+// Integration:
+// - civ_control: CI-V protocol decoder/encoder
+// - serial_port: Virtual PTY for local CAT software
+// - serial_tcp_server: TCP server for network CAT software
+//
+// Thread safety:
+// - send_seq protected by pkt0 mutex
+// - RX callbacks run in receive thread context
+//
+
+//
+// Global serial stream
+//
+
 serial_stream_t g_serial_stream = {0};
-// Forward declarations
+
+//
+// Forward declarations (civ_control functions)
+//
+
 extern int civ_control_init(serial_stream_t* stream);
 extern void civ_control_deinit(void);
 extern bool civ_control_decode(const uint8_t* data, size_t len);
+
+//
 // Send serial data packet
+//
+// Wraps CI-V data in RS-BA1 serial packet format.
+// Drops commands if radio powered off.
+//
+
 int serial_stream_send(serial_stream_t* s, const uint8_t* data, size_t len) {
-    if (g_civ_control.power_off_sent) {
-        log_debug("serial tx: rig powered off, dropping command");
-        return 0;
-    }
-    if (len > MAX_SERIAL_FRAME_LENGTH) {
-        log_error("serial tx: payload too large (%zu > %d)", len, MAX_SERIAL_FRAME_LENGTH);
-        return -1;
-    }
-    uint8_t l = (uint8_t)len;
-    uint8_t packet[256];
-    packet[0]  = 0x15 + l;
-    packet[1]  = 0x00;
-    packet[2]  = 0x00;
-    packet[3]  = 0x00;
-    packet[4]  = 0x00;
-    packet[5]  = 0x00;
-    packet[6]  = 0x00;
-    packet[7]  = 0x00;
-    packet[8]  = (uint8_t)(s->common.local_sid >> 24);
-    packet[9]  = (uint8_t)(s->common.local_sid >> 16);
-    packet[10] = (uint8_t)(s->common.local_sid >> 8);
-    packet[11] = (uint8_t)(s->common.local_sid);
-    packet[12] = (uint8_t)(s->common.remote_sid >> 24);
-    packet[13] = (uint8_t)(s->common.remote_sid >> 16);
-    packet[14] = (uint8_t)(s->common.remote_sid >> 8);
-    packet[15] = (uint8_t)(s->common.remote_sid);
-    packet[16] = 0xc1;
-    packet[17] = l;
-    packet[18] = 0x00;
-    packet[19] = (uint8_t)(s->send_seq >> 8);
-    packet[20] = (uint8_t)(s->send_seq);
-    memcpy(&packet[21], data, len);
-    log_debug("serial tx: send_seq=%u len=%zu payload:", s->send_seq, len);
-    for (size_t i = 0; i < len; i++)
-        log_debug("  [%zu]=0x%02x", i, data[i]);
-    if (pkt0_send_tracked_packet(s->common.pkt0, &s->common, packet, 21 + len) != 0) {
-        log_error("serial tx: pkt0_send_tracked_packet failed");
-        return -1;
-    }
-    s->send_seq++;
-    return 0;
+	// Drop commands if radio powered off
+	if (g_civ_control.power_off_sent) {
+		log_debug("serial tx: rig powered off, dropping command");
+		return 0;
+	}
+
+	// Check payload size
+	if (len > MAX_SERIAL_FRAME_LENGTH) {
+		log_error("serial tx: payload too large (%zu > %d)", len, MAX_SERIAL_FRAME_LENGTH);
+		return -1;
+	}
+
+	// Build packet
+	uint8_t l = (uint8_t)len;
+	uint8_t packet[256];
+
+	packet[0]  = 0x15 + l;  // Packet length
+	packet[1]  = 0x00;
+	packet[2]  = 0x00;
+	packet[3]  = 0x00;
+	packet[4]  = 0x00;
+	packet[5]  = 0x00;
+	packet[6]  = 0x00;  // Seq placeholder (pkt0 fills this)
+	packet[7]  = 0x00;
+	packet[8]  = (uint8_t)(s->common.local_sid >> 24);
+	packet[9]  = (uint8_t)(s->common.local_sid >> 16);
+	packet[10] = (uint8_t)(s->common.local_sid >> 8);
+	packet[11] = (uint8_t)(s->common.local_sid);
+	packet[12] = (uint8_t)(s->common.remote_sid >> 24);
+	packet[13] = (uint8_t)(s->common.remote_sid >> 16);
+	packet[14] = (uint8_t)(s->common.remote_sid >> 8);
+	packet[15] = (uint8_t)(s->common.remote_sid);
+	packet[16] = 0xc1;  // Serial data type
+	packet[17] = l;     // Payload length
+	packet[18] = 0x00;
+	packet[19] = (uint8_t)(s->send_seq >> 8);    // Inner sequence (16-bit)
+	packet[20] = (uint8_t)(s->send_seq);
+	memcpy(&packet[21], data, len);  // CI-V payload
+
+	log_debug("serial tx: send_seq=%u len=%zu payload:", s->send_seq, len);
+	for (size_t i = 0; i < len; i++)
+		log_debug("  [%zu]=0x%02x", i, data[i]);
+
+	// Send via pkt0 (adds outer sequence number, retransmit tracking)
+	if (pkt0_send_tracked_packet(s->common.pkt0, &s->common, packet, 21 + len) != 0) {
+		log_error("serial tx: pkt0_send_tracked_packet failed");
+		return -1;
+	}
+
+	s->send_seq++;
+	return 0;
 }
+
+//
 // Send open/close command
+//
+// Open (0x05): Initiates serial stream
+// Close (0x00): Terminates serial stream
+//
+
 static int serial_stream_send_open_close(serial_stream_t* s, bool close_connection) {
-    uint8_t magic = close_connection ? 0x00 : 0x05;
-    log_debug("serial: sending %s command (magic=0x%02x)",
-              close_connection ? "close" : "open", magic);
-    uint8_t packet[22];
-    packet[0]  = 0x16;
-    packet[1]  = 0x00;
-    packet[2]  = 0x00;
-    packet[3]  = 0x00;
-    packet[4]  = 0x00;
-    packet[5]  = 0x00;
-    packet[6]  = 0x00;
-    packet[7]  = 0x00;
-    packet[8]  = (uint8_t)(s->common.local_sid >> 24);
-    packet[9]  = (uint8_t)(s->common.local_sid >> 16);
-    packet[10] = (uint8_t)(s->common.local_sid >> 8);
-    packet[11] = (uint8_t)(s->common.local_sid);
-    packet[12] = (uint8_t)(s->common.remote_sid >> 24);
-    packet[13] = (uint8_t)(s->common.remote_sid >> 16);
-    packet[14] = (uint8_t)(s->common.remote_sid >> 8);
-    packet[15] = (uint8_t)(s->common.remote_sid);
+	uint8_t magic = close_connection ? 0x00 : 0x05;
+	log_debug("serial: sending %s command (magic=0x%02x)",
+	          close_connection ? "close" : "open", magic);
+
+	uint8_t packet[22];
+	packet[0]  = 0x16;  // Fixed length
+	packet[1]  = 0x00;
+	packet[2]  = 0x00;
+	packet[3]  = 0x00;
+	packet[4]  = 0x00;
+	packet[5]  = 0x00;
+	packet[6]  = 0x00;  // Seq placeholder (pkt0 fills this)
+	packet[7]  = 0x00;
+	packet[8]  = (uint8_t)(s->common.local_sid >> 24);
+	packet[9]  = (uint8_t)(s->common.local_sid >> 16);
+	packet[10] = (uint8_t)(s->common.local_sid >> 8);
+	packet[11] = (uint8_t)(s->common.local_sid);
+	packet[12] = (uint8_t)(s->common.remote_sid >> 24);
+	packet[13] = (uint8_t)(s->common.remote_sid >> 16);
+	packet[14] = (uint8_t)(s->common.remote_sid >> 8);
+	packet[15] = (uint8_t)(s->common.remote_sid);
     packet[16] = 0xc0;
     packet[17] = 0x01;
     packet[18] = 0x00;

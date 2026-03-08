@@ -8,76 +8,154 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
+//
+// Serial TCP server - Network CAT control over TCP
+//
+// Provides TCP server for remote CAT control software.
+// Alternative to local PTY - allows network-based CAT control.
+//
+// Port: base_port + 2 (e.g., 50003 for base 50001)
+//
+// Use cases:
+// - Remote CAT control over LAN/WAN
+// - Network-based logging/monitoring software
+// - Multiple instances of kappanhang sharing radio
+// - Cloud-based amateur radio control
+//
+// Architecture:
+// - Listen thread: accepts TCP connections
+// - Client handler thread: reads from client socket
+// - Write loop thread: writes to client socket
+// - Single client at a time (new connection replaces old)
+//
+// Data flow:
+// TX (to client): serial stream → to_client_buffer → write loop → TCP socket
+// RX (from client): TCP socket → from_client_buffer → serial stream
+//
+// Buffering:
+// - to_client_buffer: 64KB (data from radio to client)
+// - from_client_buffer: 64KB (data from client to radio)
+// - Circular buffer behavior on overflow (drop oldest)
+//
+// Thread safety:
+// - client_mutex protects all client state
+// - Condition variables for blocking I/O
+// - Broadcast on disconnect wakes all threads
+//
+// Integration:
+// - serial_stream calls serial_tcp_server_receive_data() for RX
+// - Client calls serial_tcp_server_get_data() to send to serial_stream
+//
+
 #define MAX_SERIAL_FRAME_LENGTH 1024
+
+//
+// Global serial TCP server
+//
 
 serial_tcp_server_t g_serial_tcp_server = {0};
 
+//
+// Check if client is connected
+//
+// Thread-safe check for active client connection.
+//
+
 bool serial_tcp_server_is_client_connected(void) {
-    pthread_mutex_lock(&g_serial_tcp_server.client_mutex);
-    bool connected = g_serial_tcp_server.client_connected;
-    pthread_mutex_unlock(&g_serial_tcp_server.client_mutex);
-    return connected;
+	pthread_mutex_lock(&g_serial_tcp_server.client_mutex);
+	bool connected = g_serial_tcp_server.client_connected;
+	pthread_mutex_unlock(&g_serial_tcp_server.client_mutex);
+	return connected;
 }
+
+//
+// Disconnect client
+//
+// Closes client socket, sets disconnected flag, wakes all threads.
+//
 
 static void disconnect_client(serial_tcp_server_t* server) {
-    pthread_mutex_lock(&server->client_mutex);
-    if (server->client_fd >= 0) {
-        close(server->client_fd);
-        server->client_fd = -1;
-    }
-    server->client_connected = false;
-    pthread_cond_broadcast(&server->to_client_cond);
-    pthread_cond_broadcast(&server->from_client_cond);
-    pthread_mutex_unlock(&server->client_mutex);
+	pthread_mutex_lock(&server->client_mutex);
+
+	if (server->client_fd >= 0) {
+		close(server->client_fd);
+		server->client_fd = -1;
+	}
+
+	server->client_connected = false;
+
+	// Wake all waiting threads
+	pthread_cond_broadcast(&server->to_client_cond);
+	pthread_cond_broadcast(&server->from_client_cond);
+
+	pthread_mutex_unlock(&server->client_mutex);
 }
+
+//
+// Client write loop thread
+//
+// Continuously writes buffered data to client socket.
+// Data comes from serial stream via serial_tcp_server_receive_data().
+//
 
 static void* client_write_loop(void* arg) {
-    serial_tcp_server_t* server = (serial_tcp_server_t*)arg;
+	serial_tcp_server_t* server = (serial_tcp_server_t*)arg;
 
-    while (1) {
-        pthread_mutex_lock(&server->client_mutex);
+	while (1) {
+		pthread_mutex_lock(&server->client_mutex);
 
-        while (server->to_client_len == 0 && !server->stop_requested &&
-               server->client_connected)
-            pthread_cond_wait(&server->to_client_cond, &server->client_mutex);
+		// Wait for data to write
+		while (server->to_client_len == 0 && !server->stop_requested &&
+		       server->client_connected)
+			pthread_cond_wait(&server->to_client_cond, &server->client_mutex);
 
-        if (server->stop_requested || !server->client_connected) {
-            pthread_mutex_unlock(&server->client_mutex);
-            break;
-        }
+		if (server->stop_requested || !server->client_connected) {
+			pthread_mutex_unlock(&server->client_mutex);
+			break;
+		}
 
-        size_t len = server->to_client_len;
-        uint8_t* data = malloc(len);
-        memcpy(data, server->to_client_buffer, len);
-        server->to_client_len = 0;
-        int fd = server->client_fd;
-        pthread_mutex_unlock(&server->client_mutex);
+		// Copy data out of buffer
+		size_t len = server->to_client_len;
+		uint8_t* data = malloc(len);
+		memcpy(data, server->to_client_buffer, len);
+		server->to_client_len = 0;
+		int fd = server->client_fd;
+		pthread_mutex_unlock(&server->client_mutex);
 
-        if (fd < 0) { free(data); break; }
+		if (fd < 0) { free(data); break; }
 
-        size_t written = 0;
-        while (written < len && !server->stop_requested) {
-            ssize_t n = write(fd, data + written, len - written);
-            if (n < 0) {
-                if (errno == EAGAIN || errno == EWOULDBLOCK) { usleep(1000); continue; }
-                if (errno == EINTR) continue;
-                break;  // EBADF or fatal
-            }
-            written += n;
-        }
-        free(data);
-    }
+		// Write to TCP socket (outside mutex)
+		size_t written = 0;
+		while (written < len && !server->stop_requested) {
+			ssize_t n = write(fd, data + written, len - written);
+			if (n < 0) {
+				if (errno == EAGAIN || errno == EWOULDBLOCK) { usleep(1000); continue; }
+				if (errno == EINTR) continue;
+				break;  // EBADF or fatal - disconnect
+			}
+			written += n;
+		}
+		free(data);
+	}
 
-    return NULL;
+	return NULL;
 }
 
-static void* client_handler(void* arg) {
-    serial_tcp_server_t* server = (serial_tcp_server_t*)arg;
+//
+// Client handler thread
+//
+// Reads data from client socket and buffers for serial stream.
+// Terminates on disconnect or read error.
+//
 
-    struct sockaddr_in addr;
-    socklen_t addr_len = sizeof(addr);
-    getpeername(server->client_fd, (struct sockaddr*)&addr, &addr_len);
-    char addr_str[INET_ADDRSTRLEN];
+static void* client_handler(void* arg) {
+	serial_tcp_server_t* server = (serial_tcp_server_t*)arg;
+
+	// Get client address for logging
+	struct sockaddr_in addr;
+	socklen_t addr_len = sizeof(addr);
+	getpeername(server->client_fd, (struct sockaddr*)&addr, &addr_len);
+	char addr_str[INET_ADDRSTRLEN];
     inet_ntop(AF_INET, &addr.sin_addr, addr_str, sizeof(addr_str));
     log_print("serial TCP client %s:%d connected", addr_str, ntohs(addr.sin_port));
 

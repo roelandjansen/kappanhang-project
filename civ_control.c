@@ -4,55 +4,144 @@
 #include "status_log.h"
 #include "args.h"
 #include "log.h"
-// g_control_stream is defined as static in main.c but we need the device_name.
-// Declared extern here so the linker resolves it at link time.
+
+//
+// CI-V radio control - ICOM RS-BA1 protocol implementation
+//
+// Manages all radio control operations via CI-V (Computer Interface V) protocol.
+// This is the core of kappanhang's radio control functionality.
+//
+// Key responsibilities:
+// - Frequency/mode/filter control and monitoring
+// - Band table management (HF, VHF/UHF, IC-705 all-band)
+// - Antenna tuner control (toggle, tune cycle, status tracking)
+// - Power control (on/off, transmit, standby)
+// - Dual receiver control (main/sub, tracking, dualwatch)
+// - RF controls (power, gain, squelch, preamp, AGC, NR, NB)
+// - Split/VFO control
+// - Tuning step management
+// - Command/response matching via reply queue
+// - Debounced status logging (200ms quiet period)
+//
+// CI-V Protocol:
+// - Commands sent as binary packets over serial stream
+// - Radio echoes commands back (used for response matching)
+// - Replies follow echo with FA (OK) or FB (NG/error)
+// - All packets: FE FE <to> <from> <cmd> [data...] FD
+//
+// Reply Queue:
+// - Each sent command pushed to circular queue
+// - Echo matching identifies which command succeeded/failed
+// - Handles multiple commands in flight simultaneously
+// - Queue size: 8 entries
+//
+// Status Logging:
+// - Frequency/mode/filter changes debounced (200ms quiet period)
+// - Logs *last* state after burst, not intermediate values
+// - Tuning step changes debounced (800ms quiet period)
+// - Prevents duplicate log spam during continuous tuning
+//
+// Band Tables:
+// - HF bands: IC-7610, IC-7851, IC-7300 (160m-6m)
+// - VHF/UHF: IC-9700 (2m, 70cm, 23cm)
+// - IC-705: All-band (HF + VHF/UHF + FM + airband)
+// - Auto-selected from device name or --model override
+//
+// Antenna Tuner:
+// - Toggle on/off (independent of tune cycle)
+// - Tune cycle: sends two commands 150ms apart
+// - Rate-limited to prevent overwhelming RS-BA1 server
+// - Status tracked and logged
+//
+// Thread Safety:
+// - Called from main thread (hotkeys) and network thread (CI-V replies)
+// - No internal locking (assumes external synchronization)
+//
+
+// g_control_stream defined in main.c, need device_name for band table selection
 extern control_stream_t g_control_stream;
+
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <stdio.h>
 
+//
+// Global CI-V control state
+//
+
 civ_control_t g_civ_control = {0};
 
-// Pending freq/mode/filter state — set on any change, flushed after 200ms quiet period.
-// This ensures we always log the *last* state rather than the first of a burst.
-static bool     g_freqmode_pending = false;
-static uint32_t g_pending_freq = 0;
-static int      g_pending_mode_idx = -1;
-static int      g_pending_filter_idx = -1;
-static struct timespec g_pending_at = {0};
+//
+// Pending freq/mode/filter state (debounced logging)
+//
+// Set on any change, flushed after 200ms quiet period.
+// Ensures we always log the *last* state rather than first of a burst.
+//
 
-static uint32_t g_last_printed_freq = 0;
+static bool     g_freqmode_pending = false;      // Pending log?
+static uint32_t g_pending_freq = 0;              // Pending frequency
+static int      g_pending_mode_idx = -1;         // Pending mode index
+static int      g_pending_filter_idx = -1;       // Pending filter index
+static struct timespec g_pending_at = {0};       // Time of last change
 
-// Reply queue — each sent command is pushed here so FA/FB can be matched
-// correctly even if multiple commands are in flight.
-// The rig always echoes the full command before sending FA/FB, so we match
-// on the echo (cmd byte + optional sub byte) to identify the pending entry,
-// then act on the subsequent FA/FB.
+static uint32_t g_last_printed_freq = 0;         // Last logged frequency
+
+//
+// Reply queue for command/response matching
+//
+// Each sent command is pushed here so FA/FB replies can be matched correctly
+// even when multiple commands are in flight.
+//
+// Flow:
+// 1. Send command → push to queue
+// 2. Radio echoes command → mark echo_seen
+// 3. Radio sends FA (OK) or FB (NG) → match and process
+//
+// The rig always echoes the full command before sending FA/FB.
+// We match on the echo (cmd byte + optional sub byte) to identify the
+// pending entry, then act on the subsequent FA/FB.
+//
+
 #define REPLY_QUEUE_SIZE 8
+
 typedef struct {
-	char    name[32];
-	uint8_t cmd_byte;    // data[4] of the sent frame
-	uint8_t sub_byte;    // data[5] — used when has_sub is true
+	char    name[32];    // Command name (for logging)
+	uint8_t cmd_byte;    // data[4] of sent frame (primary command)
+	uint8_t sub_byte;    // data[5] of sent frame (sub-command)
 	bool    has_sub;     // true when sub_byte is meaningful
-	bool    echo_seen;   // true after the echo frame has been matched
-	uint32_t freq;       // saved freq for setMainFreq/setSubFreq FA messages
+	bool    echo_seen;   // true after echo frame matched
+	uint32_t freq;       // Saved freq for setMainFreq/setSubFreq FA messages
 } reply_entry_t;
 
 static reply_entry_t g_reply_queue[REPLY_QUEUE_SIZE];
-static int           g_reply_queue_head = 0;  // next slot to write
-static int           g_reply_queue_tail = 0;  // next slot to read
-static int           g_reply_queue_len  = 0;
-static int      g_last_printed_mode_idx = -1;
-static int      g_last_printed_filter_idx = -1;
-static int      g_last_printed_data_mode = -1;
+static int           g_reply_queue_head = 0;  // Next slot to write
+static int           g_reply_queue_tail = 0;  // Next slot to read
+static int           g_reply_queue_len  = 0;  // Current queue length
 
-// Last TS value we logged — UINT32_MAX means not yet known (suppress first log).
-static uint32_t        g_last_logged_ts       = UINT32_MAX;
-// TS value we sent to the rig — 0xFF = none pending.
-static uint8_t         g_ts_value_requested   = 0xFF;
-// After confirming a TS change, ignore unsolicited packets for 800ms.
-static struct timespec g_ts_confirmed_at       = {0};
+//
+// Last printed state (for duplicate suppression)
+//
+
+static int      g_last_printed_mode_idx = -1;    // Last logged mode
+static int      g_last_printed_filter_idx = -1;  // Last logged filter
+static int      g_last_printed_data_mode = -1;   // Last logged data mode
+
+//
+// Tuning step tracking (debounced)
+//
+// Last TS value we logged (UINT32_MAX = not yet known, suppress first log)
+// TS value we sent to rig (0xFF = none pending)
+// After confirming TS change, ignore unsolicited packets for 800ms
+//
+
+static uint32_t        g_last_logged_ts       = UINT32_MAX;  // Last logged TS
+static uint8_t         g_ts_value_requested   = 0xFF;        // Pending TS request
+static struct timespec g_ts_confirmed_at       = {0};        // Time of last TS confirm
+
+//
+// Operating mode definitions (LSB, USB, AM, CW, etc.)
+//
 
 static const civ_operating_mode_t civ_operating_modes[] = {
 	{"LSB",    0x00}, {"USB",    0x01}, {"AM",     0x02}, {"CW",     0x03},
@@ -61,14 +150,21 @@ static const civ_operating_mode_t civ_operating_modes[] = {
 };
 #define CIV_OPERATING_MODES_COUNT (sizeof(civ_operating_modes)/sizeof(civ_operating_modes[0]))
 
+//
+// Filter definitions (FIL1, FIL2, FIL3)
+//
+
 static const civ_filter_t civ_filters[] = {
 	{"FIL1", 0x01}, {"FIL2", 0x02}, {"FIL3", 0x03}
 };
 #define CIV_FILTERS_COUNT (sizeof(civ_filters)/sizeof(civ_filters[0]))
 
+//
 // Band tables for different radio models
+//
+
+// HF bands: IC-7610, IC-7851, IC-7300 (also HF portion of IC-9700)
 static civ_band_t civ_bands_hf[] = {
-	// IC-7610, IC-7851, IC-7300, IC-9700 (HF bands only for 9700)
 	{1800000,   1999999,   0},    // 160m
 	{3400000,   4099999,   0},    // 80m
 	{6900000,   7499999,   0},    // 40m
@@ -82,16 +178,16 @@ static civ_band_t civ_bands_hf[] = {
 	{0, 0, 0}  // Sentinel
 };
 
+// VHF/UHF bands: IC-9700
 static civ_band_t civ_bands_vhfuhf[] = {
-	// IC-9700 VHF/UHF bands
 	{144000000, 148000000, 0},    // 2m
 	{420000000, 450000000, 0},    // 70cm
 	{1240000000, 1300000000, 0},  // 23cm
 	{0, 0, 0}  // Sentinel
 };
 
+// All-band: IC-705 (HF + VHF/UHF + wide FM + airband)
 static civ_band_t civ_bands_705[] = {
-	// IC-705: HF + wide FM receive + airband
 	{1800000,   1999999,   0},    // 160m
 	{3400000,   4099999,   0},    // 80m
 	{6900000,   7499999,   0},    // 40m
@@ -109,11 +205,22 @@ static civ_band_t civ_bands_705[] = {
 	{0, 0, 0}  // Sentinel
 };
 
-// Active band table (selected based on radio model)
+//
+// Active band table (selected based on radio model detection)
+//
+
 static civ_band_t* civ_bands = civ_bands_hf;
 static int civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
 
+//
 // Select appropriate band table based on radio model
+//
+// Order of precedence:
+// 1. --model command-line override
+// 2. Device name detection (IC-7610, IC-9700, IC-705, etc.)
+// 3. Default: HF bands
+//
+
 static void select_band_table(const char* device_name) {
 	// Check command-line override first
 	if (args_radio_model > 0) {

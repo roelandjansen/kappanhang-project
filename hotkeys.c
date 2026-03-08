@@ -9,9 +9,28 @@
 #include <stdlib.h>
 #include <stdbool.h>
 
+//
+// Hotkey dispatcher - keyboard command interface for radio control
+//
+// This module handles single-key commands for controlling the radio.
+// Supports:
+// - Immediate commands (single keypress executes action)
+// - Escape sequences (arrow keys arrive as ESC [ A/B/C/D)
+// - Frequency command mode (F <digits> Enter sets frequency)
+// - Standby mode (limited commands when radio is off)
+//
+
 extern volatile sig_atomic_t g_quit_requested;
 
+//
+// Helper macro for hotkey commands with error logging
+//
+
 #define HOTKEY_CMD(call, errmsg) do { if ((call) != 0) log_error(errmsg); } while(0)
+
+//
+// Print hotkey help
+//
 
 static void print_hotkey_help(void) {
 	printf("\n"
@@ -28,8 +47,8 @@ static void print_hotkey_help(void) {
 	       "  f               Cycle filter (FIL1/FIL2/FIL3)\n"
 	       "  D               Cycle data mode (off/D1/D2/D3)\n"
 	       "  ] / [           Frequency +/- (by tuning step)\n"
-	       "  \xe2\x86\x92 / \xe2\x86\x90           Frequency +/- (by tuning step)\n"
-	       "  \xe2\x86\x91 / \xe2\x86\x93           Band next / prev\n"
+	       "  → / ←           Frequency +/- (by tuning step)\n"
+	       "  ↑ / ↓           Band next / prev\n"
 	       "  } / {           Tuning step next / prev\n"
 	       "  > / <           Frequency +/- 1 MHz\n"
 	       "  b / v           Band next / prev\n"
@@ -56,33 +75,59 @@ static void print_hotkey_help(void) {
 }
 
 //
-// Escape sequence buffer — arrow keys arrive as ESC [ A/B/C/D
+// Escape sequence handling for arrow keys
+//
+// Arrow keys arrive as 3-byte sequences: ESC [ A/B/C/D
+// - ESC [ A = Up arrow    (band next)
+// - ESC [ B = Down arrow  (band prev)
+// - ESC [ C = Right arrow (freq +)
+// - ESC [ D = Left arrow  (freq -)
+//
+// We accumulate bytes in esc_buf and process when complete.
 //
 
-static char esc_buf[4] = {0};
-static int  esc_len    = 0;
+static char esc_buf[4] = {0};  // Escape sequence buffer
+static int  esc_len    = 0;    // Current length of sequence
+
+//
+// Process complete escape sequence (3 bytes: ESC [ A/B/C/D)
+//
 
 static void handle_escape_sequence(void) {
 	if (esc_len == 3 && esc_buf[0] == '\x1b' && esc_buf[1] == '[') {
 		switch (esc_buf[2]) {
-		case 'A': HOTKEY_CMD(civ_control_inc_band(),  "can't change band");   break;
-		case 'B': HOTKEY_CMD(civ_control_dec_band(),  "can't change band");   break;
-		case 'C': HOTKEY_CMD(civ_control_inc_freq(),  "can't increase freq"); break;
-		case 'D': HOTKEY_CMD(civ_control_dec_freq(),  "can't decrease freq"); break;
+		case 'A': HOTKEY_CMD(civ_control_inc_band(),  "can't change band");   break;  // Up arrow
+		case 'B': HOTKEY_CMD(civ_control_dec_band(),  "can't change band");   break;  // Down arrow
+		case 'C': HOTKEY_CMD(civ_control_inc_freq(),  "can't increase freq"); break;  // Right arrow
+		case 'D': HOTKEY_CMD(civ_control_dec_freq(),  "can't decrease freq"); break;  // Left arrow
 		default: break;
 		}
 	}
+	// Reset buffer for next sequence
 	esc_len = 0;
 	memset(esc_buf, 0, sizeof(esc_buf));
 }
 
 //
-// Frequency command mode — F <digits> Enter sets frequency in Hz
+// Frequency command mode
+//
+// 'F' enters frequency command mode where user types digits followed by Enter.
+// Examples:
+//   F 14200000 Enter  → Set frequency to 14.200 MHz
+//   F ?               → Show current frequency
+//   F ESC             → Cancel
+//
+// Backspace (DEL or BS) removes last digit.
+// Non-digit keys are silently ignored.
 //
 
-static char freq_buf[16] = {0};
-static int  freq_len     = 0;
-static bool freq_mode    = false;
+static char freq_buf[16] = {0};  // Frequency digit buffer
+static int  freq_len     = 0;    // Current buffer length
+static bool freq_mode    = false; // Frequency command mode active?
+
+//
+// Reset frequency command mode
+//
 
 static void freq_cmd_reset(void) {
 	freq_len  = 0;
@@ -90,12 +135,19 @@ static void freq_cmd_reset(void) {
 	memset(freq_buf, 0, sizeof(freq_buf));
 }
 
+//
+// Handle keypress in frequency command mode
+//
+
 static void freq_cmd_handle(char key) {
+	// ESC cancels
 	if (key == '\x1b') {
 		printf("\n");
 		freq_cmd_reset();
 		return;
 	}
+
+	// Enter executes command
 	if (key == '\n' || key == '\r') {
 		printf("\n");
 		if (freq_len > 0) {
@@ -108,13 +160,16 @@ static void freq_cmd_handle(char key) {
 		freq_cmd_reset();
 		return;
 	}
+
+	// '?' with empty buffer shows current frequency
 	if (key == '?' && freq_len == 0) {
 		printf("\n");
 		civ_control_print_freqmode();
 		freq_cmd_reset();
 		return;
 	}
-	// Handle backspace (both DEL and BS)
+
+	// Backspace removes last digit (both DEL and BS)
 	if ((key == 0x7F || key == 0x08) && freq_len > 0) {
 		freq_len--;
 		freq_buf[freq_len] = '\0';
@@ -123,30 +178,52 @@ static void freq_cmd_handle(char key) {
 		fflush(stdout);
 		return;
 	}
+
+	// Accumulate digits
 	if (key >= '0' && key <= '9' && freq_len < (int)sizeof(freq_buf) - 1) {
 		freq_buf[freq_len++] = key;
 		putchar(key);
 		fflush(stdout);
 	}
-	// all other keys (space, letters, etc.) silently ignored in freq mode
+
+	// All other keys silently ignored in frequency mode
 }
 
 //
 // Main hotkey dispatcher
 //
+// Called for each keypress from keyboard input thread.
+// Handles three input modes:
+// 1. Frequency command mode (F <digits> Enter)
+// 2. Escape sequence accumulation (arrow keys)
+// 3. Immediate commands (all other keys)
+//
+// Special handling:
+// - Standby mode: Only P (power on), q/Q (quit), ? (help) available
+// - Escape sequences: Must accumulate all 3 bytes before processing
+// - Frequency mode: Accumulates digits until Enter
+//
 
 void handle_hotkey(char key) {
 	log_debug("hotkey: got key 0x%02x '%c'", (uint8_t)key, key >= 32 && key < 127 ? key : '.');
 
-	// Frequency command mode — accumulate digits until Enter
+	//
+	// Mode 1: Frequency command mode active
+	//
+
 	if (freq_mode) {
 		freq_cmd_handle(key);
 		return;
 	}
 
-	// Accumulate escape sequences for arrow keys
+	//
+	// Mode 2: Accumulating escape sequence for arrow keys
+	//
+
 	if (esc_len > 0) {
 		esc_buf[esc_len++] = key;
+
+		// Validate second byte (must be '[' after ESC)
 		if (esc_len == 2 && key != '[') {
 			// Not a valid arrow sequence (ESC [), reset immediately
 			log_debug("hotkey: invalid escape sequence, resetting (ESC + 0x%02x)", (uint8_t)key);
@@ -154,22 +231,29 @@ void handle_hotkey(char key) {
 			memset(esc_buf, 0, sizeof(esc_buf));
 			return;
 		}
+
+		// Process complete sequence (3 bytes)
 		if (esc_len == 3) {
 			handle_escape_sequence();
 		} else if (esc_len >= (int)sizeof(esc_buf)) {
+			// Safety: buffer overflow, reset
 			esc_len = 0;
 			memset(esc_buf, 0, sizeof(esc_buf));
 		}
 		return;
 	}
 
+	// ESC starts escape sequence
 	if (key == '\x1b') {
 		esc_buf[0] = key;
 		esc_len    = 1;
 		return;
 	}
 
-	// In standby-wait mode only P, q/Q and ? are meaningful.
+	//
+	// Standby mode: Limited commands when radio is powered off
+	//
+
 	if (g_civ_control.standby_wait) {
 		switch (key) {
 		case 'P':  HOTKEY_CMD(civ_control_power_on(), "can't send power-on"); return;
@@ -182,14 +266,29 @@ void handle_hotkey(char key) {
 		}
 	}
 
+	//
+	// Mode 3: Immediate commands
+	//
+
 	switch (key) {
+	// Help and quit
 	case '?':  print_hotkey_help();                                                         break;
+	case 'q':
+	case 'Q':  g_quit_requested = 1;                                                        break;
+
+	// Audio control
 	case 'l':  audio_stream_toggle_playback();                                              break;
 	case ' ':  audio_stream_toggle_recording();                                             break;
+
+	// Power control
 	case 'P':  HOTKEY_CMD(civ_control_power_on(),              "can't send power-on");      break;
 	case 'X':  HOTKEY_CMD(civ_control_power_off(),             "can't send power-off");     break;
+
+	// Antenna tuner
 	case 't':  HOTKEY_CMD(civ_control_toggle_tune(),           "can't toggle tune");        break;
 	case 'T':  HOTKEY_CMD(civ_control_start_tune_cycle(),      "can't start tune cycle");   break;
+
+	// TX power (0-100% in 10% steps, + / - for fine adjust)
 	case '+':  HOTKEY_CMD(civ_control_inc_pwr(),               "can't increase power");     break;
 	case '-':  HOTKEY_CMD(civ_control_dec_pwr(),               "can't decrease power");     break;
 	case '0':  HOTKEY_CMD(civ_control_set_pwr(0),              "can't set power");          break;
@@ -203,6 +302,8 @@ void handle_hotkey(char key) {
 	case '8':  HOTKEY_CMD(civ_control_set_pwr(80),             "can't set power");          break;
 	case '9':  HOTKEY_CMD(civ_control_set_pwr(90),             "can't set power");          break;
 	case ')':  HOTKEY_CMD(civ_control_set_pwr(100),            "can't set power");          break;
+
+	// RF gain (10-90% via Shift+digits, ' / ; for fine adjust)
 	case '!':  HOTKEY_CMD(civ_control_set_rf_gain(10),         "can't set rfgain");         break;
 	case '@':  HOTKEY_CMD(civ_control_set_rf_gain(20),         "can't set rfgain");         break;
 	case '#':  HOTKEY_CMD(civ_control_set_rf_gain(30),         "can't set rfgain");         break;
@@ -214,42 +315,59 @@ void handle_hotkey(char key) {
 	case '(':  HOTKEY_CMD(civ_control_set_rf_gain(90),         "can't set rfgain");         break;
 	case '\'': HOTKEY_CMD(civ_control_inc_rf_gain(),           "can't increase rf gain");   break;
 	case ';':  HOTKEY_CMD(civ_control_dec_rf_gain(),           "can't decrease rf gain");   break;
+
+	// Squelch (" / :)
 	case '"':  HOTKEY_CMD(civ_control_inc_sql(),               "can't increase sql");       break;
 	case ':':  HOTKEY_CMD(civ_control_dec_sql(),               "can't decrease sql");       break;
+
+	// Noise reduction / blanker
 	case '/':  /* fallthrough */
 	case 'r':  HOTKEY_CMD(civ_control_toggle_nr(),             "can't toggle nr");          break;
 	case 'N':  HOTKEY_CMD(civ_control_toggle_nb(),             "can't toggle nb");          break;
+
+	// Frequency control (] / [, arrow keys, > / <)
 	case ']':  HOTKEY_CMD(civ_control_inc_freq(),              "can't increase freq");      break;
 	case '[':  HOTKEY_CMD(civ_control_dec_freq(),              "can't decrease freq");      break;
 	case '>':  HOTKEY_CMD(civ_control_inc_freq_mhz(),          "can't increase freq");      break;
 	case '<':  HOTKEY_CMD(civ_control_dec_freq_mhz(),          "can't decrease freq");      break;
+
+	// Tuning step ({ / })
 	case '}':  HOTKEY_CMD(civ_control_inc_ts(),                "can't increase ts");        break;
 	case '{':  HOTKEY_CMD(civ_control_dec_ts(),                "can't decrease ts");        break;
+
+	// Dual receiver control
 	case 'w':  HOTKEY_CMD(civ_control_toggle_dualwatch(),      "can't toggle dualwatch");   break;
 	case 'k':  HOTKEY_CMD(civ_control_toggle_tracking(),       "can't toggle tracking");    break;
 	case '=':  HOTKEY_CMD(civ_control_set_sub_equal_to_main(), "can't set M=S");            break;
 	case 'e':  HOTKEY_CMD(civ_control_equalize_main_sub(),     "can't equalize M=S");       break;
 	case 'M':  civ_control_inc_sub_mode();                                                  break;
 	case 'x':  HOTKEY_CMD(civ_control_exchange_main_sub(),     "can't exchange main/sub");  break;
+
+	// Mode / filter / data mode
 	case 'm':  HOTKEY_CMD(civ_control_inc_operating_mode(),    "can't change mode");        break;
 	case 'n':  HOTKEY_CMD(civ_control_dec_operating_mode(),    "can't change mode");        break;
 	case 'f':  HOTKEY_CMD(civ_control_inc_filter(),            "can't change filter");      break;
 	case 'D':  HOTKEY_CMD(civ_control_toggle_data_mode(),      "can't change datamode");    break;
+
+	// Band control
 	case 'b':  HOTKEY_CMD(civ_control_inc_band(),              "can't change band");        break;
 	case 'v':  HOTKEY_CMD(civ_control_dec_band(),              "can't change band");        break;
+
+	// RX controls
 	case 'p':  HOTKEY_CMD(civ_control_toggle_preamp(),         "can't change preamp");      break;
 	case 'a':  HOTKEY_CMD(civ_control_toggle_agc(),            "can't change agc");         break;
+
+	// VFO / split
 	case 'o':  HOTKEY_CMD(civ_control_toggle_vfo(),            "can't change vfo");         break;
 	case 's':  HOTKEY_CMD(civ_control_toggle_split(),          "can't change split");       break;
+
+	// Frequency command mode
 	case 'F':
 		freq_mode = true;
 		printf("F ");
 		fflush(stdout);
 		break;
-	case 'q':
-	case 'Q':
-		g_quit_requested = 1;
-		break;
+
 	default:
 		break;
 	}

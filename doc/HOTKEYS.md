@@ -6,7 +6,6 @@
 |-----|--------|
 | `?` | Show this help |
 | `q` / `Q` | Quit |
-| Enter | Refresh status display |
 
 ## Power
 
@@ -87,7 +86,7 @@ Tuning steps (ICOM standard, selectable with `{`/`}`):\
 | Key | Action |
 |-----|--------|
 | `"` / `:` | Squelch +/- |
-| `r` / `/` | Toggle noise reduction (NR) on/off |
+| `r` | Toggle noise reduction (NR) on/off |
 | `N` | Toggle noise blanker (NB) on/off |
 
 ## VFO & Split

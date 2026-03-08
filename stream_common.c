@@ -15,67 +15,169 @@
 #include <netdb.h>
 #include <time.h>
 
-#define EXPECT_TIMEOUT_MS                   1000
-#define MAX_RETRANSMIT_REQUEST_PACKET_COUNT 10
-#define READ_QUEUE_SIZE                     64
-#define SOCK_READ_TIMEOUT_MS                200   // recv() unblocks every 200ms
+//
+// Stream common - RS-BA1 UDP stream infrastructure
+//
+// Provides common UDP stream functionality for control, audio, and serial streams.
+// Handles session setup, packet routing, retransmit requests, and connection lifecycle.
+//
+// Key responsibilities:
+// - UDP socket creation and connection
+// - Session ID (SID) negotiation
+// - Packet routing (pkt0, pkt7, data packets)
+// - Retransmit request management
+// - Read queue for packet buffering
+// - Background reader thread
+//
+// Stream types:
+// - Control: CI-V commands, radio state queries, keepalive
+// - Audio: RX audio data (and TX audio - not implemented)
+// - Serial: Virtual serial port for CAT control
+//
+// Session establishment:
+// 1. Connect UDP socket to remote host:port
+// 2. Send connection request (0x03 packet)
+// 3. Receive connection reply with remote_sid
+// 4. Generate local_sid (random)
+// 5. Send tracking packet to confirm
+// 6. Start pkt0 (keepalive) and pkt7 (ping) threads
+//
+// Packet routing:
+// - pkt0 (type 0x10/0x18): Handled by pkt0 module (keepalive/retransmit)
+// - pkt7 (21 bytes, type 0x07): Handled by pkt7 module (ping/pong)
+// - Data packets: Forwarded to stream-specific handler
+//
+// Retransmit requests:
+// - Triggered by sequence gaps in data
+// - Max 10 ranges per request
+// - Format: 0x18 packet with range list
+//
+// Read queue:
+// - Size: 64 entries
+// - Circular buffer for received packets
+// - Protected by mutex
+// - Reader thread fills, expect/wait functions drain
+//
+// Thread safety:
+// - Mutex protects queue and connection state
+// - Condition variable for blocking waits
+// - Reader thread runs until close requested
+//
+
+//
+// Configuration constants
+//
+
+#define EXPECT_TIMEOUT_MS                   1000  // Timeout for expect calls
+#define MAX_RETRANSMIT_REQUEST_PACKET_COUNT 10    // Max ranges per retransmit request
+#define READ_QUEUE_SIZE                     64    // Packet queue size
+#define SOCK_READ_TIMEOUT_MS                200   // recv() timeout (allows close checks)
+
+//
+// Forward declarations (pkt7 functions)
+//
 
 extern bool pkt7_is_pkt7(const uint8_t* data, size_t len);
 extern int  pkt7_handle(pkt7_t* pkt, stream_common_t* sc, const uint8_t* data, size_t len);
 
+//
+// Get difference in sequence number range (handles wraparound)
+//
+// Example: range (10, 15) with wrap_at=0xFFFF → diff = 5
+//          range (0xFFFE, 2) with wrap_at=0xFFFF → diff = 4 (wraparound)
+//
+
 uint16_t seq_num_range_get_diff(seq_num_range_t range, uint16_t wrap_at) {
-    if (range.start <= range.end) return range.end - range.start;
-    return (wrap_at - range.start) + range.end + 1;
+	if (range.start <= range.end) return range.end - range.start;
+	// Wraparound case
+	return (wrap_at - range.start) + range.end + 1;
 }
+
+//
+// Send raw packet (bypass pkt0 tracking)
+//
+// Used for pkt0/pkt7 packets that manage their own sequence numbers.
+//
 
 int stream_common_send_raw(stream_common_t* sc, const uint8_t* data, size_t len) {
-    if (!sc || !data || !sc->connected) return -1;
-    ssize_t sent = send(sc->sock_fd, data, len, 0);
-    if (sent < 0) {
-        if (errno == EBADF || errno == ENOTCONN || errno == EPIPE)
-            return -1;
-        log_error("%s: send error: %s", sc->name, strerror(errno));
-        return -1;
-    }
-    if ((size_t)sent != len) {
-        log_error("%s: partial send (%zd/%zu bytes)", sc->name, sent, len);
-        return -1;
-    }
-    netstat_add_tx_bytes(len);
-    return 0;
+	if (!sc || !data || !sc->connected) return -1;
+
+	ssize_t sent = send(sc->sock_fd, data, len, 0);
+	if (sent < 0) {
+		if (errno == EBADF || errno == ENOTCONN || errno == EPIPE)
+			return -1;  // Connection closed
+		log_error("%s: send error: %s", sc->name, strerror(errno));
+		return -1;
+	}
+
+	if ((size_t)sent != len) {
+		log_error("%s: partial send (%zd/%zu bytes)", sc->name, sent, len);
+		return -1;
+	}
+
+	netstat_add_tx_bytes(len);
+	return 0;
 }
 
+//
+// Send tracked packet (via pkt0)
+//
+// Adds outer sequence number, stores in retransmit buffer.
+// Falls back to raw send if pkt0 not running.
+//
+
 int stream_common_send(stream_common_t* sc, const uint8_t* data, size_t len) {
-    if (!sc || !data || !sc->connected) return -1;
-    if (sc->pkt0 && sc->pkt0->thread_running) {
-        uint8_t* buf = malloc(len);
-        if (!buf) return -1;
-        memcpy(buf, data, len);
-        int result = pkt0_send_tracked_packet(sc->pkt0, sc, buf, len);
-        free(buf);
-        return result;
-    }
-    return stream_common_send_raw(sc, data, len);
+	if (!sc || !data || !sc->connected) return -1;
+
+	// Use pkt0 tracking if available
+	if (sc->pkt0 && sc->pkt0->thread_running) {
+		uint8_t* buf = malloc(len);
+		if (!buf) return -1;
+		memcpy(buf, data, len);
+		int result = pkt0_send_tracked_packet(sc->pkt0, sc, buf, len);
+		free(buf);
+		return result;
+	}
+
+	// Fallback to raw send
+	return stream_common_send_raw(sc, data, len);
 }
+
+//
+// Read packet from UDP socket
+//
+// Returns:
+//   1: Packet received (length in *out_len)
+//   0: Timeout (EAGAIN/EWOULDBLOCK)
+//  -1: Error or connection closed
+//
 
 static int stream_common_read_packet(stream_common_t* sc, uint8_t* buf,
                                       size_t buf_size, size_t* out_len) {
-    ssize_t n = recv(sc->sock_fd, buf, buf_size, 0);
-    if (n < 0) {
-        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
-            return 0;
-        if (errno == EBADF || errno == ENOTCONN)
-            return -1;
-        if (!sc->reader_close_needed)
-            log_error("%s: recv error: %s", sc->name, strerror(errno));
-        return -1;
-    } else if (n == 0) {
-        return -1;
-    }
-    *out_len = (size_t)n;
-    netstat_add_rx_bytes(n);
-    return 1;
+	ssize_t n = recv(sc->sock_fd, buf, buf_size, 0);
+
+	if (n < 0) {
+		if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+			return 0;  // Timeout, try again
+		if (errno == EBADF || errno == ENOTCONN)
+			return -1;  // Connection closed
+		if (!sc->reader_close_needed)
+			log_error("%s: recv error: %s", sc->name, strerror(errno));
+		return -1;
+	} else if (n == 0) {
+		return -1;  // Connection closed
+	}
+
+	*out_len = (size_t)n;
+	netstat_add_rx_bytes(n);
+	return 1;
 }
+
+//
+// Enqueue packet in read queue
+//
+// Circular buffer behavior: oldest entry dropped if full.
+//
 
 static void stream_common_enqueue(stream_common_t* sc, const uint8_t* data, size_t len) {
     pthread_mutex_lock(&sc->read_mutex);
