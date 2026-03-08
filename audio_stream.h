@@ -9,51 +9,70 @@
 #include <time.h>
 #include <pulse/simple.h>
 
-#define AUDIO_SAMPLE_RATE          48000
-#define AUDIO_TIMEOUT_DURATION_MS  5000
-#define AUDIO_RX_SEQ_BUF_LENGTH_MS 100
+//
+// Audio stream constants
+//
 
-#define AUDIO_PART1_PCM_SIZE  1364
-#define AUDIO_PART2_PCM_SIZE  556
-#define AUDIO_TOTAL_PCM_SIZE  1920
+#define AUDIO_SAMPLE_RATE          48000        // Sample rate (Hz)
+#define AUDIO_TIMEOUT_DURATION_MS  5000         // Audio timeout (ms)
+#define AUDIO_RX_SEQ_BUF_LENGTH_MS 100          // RX sequence buffer length (ms)
+
+#define AUDIO_PART1_PCM_SIZE       1364         // Part 1 PCM data size (bytes)
+#define AUDIO_PART2_PCM_SIZE       556          // Part 2 PCM data size (bytes)
+#define AUDIO_TOTAL_PCM_SIZE       1920         // Total PCM size (part1 + part2)
+
+//
+// Audio stream context
+//
 
 typedef struct audio_stream {
-    stream_common_t common;
+	stream_common_t common;                 // Base stream (UDP socket, threads, etc.)
 
-    pthread_t thread;
-    bool thread_running;
-    bool stop_requested;
-    pthread_cond_t cond;
-    pthread_mutex_t mutex;
+	pthread_t       thread;                 // Main audio thread
+	bool            thread_running;         // Thread running flag
+	bool            stop_requested;         // Stop requested flag
+	pthread_cond_t  cond;                   // Condition variable
+	pthread_mutex_t mutex;                  // Mutex for thread synchronization
 
-    time_t timeout_at;
-    bool received_audio;
-    uint16_t last_received_seq;
-    time_t server_audio_time;
+	time_t          timeout_at;             // Audio timeout timestamp
+	bool            received_audio;         // Received any audio yet?
+	uint16_t        last_received_seq;      // Last received sequence number
+	time_t          server_audio_time;      // Server audio timestamp
 
-    seq_buf_t* rx_seq_buf;
+	seq_buf_t*      rx_seq_buf;             // RX sequence buffer (reordering)
 
-    uint16_t audio_send_seq;
+	uint16_t        audio_send_seq;         // TX sequence number
 
-    char* device_name;
-    bool initialized;
+	char*           device_name;            // Audio device name
+	bool            initialized;            // Stream initialized?
 
-    // PulseAudio playback — protected by pa_mutex
-    pa_simple* playback_stream;
-    bool playback_enabled;
-    pthread_mutex_t pa_mutex;
+	//
+	// PulseAudio playback (protected by pa_mutex)
+	//
+
+	pa_simple*      playback_stream;        // PulseAudio stream handle
+	bool            playback_enabled;       // Playback enabled?
+	pthread_mutex_t pa_mutex;               // PulseAudio mutex
 
 } audio_stream_t;
 
+//
+// Sequence buffer entry
+//
+
 struct seq_buf_entry {
-    uint16_t seq;
-    uint8_t* data;
-    size_t len;
+	uint16_t seq;                           // Sequence number
+	uint8_t* data;                          // Packet data
+	size_t   len;                           // Data length
 };
 
-int audio_stream_init(const char* dev_name);
-void audio_stream_deinit(void);
-void audio_stream_toggle_playback(void);
-void audio_stream_toggle_recording(void);
+//
+// Audio stream functions
+//
+
+int  audio_stream_init(const char* dev_name);   // Initialize audio stream
+void audio_stream_deinit(void);                 // Deinitialize audio stream
+void audio_stream_toggle_playback(void);        // Toggle playback on/off
+void audio_stream_toggle_recording(void);       // Toggle recording on/off (TODO)
 
 #endif // KAPPANHANG_AUDIO_STREAM_H

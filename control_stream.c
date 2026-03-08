@@ -4,6 +4,7 @@
 #include "args.h"
 #include "utils.h"
 #include "rigctld.h"
+#include "cmdrunner.h"
 #include "serial_support.h"
 #include "status_log.h"
 #include "civ_control.h"

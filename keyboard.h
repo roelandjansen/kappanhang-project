@@ -3,13 +3,12 @@
 
 #include <stdbool.h>
 
-// Check if keyboard is initialized
-bool keyboard_is_initialized(void);
+//
+// Keyboard interface - raw terminal input
+//
 
-// Initialize keyboard (sets terminal to raw mode)
-void keyboard_init(void);
-
-// Deinitialize keyboard (restores terminal)
-void keyboard_deinit(void);
+bool keyboard_is_initialized(void);             // Check if keyboard is initialized
+void keyboard_init(void);                       // Initialize (sets terminal to raw mode)
+void keyboard_deinit(void);                     // Deinitialize (restores terminal)
 
 #endif // KAPPANHANG_KEYBOARD_H

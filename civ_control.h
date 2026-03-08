@@ -6,279 +6,351 @@
 #include <pthread.h>
 #include <time.h>
 
+//
+// Forward declarations
+//
+
 typedef struct serial_stream serial_stream_t;
 
-#define COMMAND_RETRY_TIMEOUT_MS   500
-#define PTT_TIMEOUT_SEC            (3 * 60)
-#define TUNE_TIMEOUT_SEC           30
+//
+// CI-V control - ICOM transceiver control via CI-V protocol
+//
+
+//
+// Timing constants
+//
+
+#define COMMAND_RETRY_TIMEOUT_MS   500          // Command retry timeout (ms)
+#define PTT_TIMEOUT_SEC            (3 * 60)     // PTT timeout (3 minutes)
+#define TUNE_TIMEOUT_SEC           30           // Tune timeout (30 seconds)
+
+//
+// Operating mode
+//
 
 typedef struct {
-	const char* name;
-	uint8_t     code;
+	const char* name;                       // Mode name (e.g., "LSB", "USB", "CW")
+	uint8_t     code;                       // CI-V mode code
 } civ_operating_mode_t;
 
+//
+// Filter
+//
+
 typedef struct {
-	const char* name;
-	uint8_t     code;
+	const char* name;                       // Filter name (e.g., "FIL1", "FIL2")
+	uint8_t     code;                       // CI-V filter code
 } civ_filter_t;
-
-typedef struct {
-	uint32_t freq_from;
-	uint32_t freq_to;
-	uint32_t freq;
-} civ_band_t;
-
-typedef enum {
-	SPLIT_MODE_OFF = 0,
-	SPLIT_MODE_ON,
-	SPLIT_MODE_DUP_MINUS,
-	SPLIT_MODE_DUP_PLUS
-} split_mode_t;
-
-typedef struct {
-	char    name[32];
-	uint8_t cmd[32];
-	size_t  cmd_len;
-} civ_cmd_t;
-
-typedef struct civ_control {
-	serial_stream_t* stream;
-	pthread_t        thread;
-	pthread_mutex_t  mutex;
-	bool             running;
-	bool             stop_requested;
-
-	// Auto-detected or user-specified CI-V address of the radio (0x00 = not yet detected)
-	uint8_t radio_address;
-
-	//
-	// Capability flags (set from device model on connect)
-	//
-	bool has_sub_rx;             // true for IC-7610, IC-7851, IC-7760
-
-	//
-	// VFO state
-	//
-	uint32_t     freq;
-	uint32_t     sub_freq;
-	int          band_idx;
-	bool         vfo_b_active;
-	split_mode_t split_mode;
-	bool         dualwatch;
-	bool         sub_active;        // true = sub receiver has focus (D1), false = main (D0)
-	bool         tracking;          // true = sub follows main with fixed offset
-	int32_t      tracking_offset;   // sub_freq - main_freq when tracking enabled
-
-	//
-	// Mode / filter
-	//
-	int  operating_mode_idx;
-	int  data_mode;              // 0=off, 1=D1, 2=D2, 3=D3
-	int  filter_idx;
-
-	//
-	// Sub receiver mode / filter (has_sub_rx models only)
-	//
-	int  sub_mode_idx;
-	int  sub_data_mode;          // 0=off, 1=D1, 2=D2, 3=D3
-	int  sub_filter_idx;
-
-	//
-	// Tuning step
-	//
-	uint8_t  ts_value;
-	uint32_t ts;
-
-	//
-	// PTT / tune
-	//
-	bool            ptt;
-	bool            tune;
-	time_t          ptt_timeout_at;
-	time_t          tune_timeout_at;
-	bool            tune_cycling;         // tune cycle (0x02) actively running
-	bool            tune_log_next_reply;  // always log state on next 0x1C 0x01 reply
-	bool            tune_cycle_pending;   // fire tune-cycle packet after short delay
-	struct timespec tune_cycle_after;     // monotonic time after which to fire it
-
-	//
-	// RF controls
-	//
-	int  pwr_percent;
-	int  rf_gain_percent;
-	int  sql_percent;
-	bool nr_enabled;
-	bool nb_enabled;
-	int  preamp;
-	int  agc;
-
-	//
-	// Receive timestamps (used by status_log)
-	//
-	time_t last_s_received_at;
-	time_t last_ovf_received_at;
-	time_t last_swr_received_at;
-	time_t last_vfo_freq_received_at;
-
-	//
-	// Power command mode: set when --power-on or --power-off is used.
-	// After address discovery the command is sent and the flag cleared.
-	// main() checks power_cmd_sent to know when to exit cleanly.
-	//
-	int  power_cmd;          // 1=send power-on, -1=send power-off, 0=none
-	bool power_cmd_sent;
-
-	// Set whenever power-off/standby is sent (CLI or hotkey).
-	// Used to suppress the audio timeout error that follows normally.
-	bool power_off_sent;
-
-	// Set when audio timeout fires without power_off_sent — rig is reachable
-	// on the network but not powered on. Only P and q are accepted in this state.
-	bool standby_wait;
-
-	// Set by query_state() — each flag is cleared when the corresponding query
-	// reply arrives.  Logging is suppressed until all three are cleared.
-	bool waiting_freq;
-	bool waiting_mode;
-	bool waiting_data;
-	bool waiting_sub_freq;
-	bool waiting_sub_mode;
-
-	// Set after power-on, cleared when freq is known (rig has finished booting)
-	bool power_on_pending;
-
-} civ_control_t;
-
-extern civ_control_t g_civ_control;
-
-//
-// Init / deinit
-//
-
-int  civ_control_init(serial_stream_t* stream);
-void civ_control_deinit(void);
-bool civ_control_decode(const uint8_t* data, size_t len);
-void civ_control_print_freqmode(void);
-
-//
-// Power on/off (CI-V 0x18)
-//
-
-int civ_control_power_on(void);
-int civ_control_power_off(void);
-
-//
-// PTT / tune
-//
-
-int civ_control_set_ptt(bool enable);
-int civ_control_toggle_tune(void);
-int civ_control_start_tune_cycle(void);
-
-//
-// TX power
-//
-
-int civ_control_set_pwr(int percent);
-int civ_control_inc_pwr(void);
-int civ_control_dec_pwr(void);
-
-//
-// RF gain
-//
-
-int civ_control_set_rf_gain(int percent);
-int civ_control_inc_rf_gain(void);
-int civ_control_dec_rf_gain(void);
-
-//
-// Squelch
-//
-
-int civ_control_inc_sql(void);
-int civ_control_dec_sql(void);
-
-//
-// Noise reduction / noise blanker
-//
-
-int civ_control_toggle_nr(void);
-int civ_control_toggle_nb(void);
-
-//
-// Frequency
-//
-
-int civ_control_set_main_vfo_freq(uint32_t freq);
-int civ_control_set_sub_vfo_freq(uint32_t freq);
-int civ_control_inc_freq(void);
-int civ_control_dec_freq(void);
-int civ_control_inc_freq_mhz(void);
-int civ_control_dec_freq_mhz(void);
-
-//
-// Tuning step
-//
-
-int civ_control_inc_ts(void);
-int civ_control_dec_ts(void);
-
-//
-// Mode / filter
-//
-
-int civ_control_inc_operating_mode(void);
-int civ_control_dec_operating_mode(void);
-int civ_control_inc_filter(void);
-int civ_control_dec_filter(void);
-int civ_control_toggle_data_mode(void);
 
 //
 // Band
 //
 
-int civ_control_inc_band(void);
-int civ_control_dec_band(void);
+typedef struct {
+	uint32_t freq_from;                     // Band start frequency (Hz)
+	uint32_t freq_to;                       // Band end frequency (Hz)
+	uint32_t freq;                          // Default frequency (Hz)
+} civ_band_t;
 
 //
-// Receiver
+// Split mode
 //
 
-int civ_control_toggle_preamp(void);
-int civ_control_toggle_agc(void);
+typedef enum {
+	SPLIT_MODE_OFF = 0,                     // Split off
+	SPLIT_MODE_ON,                          // Split on
+	SPLIT_MODE_DUP_MINUS,                   // Duplex minus
+	SPLIT_MODE_DUP_PLUS                     // Duplex plus
+} split_mode_t;
+
+//
+// CI-V command
+//
+
+typedef struct {
+	char    name[32];                       // Command name (for logging)
+	uint8_t cmd[32];                        // CI-V command bytes
+	size_t  cmd_len;                        // Command length
+} civ_cmd_t;
+
+//
+// Radio model
+//
+
+typedef struct {
+	const char*            name;            // Model name (e.g., "IC-7851")
+	const civ_operating_mode_t* modes;      // Supported modes
+	size_t                 num_modes;       // Number of modes
+	const civ_filter_t*    filters;         // Supported filters
+	size_t                 num_filters;     // Number of filters
+	const civ_band_t*      bands;           // Band table
+	size_t                 num_bands;       // Number of bands
+	bool                   has_sub;         // Has sub receiver?
+	bool                   has_dualwatch;   // Has dual watch?
+	bool                   has_tracking;    // Has main/sub tracking?
+	bool                   has_tuner;       // Has antenna tuner?
+} civ_radio_model_t;
+
+//
+// CI-V control state
+//
+
+typedef struct civ_control {
+	serial_stream_t* stream;                // Serial stream for CI-V commands (RENAMED from serial)
+	pthread_t        thread;                // CI-V control thread
+	pthread_mutex_t  mutex;                 // Mutex for thread safety
+	bool             running;               // Thread running?
+	bool             stop_requested;        // Stop requested?
+
+	//
+	// CI-V address
+	//
+
+	uint8_t          radio_address;         // CI-V address (0x00 = auto-detect)
+
+	//
+	// Radio capabilities (from model)
+	//
+
+	bool has_sub_rx;                        // Has sub receiver? (IC-7610, 7851, 7760)
+
+	//
+	// VFO state
+	//
+
+	uint32_t         freq;                  // Main VFO frequency (Hz)
+	uint32_t         sub_freq;              // Sub VFO frequency (Hz)
+	int              band_idx;              // Current band index
+	bool             vfo_b_active;          // VFO B active?
+	split_mode_t     split_mode;            // Split mode
+	bool             dualwatch;             // Dual watch enabled?
+	bool             sub_active;            // Sub receiver has focus? (D1=true, D0=false)
+	bool             tracking;              // Sub follows main with fixed offset?
+	int32_t          tracking_offset;       // sub_freq - main_freq when tracking enabled
+
+	//
+	// Main receiver mode / filter
+	//
+
+	int              operating_mode_idx;    // Operating mode index
+	int              data_mode;             // Data mode (0=off, 1=D1, 2=D2, 3=D3)
+	int              filter_idx;            // Filter index
+
+	//
+	// Sub receiver mode / filter (has_sub_rx models only)
+	//
+
+	int              sub_mode_idx;          // Sub receiver mode index
+	int              sub_data_mode;         // Sub data mode (0=off, 1=D1, 2=D2, 3=D3)
+	int              sub_filter_idx;        // Sub receiver filter index
+
+	//
+	// Tuning step
+	//
+
+	uint8_t          ts_value;              // Tuning step value
+	uint32_t         ts;                    // Tuning step (Hz)
+
+	//
+	// PTT / tune
+	//
+
+	bool             ptt;                   // PTT active?
+	bool             tune;                  // Tuner active?
+	time_t           ptt_timeout_at;        // PTT timeout timestamp
+	time_t           tune_timeout_at;       // Tuner timeout timestamp
+	bool             tune_cycling;          // Tune cycle (0x02) actively running?
+	bool             tune_log_next_reply;   // Always log state on next 0x1C 0x01 reply?
+	bool             tune_cycle_pending;    // Fire tune-cycle packet after short delay?
+	struct timespec  tune_cycle_after;      // Monotonic time after which to fire it
+
+	//
+	// RF controls
+	//
+
+	int              pwr_percent;           // TX power (%)
+	int              rf_gain_percent;       // RF gain (%)
+	int              sql_percent;           // Squelch (%)
+	bool             nr_enabled;            // Noise reduction enabled?
+	bool             nb_enabled;            // Noise blanker enabled?
+	int              preamp;                // Preamp setting
+	int              agc;                   // AGC setting
+
+	//
+	// Receive timestamps (used by status_log)
+	//
+
+	time_t           last_s_received_at;    // Last S-meter received timestamp
+	time_t           last_ovf_received_at;  // Last overflow received timestamp
+	time_t           last_swr_received_at;  // Last SWR received timestamp
+	time_t           last_vfo_freq_received_at;  // Last VFO frequency received timestamp
+
+	//
+	// Power command mode (--power-on / --power-off)
+	//
+
+	int              power_cmd;             // 1=send power-on, -1=send power-off, 0=none
+	bool             power_cmd_sent;        // Power command sent? (main() checks this to exit)
+
+	//
+	// Power-off / standby tracking
+	//
+
+	bool             power_off_sent;        // Set when power-off/standby sent (CLI or hotkey)
+	bool             standby_wait;          // Set when audio timeout without power_off_sent
+
+	//
+	// Query state tracking
+	//
+
+	bool             waiting_freq;          // Waiting for frequency query reply?
+	bool             waiting_mode;          // Waiting for mode query reply?
+	bool             waiting_data;          // Waiting for data mode query reply?
+	bool             waiting_sub_freq;      // Waiting for sub frequency query reply?
+	bool             waiting_sub_mode;      // Waiting for sub mode query reply?
+
+	//
+	// Power-on pending
+	//
+
+	bool             power_on_pending;      // Set after power-on, cleared when freq known
+
+} civ_control_t;
+
+//
+// Global CI-V control
+//
+
+extern civ_control_t g_civ_control;
+
+//
+// Lifecycle functions
+//
+
+int  civ_control_init(serial_stream_t* stream);        // Initialize CI-V control
+void civ_control_deinit(void);                         // Deinitialize CI-V control
+bool civ_control_decode(const uint8_t* data, size_t len);  // Decode CI-V packet
+void civ_control_print_freqmode(void);                 // Print current frequency/mode
+
+//
+// Power control
+//
+
+int civ_control_power_on(void);                        // Send power-on command
+int civ_control_power_off(void);                       // Send power-off command
+
+//
+// PTT / tune
+//
+
+int civ_control_set_ptt(bool enable);                  // Set PTT on/off
+int civ_control_toggle_tune(void);                     // Toggle antenna tuner
+int civ_control_start_tune_cycle(void);                // Start tuner cycle (full tune)
+
+//
+// TX power
+//
+
+int civ_control_set_pwr(int percent);                  // Set TX power (0-100)
+int civ_control_inc_pwr(void);                         // Increment TX power
+int civ_control_dec_pwr(void);                         // Decrement TX power
+
+//
+// RF gain
+//
+
+int civ_control_set_rf_gain(int percent);              // Set RF gain (0-100)
+int civ_control_inc_rf_gain(void);                     // Increment RF gain
+int civ_control_dec_rf_gain(void);                     // Decrement RF gain
+
+//
+// Squelch
+//
+
+int civ_control_inc_sql(void);                         // Increment squelch
+int civ_control_dec_sql(void);                         // Decrement squelch
+
+//
+// Noise reduction / blanker
+//
+
+int civ_control_toggle_nr(void);                       // Toggle noise reduction
+int civ_control_toggle_nb(void);                       // Toggle noise blanker
+
+//
+// Frequency control
+//
+
+int civ_control_set_main_vfo_freq(uint32_t freq);      // Set main VFO frequency
+int civ_control_set_sub_vfo_freq(uint32_t freq);       // Set sub VFO frequency
+int civ_control_inc_freq(void);                        // Increment frequency by tuning step
+int civ_control_dec_freq(void);                        // Decrement frequency by tuning step
+int civ_control_inc_freq_mhz(void);                    // Increment frequency by 1 MHz
+int civ_control_dec_freq_mhz(void);                    // Decrement frequency by 1 MHz
+
+//
+// Tuning step
+//
+
+int civ_control_inc_ts(void);                          // Increment tuning step
+int civ_control_dec_ts(void);                          // Decrement tuning step
+
+//
+// Operating mode / filter / data mode
+//
+
+int civ_control_inc_operating_mode(void);              // Increment operating mode
+int civ_control_dec_operating_mode(void);              // Decrement operating mode
+int civ_control_inc_filter(void);                      // Increment filter
+int civ_control_dec_filter(void);                      // Decrement filter
+int civ_control_toggle_data_mode(void);                // Toggle data mode
+
+//
+// Band control
+//
+
+int civ_control_inc_band(void);                        // Increment band
+int civ_control_dec_band(void);                        // Decrement band
+
+//
+// Preamp / AGC
+//
+
+int civ_control_toggle_preamp(void);                   // Toggle preamp
+int civ_control_toggle_agc(void);                      // Toggle AGC
 
 //
 // VFO / split
 //
 
-int civ_control_set_vfo(uint8_t vfo);
-int civ_control_toggle_vfo(void);
-int civ_control_set_split(int mode);
-int civ_control_toggle_split(void);
+int civ_control_set_vfo(uint8_t vfo);                  // Set VFO (0=A, 1=B)
+int civ_control_toggle_vfo(void);                      // Toggle VFO A/B
+int civ_control_set_split(int mode);                   // Set split mode (0=off, 1=on)
+int civ_control_toggle_split(void);                    // Toggle split
 
 //
-// Sub receiver (has_sub_rx models: IC-7610, IC-7851, IC-7760)
+// Sub receiver
 //
 
-int civ_control_set_sub_mode(int mode_idx);
-int civ_control_inc_sub_mode(void);
-int civ_control_set_sub_filter(int filter_idx);
-int civ_control_inc_sub_filter(void);
-int civ_control_exchange_main_sub(void);
-int civ_control_toggle_dualwatch(void);
+int civ_control_set_sub_mode(int mode_idx);            // Set sub receiver mode
+int civ_control_inc_sub_mode(void);                    // Increment sub mode
+int civ_control_set_sub_filter(int filter_idx);        // Set sub receiver filter
+int civ_control_inc_sub_filter(void);                  // Increment sub filter
+int civ_control_exchange_main_sub(void);               // Exchange main/sub frequencies
+int civ_control_toggle_dualwatch(void);                // Toggle dual watch
 
 //
-// Main/Sub tracking (has_sub_rx models: IC-7610, IC-7851, IC-7760)
+// Main/sub tracking
 //
 
-int civ_control_toggle_tracking(void);
-int civ_control_set_sub_equal_to_main(void);
-int civ_control_equalize_main_sub(void);
+int civ_control_toggle_tracking(void);                 // Toggle main/sub tracking
+int civ_control_set_sub_equal_to_main(void);           // Set sub = main
+int civ_control_equalize_main_sub(void);               // Equalize main/sub
 
 //
-// Band table selection (called when device model is known)
+// Radio model
 //
 
-void civ_control_set_device_model(const char* device_name);
+void civ_control_set_device_model(const char* device_name);  // Set device model by name
 
 #endif // KAPPANHANG_CIV_CONTROL_H

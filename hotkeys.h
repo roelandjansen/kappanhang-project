@@ -1,7 +1,10 @@
 #ifndef KAPPANHANG_HOTKEYS_H
 #define KAPPANHANG_HOTKEYS_H
 
-// Handle a keyboard hotkey
-void handle_hotkey(char key);
+//
+// Hotkey dispatcher
+//
+
+void handle_hotkey(char key);                   // Handle keyboard hotkey
 
 #endif // KAPPANHANG_HOTKEYS_H
