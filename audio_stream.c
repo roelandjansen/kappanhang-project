@@ -125,6 +125,17 @@ static void audio_pa_cleanup(audio_stream_t* s) {
 #endif
 // Play audio — protected by pa_mutex to prevent use-after-free
 static void audio_queue_play(audio_stream_t* s, const uint8_t* data, size_t len) {
+	static int call_count = 0;
+	if (++call_count <= 5) {
+		log_print("audio_queue_play called: len=%zu, USE_RTAUDIO=%s", 
+		          len, 
+#ifdef USE_RTAUDIO
+		          "YES"
+#else
+		          "NO"
+#endif
+		          );
+	}
 #ifdef USE_RTAUDIO
 	audio_rtaudio_queue(&g_rtaudio, data, len);
 	(void)s;  // Unused in RtAudio mode
@@ -136,21 +147,9 @@ static void audio_queue_play(audio_stream_t* s, const uint8_t* data, size_t len)
         // In stereo mode with dual watch off, the radio only populates the L
         // channel. Copy L to R so the listener hears audio in both ears.
         //
-        if (args_stereo && !g_civ_control.dualwatch && len >= 4 && (len % 4) == 0) {
-            uint8_t buf[len];
-            const int16_t* src = (const int16_t*)data;
-            int16_t* dst = (int16_t*)buf;
-            size_t frames = len / 4;
-            for (size_t i = 0; i < frames; i++) {
-                dst[i * 2]     = src[i * 2];      // L
-                dst[i * 2 + 1] = src[i * 2];      // R = L
-            }
-            if (pa_simple_write(s->playback_stream, buf, len, &error) < 0)
-                log_error("PulseAudio write failed: %s", pa_strerror(error));
-        } else {
-            if (pa_simple_write(s->playback_stream, data, len, &error) < 0)
-                log_error("PulseAudio write failed: %s", pa_strerror(error));
-        }
+        // Radio sends proper stereo data - no duplication needed
+        if (pa_simple_write(s->playback_stream, data, len, &error) < 0)
+            log_error("PulseAudio write failed: %s", pa_strerror(error));
     }
     pthread_mutex_unlock(&s->pa_mutex);
 #endif
@@ -227,6 +226,7 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
                   data[16], data[17], data[18], data[19], data[20], data[21], data[22], data[23]);
     }
     
+    // Just play packets as they arrive
     audio_queue_play(s, &data[24], len - 24);
     return 0;
 }

@@ -12,6 +12,7 @@ extern "C" {
 
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <pthread.h>
 
 // RtAudio header location varies by installation method:
@@ -204,8 +205,9 @@ int audio_rtaudio_init(audio_rtaudio_t* audio, const char* device_name, int chan
 	options.numberOfBuffers = 8;  // Increased from 4
 	options.streamName = "kappanhang";
 	
-	// Buffer size: 512 frames = ~10.7ms at 48kHz (increased from 256 to reduce rattling)
-	unsigned int bufferFrames = 512;
+	// Buffer size: 2048 frames = ~43ms at 48kHz
+	// Tuned to absorb network jitter (packets arrive in bursts with 15-29ms gaps)
+	unsigned int bufferFrames = 2048;
 	
 	try {
 		dac->openStream(&params, NULL, RTAUDIO_SINT16, AUDIO_SAMPLE_RATE,
@@ -261,32 +263,10 @@ void audio_rtaudio_queue(audio_rtaudio_t* audio, const uint8_t* data, size_t len
 	if (!audio->playback_enabled)
 		return;
 	
+	// Radio sends proper stereo data - just queue it directly
 	const int16_t* samples = (const int16_t*)data;
 	size_t num_samples = len / sizeof(int16_t);
-	
-	//
-	// In stereo mode with dual watch off, the radio only populates the L
-	// channel. Copy L to R so the listener hears audio in both ears.
-	//
-	if (args_stereo && !g_civ_control.dualwatch && num_samples >= 2 && (num_samples % 2) == 0) {
-		// Use static buffer to avoid malloc/free on every packet
-		static int16_t stereo_buf[2048];  // Max packet is ~960 samples = 1920 int16s
-		
-		if (num_samples > 2048) {
-			log_error("rtaudio: stereo buffer too small (%zu > 2048)", num_samples);
-			return;
-		}
-		
-		size_t frames = num_samples / 2;
-		for (size_t i = 0; i < frames; i++) {
-			stereo_buf[i * 2]     = samples[i * 2];      // L
-			stereo_buf[i * 2 + 1] = samples[i * 2];      // R = L
-		}
-		
-		ring_buffer_write(&g_ring_buffer, stereo_buf, num_samples);
-	} else {
-		ring_buffer_write(&g_ring_buffer, samples, num_samples);
-	}
+	ring_buffer_write(&g_ring_buffer, samples, num_samples);
 }
 
 //
