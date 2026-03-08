@@ -22,6 +22,7 @@ extern int args_radio_model;  // Radio model override: 705, 7610, 7851, 9700, et
 extern bool args_power_on;
 extern bool args_power_off;
 extern bool args_stereo;
+extern bool args_rtaudio;  // Use RtAudio backend instead of PulseAudio
 int parse_args(int argc, char** argv);
 void print_usage(const char* program_name);
 void args_cleanup(void);

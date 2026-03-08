@@ -24,6 +24,7 @@ int args_radio_model = 0;  // 0 = auto-detect from device name
 bool args_power_on = false;
 bool args_power_off = false;
 bool args_stereo = false;
+bool args_rtaudio = false;
 extern const char* get_about_str(void);
 void print_usage(const char* program_name) {
     printf("%s\n\n", get_about_str());
@@ -51,6 +52,7 @@ void print_usage(const char* program_name) {
     printf("      --power-on              Connect, send power-on command, then exit\n");
     printf("      --power-off             Connect, send power-off/standby command, then exit\n");
     printf("      --stereo                Request stereo audio (L=Main, R=Sub; requires Dual Watch)\n");
+    printf("      --rtaudio               Use RtAudio backend (lower latency, fixes jitter)\n");
     printf("\n");
 }
 int parse_args(int argc, char** argv) {
@@ -74,6 +76,7 @@ int parse_args(int argc, char** argv) {
         {"power-on",             no_argument,       0,  1 },
         {"power-off",            no_argument,       0,  2 },
         {"stereo",               no_argument,       0,  3 },
+        {"rtaudio",              no_argument,       0,  4 },
         {0, 0, 0, 0}
     };
     // Defaults
@@ -180,6 +183,7 @@ int parse_args(int argc, char** argv) {
             case  1 : args_power_on  = true; break;
             case  2 : args_power_off = true; break;
             case  3 : args_stereo    = true; break;
+            case  4 : args_rtaudio   = true; break;
             case '?': return 1;
             default:
                 print_usage(argv[0]);

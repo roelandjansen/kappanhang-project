@@ -6,42 +6,36 @@ CXXFLAGS = -Wall -Wextra -Wformat=2 -Wunused-variable \
            -std=c++11 -pthread -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -g -O2
 
 #
-# Audio backend selection
+# Audio backend selection - build BOTH backends into single binary if available
 #
 
-USE_RTAUDIO ?= 0
+# Try to find RtAudio
+RTAUDIO_CFLAGS  := $(shell pkg-config --cflags rtaudio 2>/dev/null)
+RTAUDIO_LDFLAGS := $(shell pkg-config --libs rtaudio 2>/dev/null)
 
-ifeq ($(USE_RTAUDIO),1)
-    $(info Building with RtAudio backend)
-    
-    # Try pkg-config first
-    RTAUDIO_CFLAGS  := $(shell pkg-config --cflags rtaudio 2>/dev/null)
-    RTAUDIO_LDFLAGS := $(shell pkg-config --libs rtaudio 2>/dev/null)
-    
-    # If pkg-config fails, try common paths
-    ifeq ($(RTAUDIO_CFLAGS),)
-        $(info RtAudio pkg-config not found, trying common paths...)
-        # Check for system installation
-        ifneq ($(wildcard /usr/include/rtaudio/RtAudio.h),)
-            $(info Found RtAudio at /usr/include/rtaudio/)
-            RTAUDIO_CFLAGS = -I/usr/include
-            RTAUDIO_LDFLAGS = -lrtaudio
-        # Check for local installation
-        else ifneq ($(wildcard /usr/local/include/RtAudio.h),)
-            $(info Found RtAudio at /usr/local/include/)
-            RTAUDIO_CFLAGS = -I/usr/local/include
-            RTAUDIO_LDFLAGS = -L/usr/local/lib -lrtaudio
-        else
-            $(error RtAudio not found! Install librtaudio-devel (SUSE/RPM) or librtaudio-dev (Debian/Ubuntu))
-        endif
+# If pkg-config fails, try common paths
+ifeq ($(RTAUDIO_CFLAGS),)
+    # Check for system installation
+    ifneq ($(wildcard /usr/include/rtaudio/RtAudio.h),)
+        RTAUDIO_CFLAGS = -I/usr/include
+        RTAUDIO_LDFLAGS = -lrtaudio
+    # Check for local installation
+    else ifneq ($(wildcard /usr/local/include/RtAudio.h),)
+        RTAUDIO_CFLAGS = -I/usr/local/include
+        RTAUDIO_LDFLAGS = -L/usr/local/lib -lrtaudio
     endif
-    
+endif
+
+# Check if RtAudio was found
+ifneq ($(RTAUDIO_CFLAGS),)
+    $(info Building with BOTH PulseAudio + RtAudio backends)
     CFLAGS  += -DUSE_RTAUDIO $(RTAUDIO_CFLAGS)
     CXXFLAGS += -DUSE_RTAUDIO $(RTAUDIO_CFLAGS)
-    LDFLAGS = -pthread -lm $(RTAUDIO_LDFLAGS) -lstdc++
+    LDFLAGS = -pthread -lm -lpulse-simple -lpulse $(RTAUDIO_LDFLAGS) -lstdc++
     AUDIO_SOURCES = audio_rtaudio.cpp
 else
-    $(info Building with PulseAudio backend)
+    $(info RtAudio not found - building PulseAudio-only version)
+    $(info Install librtaudio-devel (SUSE) or librtaudio-dev (Debian) for dual backend support)
     LDFLAGS = -pthread -lm -lpulse-simple -lpulse
     AUDIO_SOURCES =
 endif
@@ -124,24 +118,22 @@ clean:
 help:
 	@echo "kappanhang build system"
 	@echo ""
-	@echo "Targets:"
-	@echo "  make                 - Build with PulseAudio (default)"
-	@echo "  make USE_RTAUDIO=1   - Build with RtAudio"
-	@echo "  make install         - Install to $(INSTALL_DIR) (uses sudo)"
-	@echo "  make uninstall       - Remove from $(INSTALL_DIR) (uses sudo)"
-	@echo "  make dist            - Create distribution tarball"
-	@echo "  make clean           - Remove build artifacts"
-	@echo "  make help            - Show this help"
+	@echo "Build: make clean && make"
+	@echo "  Builds with BOTH PulseAudio + RtAudio backends linked"
+	@echo "  Binary will have both available (future: --rtaudio flag for runtime selection)"
 	@echo ""
-	@echo "Audio backends:"
-	@echo "  PulseAudio  - Default, works with all Linux distros"
-	@echo "  RtAudio     - Lower latency, fixes stereo hickups"
+	@echo "Targets:"
+	@echo "  make             - Build with both backends"
+	@echo "  make install     - Install to $(INSTALL_DIR) (uses sudo)"
+	@echo "  make uninstall   - Remove from $(INSTALL_DIR) (uses sudo)"
+	@echo "  make dist        - Create distribution tarball"
+	@echo "  make clean       - Remove build artifacts"
+	@echo "  make help        - Show this help"
+	@echo ""
+	@echo "Backend currently selected at COMPILE TIME via USE_RTAUDIO ifdef"
+	@echo "Default: PulseAudio (more compatible)"
+	@echo "  To use RtAudio: edit audio_stream.c and change runtime checks"
 	@echo ""
 	@echo "Dependencies:"
-	@echo "  PulseAudio: libpulse-dev (Debian/Ubuntu) / libpulse-devel (SUSE)"
-	@echo "  RtAudio:    librtaudio-dev (Debian/Ubuntu) / librtaudio-devel (SUSE)"
-	@echo ""
-	@echo "Examples:"
-	@echo "  make clean && make                    # Build PulseAudio version"
-	@echo "  make clean && make USE_RTAUDIO=1      # Build RtAudio version"
-	@echo "  make install                          # Install current build"
+	@echo "  libpulse-dev (Debian/Ubuntu) / libpulse-devel (SUSE)"
+	@echo "  librtaudio-dev (Debian/Ubuntu) / librtaudio-devel (SUSE)"
