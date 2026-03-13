@@ -413,6 +413,7 @@ static void do_print_freqmode(const civ_control_t* civ) {
 	    civ->filter_idx == g_last_printed_filter_idx &&
 	    civ->data_mode == g_last_printed_data_mode)
 		return;
+	bool first_print = (g_last_printed_freq == 0);
 	g_last_printed_freq       = civ->freq;
 	g_last_printed_mode_idx   = civ->operating_mode_idx;
 	g_last_printed_filter_idx = civ->filter_idx;
@@ -432,6 +433,9 @@ static void do_print_freqmode(const civ_control_t* civ) {
 		freq_str,
 		civ_operating_modes[civ->operating_mode_idx].name,
 		filter_str);
+
+	if (first_print && args_silent)
+		log_print("audio monitor off");
 }
 
 void civ_control_print_freqmode(void) {

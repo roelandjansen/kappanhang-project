@@ -372,6 +372,8 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
     s->initialized = true;
     log_print("audio stream initialized on device: %s", device_name);
     // --silent: start with audio monitor off; user can toggle with 'l'
+    // The "audio monitor off" hint is printed after the first freq/mode line
+    // by civ_control (do_print_freqmode) so it appears at the end of startup.
     if (args_silent) {
 #ifdef USE_RTAUDIO
         if (args_rtaudio) {
@@ -382,7 +384,6 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
             audio_pa_cleanup(s);
             s->playback_enabled = false;
         }
-        log_print("audio monitor off (--silent)");
     }
     return 0;
 }

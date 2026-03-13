@@ -113,7 +113,7 @@ static void do_cleanup(void);
 
 const char* get_about_str(void) {
 	return "kappanhang (C version) by Norbert Varga HA2NON and Akos Marton ES1AKOS https://github.com/nonoo/kappanhang\n"
-	       "Converted to C by Claude (Anthropic) and Roeland";
+	       "Converted to C by uncle Claude (Anthropic) and Roeland";
 }
 
 //
