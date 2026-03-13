@@ -172,7 +172,8 @@ static void status_log_init_colors(void);
 
 // Check if terminal supports colors and realtime display
 bool status_log_is_realtime_internal(void) {
-    return keyboard_is_initialized();
+    // Disabled - we now print status as regular log lines, not ANSI in-place updates
+    return false;
 }
 
 // Thread-safe check
@@ -219,15 +220,42 @@ void status_log_print(void) {
 
 // Padding helpers
 static void pad_left(char* dst, const char* src, int length) {
-    (void)length;  // Not used in non-realtime mode
-    strncpy(dst, src, 15);
-    dst[15] = '\0';
+	int src_len = strlen(src);
+	int pad_count = length - src_len;
+	
+	// Cap to buffer size (16-byte buffers)
+	if (length > 15) length = 15;
+	
+	if (pad_count <= 0) {
+		strncpy(dst, src, 15);
+		dst[15] = '\0';
+		return;
+	}
+	
+	if (pad_count > 15) pad_count = 15;
+	
+	memset(dst, ' ', pad_count);
+	int copy_len = length - pad_count;
+	if (copy_len > 15 - pad_count) copy_len = 15 - pad_count;
+	if (copy_len > src_len) copy_len = src_len;
+	memcpy(dst + pad_count, src, copy_len);
+	dst[length] = '\0';
 }
 
 static void pad_right(char* dst, const char* src, int length) {
-    (void)length;  // Not used in non-realtime mode
-    strncpy(dst, src, 15);
-    dst[15] = '\0';
+	// Cap to buffer size (16-byte buffers)
+	if (length > 15) length = 15;
+	
+	// Copy source (up to 15 bytes)
+	int src_len = strlen(src);
+	if (src_len > 15) src_len = 15;
+	memcpy(dst, src, src_len);
+	
+	// Pad with spaces
+	for (int i = src_len; i < length && i < 15; i++) {
+		dst[i] = ' ';
+	}
+	dst[length] = '\0';
 }
 
 // Get current timestamp string

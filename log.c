@@ -168,8 +168,11 @@ static void log_impl(log_level_t level, const char* file, int line,
 
 	pthread_mutex_lock(&log_mutex);
 
+	// Check realtime mode once and save result
+	bool is_realtime = status_log_is_realtime();
+
 	// If status log is in realtime mode, clear it first to avoid overlap
-	if (status_log_is_realtime()) {
+	if (is_realtime) {
 		status_log_lock();
 		status_log_clear_internal();
 	}
@@ -190,7 +193,7 @@ static void log_impl(log_level_t level, const char* file, int line,
 	fflush(stderr);
 
 	// If status log is in realtime mode, restore it after our message
-	if (status_log_is_realtime()) {
+	if (is_realtime) {
 		status_log_unlock();
 		status_log_print();
 	}
