@@ -281,9 +281,11 @@ static void mode_cmd_handle(char key) {
 	// Accept alphanumeric and '-' (for CW-R, RTTY-R)
 	if ((key >= 'A' && key <= 'Z') || (key >= 'a' && key <= 'z') || key == '-') {
 		if (mode_len < (int)sizeof(mode_buf) - 1) {
-			mode_buf[mode_len++] = key;
+			// Always store and echo uppercase
+			char upper = (key >= 'a' && key <= 'z') ? key - 32 : key;
+			mode_buf[mode_len++] = upper;
 			mode_buf[mode_len]   = '\0';
-			putchar(key);
+			putchar(upper);
 			fflush(stdout);
 
 			// Auto-confirm when input uniquely identifies one mode
