@@ -165,6 +165,8 @@ typedef struct civ_control {
 	bool             tune_log_next_reply;   // Always log state on next 0x1C 0x01 reply?
 	bool             tune_cycle_pending;    // Fire tune-cycle packet after short delay?
 	struct timespec  tune_cycle_after;      // Monotonic time after which to fire it
+	bool             freq_confirm_pending;  // Fire 0x03 confirm query after rate-limit delay?
+	struct timespec  freq_confirm_after;    // Monotonic time after which to fire it
 
 	//
 	// RF controls

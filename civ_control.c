@@ -854,14 +854,23 @@ int civ_control_set_main_vfo_freq(uint32_t freq) {
 	// The 0x03 response handler calls do_print_freqmode, which also covers
 	// the normal (accepted) case — so we skip the optimistic print here.
 	if (result == 0 && g_control_stream.common.connected) {
-		uint8_t addr = civ_addr();
-		uint8_t q[]  = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
-		g_civ_control.waiting_freq = true;
+		// Schedule a deferred 0x03 confirm query (150ms) to verify the rig
+		// accepted the frequency. The rig silently ignores out-of-range 0x05
+		// without a NAK, so we must read back what it actually tuned to.
+		// We defer because send_cmd has a 100ms rate limit and the 0x05 was
+		// just sent — an immediate 0x03 would be dropped.
+		struct timespec now;
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		g_civ_control.freq_confirm_after.tv_sec  = now.tv_sec;
+		g_civ_control.freq_confirm_after.tv_nsec = now.tv_nsec + 150000000L;
+		if (g_civ_control.freq_confirm_after.tv_nsec >= 1000000000L) {
+			g_civ_control.freq_confirm_after.tv_sec++;
+			g_civ_control.freq_confirm_after.tv_nsec -= 1000000000L;
+		}
+		g_civ_control.freq_confirm_pending = true;
 		// Force debouncer to print: clear last-printed freq so the 0x03
 		// response always triggers a log line (accepted or rejected).
 		g_last_printed_freq = 0;
-		init_cmd(&cmd_query_freq, "queryFreqConfirm", q, sizeof(q));
-		send_cmd(&cmd_query_freq);
 	}
 	return result;
 }
@@ -1865,6 +1874,21 @@ static void* civ_control_loop(void* arg) {
 				init_cmd(&cmd_tune_cycle, "setTuneCycle", pkt, sizeof(pkt));
 				log_debug("civ: firing deferred tune cycle packet");
 				send_cmd(&cmd_tune_cycle);
+			}
+		}
+
+		if (civ->freq_confirm_pending) {
+			struct timespec ts_now;
+			clock_gettime(CLOCK_MONOTONIC, &ts_now);
+			if (ts_now.tv_sec > civ->freq_confirm_after.tv_sec ||
+			    (ts_now.tv_sec == civ->freq_confirm_after.tv_sec &&
+			     ts_now.tv_nsec >= civ->freq_confirm_after.tv_nsec)) {
+				civ->freq_confirm_pending = false;
+				uint8_t addr = civ->radio_address ? civ->radio_address : args_civ_address;
+				uint8_t q[]  = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
+				civ->waiting_freq = true;
+				init_cmd(&cmd_query_freq, "queryFreqConfirm", q, sizeof(q));
+				send_cmd(&cmd_query_freq);
 			}
 		}
 
