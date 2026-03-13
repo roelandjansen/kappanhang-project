@@ -218,14 +218,16 @@ static void freq_cmd_handle(char key) {
 static char mode_buf[16] = {0};  // Mode name buffer
 static int  mode_len     = 0;    // Current buffer length
 static bool mode_mode    = false; // Mode command mode active?
+static int  mode_hint_len = 0;   // Length of dimmed hint currently on screen (0=none)
 
 //
 // Reset mode command mode
 //
 
 static void mode_cmd_reset(void) {
-	mode_len  = 0;
-	mode_mode = false;
+	mode_len      = 0;
+	mode_mode     = false;
+	mode_hint_len = 0;
 	memset(mode_buf, 0, sizeof(mode_buf));
 }
 
@@ -244,6 +246,11 @@ static int mode_cmd_count_matches(const char **first_name_out) {
 static void mode_cmd_handle(char key) {
 	// ESC cancels
 	if (key == '\x1b') {
+		if (mode_hint_len > 0) {
+			for (int i = 0; i < mode_hint_len; i++)
+				printf("\b \b");
+			mode_hint_len = 0;
+		}
 		printf("\n");
 		mode_cmd_reset();
 		return;
@@ -251,6 +258,11 @@ static void mode_cmd_handle(char key) {
 
 	// Enter executes command
 	if (key == '\n' || key == '\r') {
+		if (mode_hint_len > 0) {
+			for (int i = 0; i < mode_hint_len; i++)
+				printf("\b \b");
+			mode_hint_len = 0;
+		}
 		printf("\n");
 		fflush(stdout);
 		if (mode_len == 0) {
@@ -271,6 +283,12 @@ static void mode_cmd_handle(char key) {
 
 	// Backspace removes last character
 	if ((key == 0x7F || key == 0x08) && mode_len > 0) {
+		// Erase hint first if cursor is at end of it
+		if (mode_hint_len > 0) {
+			for (int i = 0; i < mode_hint_len; i++)
+				printf("\b \b");
+			mode_hint_len = 0;
+		}
 		mode_len--;
 		mode_buf[mode_len] = '\0';
 		printf("\b \b");
@@ -283,6 +301,25 @@ static void mode_cmd_handle(char key) {
 		if (mode_len < (int)sizeof(mode_buf) - 1) {
 			// Always store and echo uppercase
 			char upper = (key >= 'a' && key <= 'z') ? key - 32 : key;
+
+			// If a hint is showing with cursor at end (ambiguous case), the
+			// hinted text is on screen but not yet in mode_buf. Accept it now
+			// so the new character appends correctly.
+			if (mode_hint_len > 0) {
+				const char *full;
+				mode_cmd_count_matches(&full);
+				if (full) {
+					// Copy the hinted suffix into mode_buf
+					size_t hint_start = (size_t)mode_len;
+					size_t full_len   = strlen(full);
+					for (size_t i = hint_start; i < full_len && mode_len < (int)sizeof(mode_buf) - 1; i++)
+						mode_buf[mode_len++] = full[i];
+					mode_buf[mode_len] = '\0';
+				}
+				mode_hint_len = 0;
+				// The hint text is already on screen — no need to reprint it.
+			}
+
 			mode_buf[mode_len++] = upper;
 			mode_buf[mode_len]   = '\0';
 			putchar(upper);
@@ -304,11 +341,18 @@ static void mode_cmd_handle(char key) {
 					return;
 				}
 				if ((size_t)mode_len < full_len) {
-					// Show remaining suffix of first match dimmed
-					// (unique: full completion; ambiguous: hint of first match)
+					// Show remaining suffix of first match dimmed.
+					// Ambiguous (matches>1): leave cursor at end so '-' can be typed.
+					// Unique but incomplete (matches==1): backspace to typed position.
+					size_t hint_chars = full_len - (size_t)mode_len;
 					printf("\x1b[2m%s\x1b[0m", full + mode_len);
-					for (size_t i = 0; i < full_len - (size_t)mode_len; i++)
-						putchar('\b');
+					if (matches == 1) {
+						for (size_t i = 0; i < hint_chars; i++)
+							putchar('\b');
+						mode_hint_len = 0;
+					} else {
+						mode_hint_len = (int)hint_chars;
+					}
 					fflush(stdout);
 				}
 			} else {
