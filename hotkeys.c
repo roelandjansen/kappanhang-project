@@ -39,6 +39,7 @@ static void print_hotkey_help(void) {
 	printf("\n"
 	       "Hotkeys:\n"
 	       "  ?               This help\n"
+	       "  i               Show status info (uptime, RTT, bandwidth, packet loss)\n"
 	       "  q / Q           Quit\n"
 	       "  P               Power on (wake from standby)\n"
 	       "  X               Power off (send to standby)\n"
@@ -588,6 +589,9 @@ void handle_hotkey(char key) {
 	case '?':  print_hotkey_help();                                                         break;
 	case 'q':
 	case 'Q':  g_quit_requested = 1;                                                        break;
+
+	// Status info
+	case 'i':  status_log_print();                                                          break;
 
 	// Audio control
 	case 'l':  audio_stream_toggle_playback();                                              break;

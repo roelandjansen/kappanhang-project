@@ -43,7 +43,7 @@ bool     args_enable_serial_device = false;     // Expose virtual serial device 
 uint16_t args_rigctld_port = 4532;              // Rigctld TCP port (-r)
 char*    args_run_cmd = NULL;                   // Command to run on connect (-e)
 char*    args_run_cmd_on_serial_port_created = NULL; // Command to run on serial port ready (-o)
-uint32_t args_status_log_interval_ms = 100;     // Status bar update interval (-i)
+uint32_t args_status_log_interval_ms = 5000;    // Status bar update interval (-i)
 bool     args_set_data_mode_on_tx = false;      // Auto-enable data mode on TX (-d)
 int      args_radio_model = 0;                  // Radio model override (-m, 0 = auto-detect)
 bool     args_power_on = false;                 // Connect, power on, exit (--power-on)

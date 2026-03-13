@@ -25,6 +25,7 @@ void status_log_lock(void);                                     // Lock status d
 void status_log_unlock(void);                                   // Unlock status display
 void status_log_clear_internal(void);                           // Clear status line (internal, no lock)
 void status_log_print(void);                                    // Print status bar
+void status_log_init_data(void);                                // Initialize data (no periodic thread)
 void status_log_start_periodic_print(void);                     // Start periodic status updates
 void status_log_stop_periodic_print(void);                      // Stop periodic status updates
 

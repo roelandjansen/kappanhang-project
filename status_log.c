@@ -682,6 +682,33 @@ static void* status_log_loop(void* arg) {
     return NULL;
 }
 
+// Initialize status log data without starting periodic thread
+void status_log_init_data(void) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    
+    // Initialize colors if needed
+    if (g_status_log.pregen.audio_off[0] == '\0') {
+        status_log_init_colors();
+    }
+    
+    // Allocate data
+    if (!g_status_log.data) {
+        g_status_log.data = calloc(1, sizeof(status_log_data_t));
+        if (!g_status_log.data) {
+            pthread_mutex_unlock(&g_status_log.mutex);
+            return;
+        }
+    }
+    
+    // Initialize data
+    strcpy(g_status_log.data->s, "S0");
+    g_status_log.data->start_time = time(NULL);
+    strcpy(g_status_log.data->rtt_str, "?");
+    strcpy(g_status_log.data->audio_state_str, g_status_log.pregen.audio_off);
+    
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
 // Start periodic printing
 void status_log_start_periodic_print(void) {
     pthread_mutex_lock(&g_status_log.mutex);
@@ -750,4 +777,12 @@ void status_log_init(void) {
 // Deinitialize
 void status_log_deinit(void) {
     status_log_stop_periodic_print();
+    
+    // Free data if it was allocated but thread never started
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data && !g_status_log.thread_running) {
+        free(g_status_log.data);
+        g_status_log.data = NULL;
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
 }

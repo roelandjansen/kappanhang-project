@@ -238,7 +238,9 @@ static int control_stream_init_audio(control_stream_t* s, const char* dev_name) 
 	}
 	s->serial_and_audio_stream_opened = true;
 
-	status_log_start_periodic_print();
+	// Initialize status log data but don't start periodic printing
+	status_log_init_data();
+	status_log_print();  // Print once on startup
 
 	run_cmd_runner_start_if_needed(args_run_cmd);
 
