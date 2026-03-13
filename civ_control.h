@@ -113,6 +113,8 @@ typedef struct civ_control {
 	//
 
 	bool has_sub_rx;                        // Has sub receiver? (IC-7610, 7851, 7760)
+	bool has_wfm;                           // Has wide FM mode? (IC-705 only)
+	bool has_dv;                            // Has DV mode? (IC-705, IC-9700)
 
 	//
 	// VFO state

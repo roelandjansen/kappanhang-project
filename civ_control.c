@@ -230,23 +230,31 @@ static void select_band_table(const char* device_name) {
 			civ_bands_count = sizeof(civ_bands_705) / sizeof(civ_bands_705[0]);
 			log_print("using IC-705 band table (HF + FM/Air RX + VHF/UHF)");
 			g_civ_control.has_sub_rx = false;
+			g_civ_control.has_wfm    = true;
+			g_civ_control.has_dv     = true;
 		} else if (args_radio_model == 9700) {
 			civ_bands = civ_bands_vhfuhf;
 			civ_bands_count = sizeof(civ_bands_vhfuhf) / sizeof(civ_bands_vhfuhf[0]);
 			log_print("using IC-9700 band table (2m/70cm/23cm)");
 			g_civ_control.has_sub_rx = false;
+			g_civ_control.has_wfm    = false;
+			g_civ_control.has_dv     = true;
 		} else if (args_radio_model == 7610 || args_radio_model == 7851 ||
 		           args_radio_model == 7760) {
 			civ_bands = civ_bands_hf;
 			civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
 			log_print("using standard HF band table (160m-6m) for model %d", args_radio_model);
 			g_civ_control.has_sub_rx = true;
+			g_civ_control.has_wfm    = false;
+			g_civ_control.has_dv     = false;
 		} else {
 			// Any other model number (7300, etc.) gets HF bands, no sub rx
 			civ_bands = civ_bands_hf;
 			civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
 			log_print("using standard HF band table (160m-6m) for model %d", args_radio_model);
 			g_civ_control.has_sub_rx = false;
+			g_civ_control.has_wfm    = false;
+			g_civ_control.has_dv     = false;
 		}
 		return;
 	}
@@ -266,23 +274,31 @@ static void select_band_table(const char* device_name) {
 		civ_bands_count = sizeof(civ_bands_705) / sizeof(civ_bands_705[0]);
 		log_print("using IC-705 band table (HF + FM/Air RX + VHF/UHF)");
 		g_civ_control.has_sub_rx = false;
+		g_civ_control.has_wfm    = true;
+		g_civ_control.has_dv     = true;
 	} else if (strstr(device_name, "IC-9700")) {
 		civ_bands = civ_bands_vhfuhf;
 		civ_bands_count = sizeof(civ_bands_vhfuhf) / sizeof(civ_bands_vhfuhf[0]);
 		log_print("using IC-9700 band table (2m/70cm/23cm)");
 		g_civ_control.has_sub_rx = false;
+		g_civ_control.has_wfm    = false;
+		g_civ_control.has_dv     = true;
 	} else if (strstr(device_name, "IC-7610") || strstr(device_name, "IC-7851") ||
 	           strstr(device_name, "IC-7760")) {
 		civ_bands = civ_bands_hf;
 		civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
 		log_print("using standard HF band table (160m-6m), sub receiver enabled");
 		g_civ_control.has_sub_rx = true;
+		g_civ_control.has_wfm    = false;
+		g_civ_control.has_dv     = false;
 	} else {
 		// IC-7300, and any other HF rig without dual receiver
 		civ_bands = civ_bands_hf;
 		civ_bands_count = sizeof(civ_bands_hf) / sizeof(civ_bands_hf[0]);
 		log_print("using standard HF band table (160m-6m)");
 		g_civ_control.has_sub_rx = false;
+		g_civ_control.has_wfm    = false;
+		g_civ_control.has_dv     = false;
 	}
 }
 
@@ -1163,12 +1179,23 @@ int civ_control_dec_operating_mode(void) {
 	return result;
 }
 
+//
+// Return true if a mode index is available on the current radio model
+//
+
+static bool mode_is_available(int i) {
+	if (strcmp(civ_operating_modes[i].name, "WFM") == 0) return g_civ_control.has_wfm;
+	if (strcmp(civ_operating_modes[i].name, "DV")  == 0) return g_civ_control.has_dv;
+	return true;
+}
+
 int civ_control_match_mode_prefix(const char *prefix, const char **full_name_out) {
 	// Count prefix matches; fill *full_name_out with the first match's name.
 	int count = 0;
 	if (full_name_out) *full_name_out = NULL;
 	size_t plen = strlen(prefix);
 	for (int i = 0; i < (int)CIV_OPERATING_MODES_COUNT; i++) {
+		if (!mode_is_available(i)) continue;
 		if (strncasecmp(civ_operating_modes[i].name, prefix, plen) == 0) {
 			if (count == 0 && full_name_out)
 				*full_name_out = civ_operating_modes[i].name;
@@ -1184,6 +1211,7 @@ int civ_control_set_operating_mode_by_name(const char *prefix) {
 	int match_idx = -1;
 	size_t plen = strlen(prefix);
 	for (int i = 0; i < (int)CIV_OPERATING_MODES_COUNT; i++) {
+		if (!mode_is_available(i)) continue;
 		if (strncasecmp(civ_operating_modes[i].name, prefix, plen) == 0) {
 			match_idx = i;
 			break;  // First match wins (table is ordered)
