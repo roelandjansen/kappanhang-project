@@ -46,7 +46,7 @@ static void print_hotkey_help(void) {
 	       "  Space           Toggle TX recording\n"
 	       "  t               Toggle antenna tuner on/off\n"
 	       "  T               Start tune cycle\n"
-	       "  m / n           Mode next / prev\n"
+	       "  M <name> Enter  Set mode by name prefix (LSB USB AM CW CW-R RTTY RTTY-R FM WFM DV)\n"
 	       "  f               Cycle filter (FIL1/FIL2/FIL3)\n"
 	       "  D               Cycle data mode (off/D1/D2/D3)\n"
 	       "  ] / [           Frequency +/- (by tuning step)\n"
@@ -70,7 +70,7 @@ static void print_hotkey_help(void) {
 	       "  k               Toggle main/sub tracking (sub follows main)\n"
 	       "  =               Set sub = main (zero offset)\n"
 	       "  e               Equalize main/sub (radio copies main to sub)\n"
-	       "  M               Sub receiver mode next\n"
+	       "  m               Sub receiver mode next\n"
 	       "  x               Toggle focus main / sub\n"
 	       "  F <freq> Enter  Set frequency in Hz (e.g. F 14200000)\n"
 	       "  F ?             Show current frequency\n"
@@ -198,8 +198,128 @@ static void freq_cmd_handle(char key) {
 }
 
 //
-// Main hotkey dispatcher
+// Mode command mode
 //
+// 'M' enters mode command mode where the user types a mode name prefix.
+// Input is matched case-insensitively against the mode table:
+//   LSB, USB, AM, CW, CW-R, RTTY, RTTY-R, FM, WFM, DV
+//
+// Examples:
+//   M U Enter   → USB  (unique prefix)
+//   M US        → USB  (auto-confirmed, unique)
+//   M CW Enter  → CW
+//   M CW-       → CW-R (auto-confirmed, unique)
+//   M ESC       → cancel
+//
+// Backspace removes the last character.
+// Non-alphanumeric keys (except '-') are silently ignored.
+//
+
+static char mode_buf[16] = {0};  // Mode name buffer
+static int  mode_len     = 0;    // Current buffer length
+static bool mode_mode    = false; // Mode command mode active?
+
+//
+// Reset mode command mode
+//
+
+static void mode_cmd_reset(void) {
+	mode_len  = 0;
+	mode_mode = false;
+	memset(mode_buf, 0, sizeof(mode_buf));
+}
+
+//
+// Count prefix matches via civ_control and return first match name
+//
+
+static int mode_cmd_count_matches(const char **first_name_out) {
+	return civ_control_match_mode_prefix(mode_buf, first_name_out);
+}
+
+//
+// Handle keypress in mode command mode
+//
+
+static void mode_cmd_handle(char key) {
+	// ESC cancels
+	if (key == '\x1b') {
+		printf("\n");
+		mode_cmd_reset();
+		return;
+	}
+
+	// Enter executes command
+	if (key == '\n' || key == '\r') {
+		printf("\n");
+		fflush(stdout);
+		if (mode_len == 0) {
+			civ_control_print_freqmode();
+		} else {
+			const char *first_name;
+			int matches = mode_cmd_count_matches(&first_name);
+			if (matches == 0) {
+				log_print("unknown mode: %s", mode_buf);
+			} else {
+				if (civ_control_set_operating_mode_by_name(mode_buf) != 0)
+					log_error("can't set mode");
+			}
+		}
+		mode_cmd_reset();
+		return;
+	}
+
+	// Backspace removes last character
+	if ((key == 0x7F || key == 0x08) && mode_len > 0) {
+		mode_len--;
+		mode_buf[mode_len] = '\0';
+		printf("\b \b");
+		fflush(stdout);
+		return;
+	}
+
+	// Accept alphanumeric and '-' (for CW-R, RTTY-R)
+	if ((key >= 'A' && key <= 'Z') || (key >= 'a' && key <= 'z') || key == '-') {
+		if (mode_len < (int)sizeof(mode_buf) - 1) {
+			mode_buf[mode_len++] = key;
+			mode_buf[mode_len]   = '\0';
+			putchar(key);
+			fflush(stdout);
+
+			// Auto-confirm when input uniquely identifies one mode
+			// and the buffer length equals that mode's full name length.
+			const char *full;
+			int matches = mode_cmd_count_matches(&full);
+			if (matches == 1) {
+				size_t full_len = strlen(full);
+				if ((size_t)mode_len == full_len) {
+					// Exact match — auto-confirm
+					printf("\n");
+					if (civ_control_set_operating_mode_by_name(mode_buf) != 0)
+						log_error("can't set mode");
+					mode_cmd_reset();
+					return;
+				}
+				// Unique but not full yet: show completion hint
+				printf("\x1b[2m%s\x1b[0m", full + mode_len);
+				for (size_t i = 0; i < full_len - (size_t)mode_len; i++)
+					putchar('\b');
+				fflush(stdout);
+			} else if (matches == 0) {
+				// No match — reject the character
+				mode_len--;
+				mode_buf[mode_len] = '\0';
+				printf("\b \b");
+				fflush(stdout);
+			}
+		}
+		return;
+	}
+
+	// All other keys silently ignored
+}
+
+
 // Called for each keypress from keyboard input thread.
 // Handles three input modes:
 // 1. Frequency command mode (F <digits> Enter)
@@ -216,8 +336,13 @@ void handle_hotkey(char key) {
 	log_debug("hotkey: got key 0x%02x '%c'", (uint8_t)key, key >= 32 && key < 127 ? key : '.');
 
 	//
-	// Mode 1: Frequency command mode active
+	// Mode 1: Command modes active (mode-select or frequency-entry)
 	//
+
+	if (mode_mode) {
+		mode_cmd_handle(key);
+		return;
+	}
 
 	if (freq_mode) {
 		freq_cmd_handle(key);
@@ -366,12 +491,15 @@ void handle_hotkey(char key) {
 	case 'k':  HOTKEY_CMD(civ_control_toggle_tracking(),       "can't toggle tracking");    break;
 	case '=':  HOTKEY_CMD(civ_control_set_sub_equal_to_main(), "can't set M=S");            break;
 	case 'e':  HOTKEY_CMD(civ_control_equalize_main_sub(),     "can't equalize M=S");       break;
-	case 'M':  civ_control_inc_sub_mode();                                                  break;
+	case 'm':  civ_control_inc_sub_mode();                                                  break;
 	case 'x':  HOTKEY_CMD(civ_control_exchange_main_sub(),     "can't exchange main/sub");  break;
 
 	// Mode / filter / data mode
-	case 'm':  HOTKEY_CMD(civ_control_inc_operating_mode(),    "can't change mode");        break;
-	case 'n':  HOTKEY_CMD(civ_control_dec_operating_mode(),    "can't change mode");        break;
+	case 'M':
+		mode_mode = true;
+		printf("M ");
+		fflush(stdout);
+		break;
 	case 'f':  HOTKEY_CMD(civ_control_inc_filter(),            "can't change filter");      break;
 	case 'D':  HOTKEY_CMD(civ_control_toggle_data_mode(),      "can't change datamode");    break;
 

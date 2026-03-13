@@ -1163,6 +1163,45 @@ int civ_control_dec_operating_mode(void) {
 	return result;
 }
 
+int civ_control_match_mode_prefix(const char *prefix, const char **full_name_out) {
+	// Count prefix matches; fill *full_name_out with the first match's name.
+	int count = 0;
+	if (full_name_out) *full_name_out = NULL;
+	size_t plen = strlen(prefix);
+	for (int i = 0; i < (int)CIV_OPERATING_MODES_COUNT; i++) {
+		if (strncasecmp(civ_operating_modes[i].name, prefix, plen) == 0) {
+			if (count == 0 && full_name_out)
+				*full_name_out = civ_operating_modes[i].name;
+			count++;
+		}
+	}
+	return count;
+}
+
+int civ_control_set_operating_mode_by_name(const char *prefix) {
+	// Case-insensitive prefix match against mode name table.
+	// Returns 0 on success, -1 if no match found.
+	int match_idx = -1;
+	size_t plen = strlen(prefix);
+	for (int i = 0; i < (int)CIV_OPERATING_MODES_COUNT; i++) {
+		if (strncasecmp(civ_operating_modes[i].name, prefix, plen) == 0) {
+			match_idx = i;
+			break;  // First match wins (table is ordered)
+		}
+	}
+	if (match_idx < 0)
+		return -1;
+	civ_control_t* civ = &g_civ_control;
+	civ->operating_mode_idx = match_idx;
+	int result = civ_control_set_operating_mode_and_filter(
+		civ_operating_modes[match_idx].code, civ_filters[civ->filter_idx].code);
+	if (result == 0 && civ->freq > 0) {
+		do_print_freqmode(civ);
+		g_freqmode_pending = false;
+	}
+	return result;
+}
+
 int civ_control_inc_filter(void) {
 	civ_control_t* civ = &g_civ_control;
 	int idx = civ->filter_idx + 1;

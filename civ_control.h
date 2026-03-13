@@ -301,6 +301,8 @@ int civ_control_dec_ts(void);                          // Decrement tuning step
 
 int civ_control_inc_operating_mode(void);              // Increment operating mode
 int civ_control_dec_operating_mode(void);              // Decrement operating mode
+int civ_control_match_mode_prefix(const char *prefix, const char **full_name_out); // Count prefix matches
+int civ_control_set_operating_mode_by_name(const char *prefix); // Set mode by name prefix
 int civ_control_inc_filter(void);                      // Increment filter
 int civ_control_dec_filter(void);                      // Decrement filter
 int civ_control_toggle_data_mode(void);                // Toggle data mode
