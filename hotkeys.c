@@ -290,24 +290,28 @@ static void mode_cmd_handle(char key) {
 
 			// Auto-confirm when input uniquely identifies one mode
 			// and the buffer length equals that mode's full name length.
+			// For multiple matches, show the first match as a hint (Enter selects it).
 			const char *full;
 			int matches = mode_cmd_count_matches(&full);
-			if (matches == 1) {
+			if (matches >= 1) {
 				size_t full_len = strlen(full);
-				if ((size_t)mode_len == full_len) {
-					// Exact match — auto-confirm
+				if (matches == 1 && (size_t)mode_len == full_len) {
+					// Unique exact match — auto-confirm immediately
 					printf("\n");
 					if (civ_control_set_operating_mode_by_name(mode_buf) != 0)
 						log_error("can't set mode");
 					mode_cmd_reset();
 					return;
 				}
-				// Unique but not full yet: show completion hint
-				printf("\x1b[2m%s\x1b[0m", full + mode_len);
-				for (size_t i = 0; i < full_len - (size_t)mode_len; i++)
-					putchar('\b');
-				fflush(stdout);
-			} else if (matches == 0) {
+				if ((size_t)mode_len < full_len) {
+					// Show remaining suffix of first match dimmed
+					// (unique: full completion; ambiguous: hint of first match)
+					printf("\x1b[2m%s\x1b[0m", full + mode_len);
+					for (size_t i = 0; i < full_len - (size_t)mode_len; i++)
+						putchar('\b');
+					fflush(stdout);
+				}
+			} else {
 				// No match — reject the character
 				mode_len--;
 				mode_buf[mode_len] = '\0';
