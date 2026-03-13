@@ -248,10 +248,14 @@ static void freq_cmd_handle(char key) {
 				// Not ready — discard silently
 			} else {
 				uint32_t freq = freq_expand(freq_buf);
-				if (freq > 0)
-					HOTKEY_CMD(civ_control_set_main_vfo_freq(freq), "can't set freq");
-				else
+				if (freq > 0) {
+					if (civ_control_set_main_vfo_freq(freq) == 0)
+						civ_control_print_freqmode();
+					else
+						log_error("can't set freq");
+				} else {
 					log_print("invalid frequency: %s", freq_buf);
+				}
 			}
 		}
 		freq_cmd_reset();
