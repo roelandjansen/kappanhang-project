@@ -130,10 +130,10 @@ static void audio_queue_play(audio_stream_t* s, const uint8_t* data, size_t len)
 	static int call_count = 0;
 	if (++call_count <= 5) {
 #ifdef USE_RTAUDIO
-		log_print("audio_queue_play called: len=%zu, backend=%s", 
+		log_print("audio_queue_play called: len=%4zu, backend=%s", 
 		          len, args_rtaudio ? "RtAudio" : "PulseAudio");
 #else
-		log_print("audio_queue_play called: len=%zu, backend=PulseAudio", len);
+		log_print("audio_queue_play called: len=%4zu, backend=PulseAudio", len);
 #endif
 	}
 
