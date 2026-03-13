@@ -1461,13 +1461,18 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				                new_filter_idx != civ->filter_idx);
 				civ->operating_mode_idx = new_mode_idx;
 				civ->filter_idx         = new_filter_idx;
-				if (cmd == 0x04 || cmd == 0x06)
+				if (cmd == 0x04 || cmd == 0x06) {
 					civ->waiting_mode = false;
-				if (cmd == 0x01)
+					// Always log after initial query response to flush settled state.
+					if (!waiting_for_full_state(civ) && civ->freq > 0)
+						log_freqmode(civ);
+				} else if (cmd == 0x01) {
+					// Unsolicited transceive update: only log if state changed.
 					if (!waiting_for_full_state(civ))
 						query_on_mode_change();
-				if (changed && civ->freq > 0)
-					log_freqmode(civ);
+					if (changed && civ->freq > 0)
+						log_freqmode(civ);
+				}
 			}
 			break;
 
@@ -1896,7 +1901,8 @@ static void* civ_control_loop(void* arg) {
 
 		flush_freqmode_log(civ);
 
-		if (!civ->standby_wait && civ->freq > 0 && now - last_status_print >= 30) {
+		if (!civ->standby_wait && civ->freq > 0 && !waiting_for_full_state(civ) &&
+		    now - last_status_print >= 30) {
 			last_status_print = now;
 			do_print_freqmode(civ);
 		}
