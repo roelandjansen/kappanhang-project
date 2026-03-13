@@ -206,76 +206,31 @@ void status_log_print(void) {
         return;
     }
     
-    if (status_log_is_realtime_internal()) {
-        // Realtime mode - update in place
-        status_log_clear_internal();
-        printf("%s\n", g_status_log.data->line1);
-        status_log_clear_internal();
-        printf("%s\n", g_status_log.data->line2);
-        status_log_clear_internal();
-        printf("%s" ANSI_CURSOR_UP ANSI_CURSOR_UP, g_status_log.data->line3);
-        fflush(stdout);
-    } else {
-        // Log mode - just print line3
-        log_print("%s", g_status_log.data->line3);
-    }
+    // Copy line3 to local buffer before unlocking
+    char line3_copy[256];
+    strncpy(line3_copy, g_status_log.data->line3, sizeof(line3_copy) - 1);
+    line3_copy[sizeof(line3_copy) - 1] = '\0';
     
     pthread_mutex_unlock(&g_status_log.mutex);
+    
+    // Print after unlocking to avoid deadlock with log_impl
+    log_print("%s", line3_copy);
 }
 
 // Padding helpers
 static void pad_left(char* dst, const char* src, int length) {
-    if (!status_log_is_realtime_internal()) {
-        strncpy(dst, src, 255);
-        dst[255] = '\0';
-        return;
-    }
-    
-    int src_len = strlen(src);
-    int pad_count = length - src_len;
-    
-    if (pad_count <= 0) {
-        strncpy(dst, src, 255);
-        dst[255] = '\0';
-        return;
-    }
-    
-    memset(dst, ' ', pad_count);
-    strncpy(dst + pad_count, src, 255 - pad_count);
-    dst[255] = '\0';
+    (void)length;  // Not used in non-realtime mode
+    strncpy(dst, src, 15);
+    dst[15] = '\0';
 }
 
 static void pad_right(char* dst, const char* src, int length) {
-    if (!status_log_is_realtime_internal()) {
-        strncpy(dst, src, 255);
-        dst[255] = '\0';
-        return;
-    }
-    
-    strncpy(dst, src, 255);
-    int src_len = strlen(dst);
-    
-    for (int i = src_len; i < length && i < 255; i++) {
-        dst[i] = ' ';
-    }
-    dst[length < 255 ? length : 255] = '\0';
+    (void)length;  // Not used in non-realtime mode
+    strncpy(dst, src, 15);
+    dst[15] = '\0';
 }
 
 // Get current timestamp string
-static void get_timestamp(char* buf, size_t size) {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    
-    struct tm* tm_info = localtime(&tv.tv_sec);
-    int ms = tv.tv_usec / 1000;
-    
-    strftime(buf, size - 8, "%Y-%m-%dT%H:%M:%S", tm_info);
-    snprintf(buf + strlen(buf), size - strlen(buf), ".%03d", ms);
-    
-    // Add timezone offset
-    strftime(buf + strlen(buf), size - strlen(buf), "%z", tm_info);
-}
-
 // Format uptime
 static void format_uptime(char* buf, size_t size, time_t start_time) {
     time_t uptime = time(NULL) - start_time;
@@ -643,27 +598,13 @@ static void status_log_update(void) {
     
     char line3_tmp[256];
     snprintf(line3_tmp, sizeof(line3_tmp),
-             "up %s rtt %sms up %s/s down %s/s retx %s/1m lost %s/1m\r",
+             "up %s rtt %sms up %s/s down %s/s retx %s/1m lost %s/1m",
              uptime_padded, rtt_padded, up_padded, down_padded, retx_str, lost_str);
     
-    // Add timestamps if in realtime mode
-    if (status_log_is_realtime_internal()) {
-        char timestamp[64];
-        get_timestamp(timestamp, sizeof(timestamp));
-        
-        snprintf(d->line1, sizeof(d->line1), "%s %s", timestamp, line1_tmp);
-        snprintf(d->line2, sizeof(d->line2), "%s %s", timestamp, line2_tmp);
-        
-        // Suppress truncation warning - we intentionally truncate if needed
-        #pragma GCC diagnostic push
-        #pragma GCC diagnostic ignored "-Wformat-truncation"
-        snprintf(d->line3, sizeof(d->line3) - 1, "%s %s", timestamp, line3_tmp);
-        #pragma GCC diagnostic pop
-    } else {
-        strcpy(d->line1, line1_tmp);
-        strcpy(d->line2, line2_tmp);
-        strcpy(d->line3, line3_tmp);
-    }
+    // Always use simplified format for log output
+    strcpy(d->line1, line1_tmp);
+    strcpy(d->line2, line2_tmp);
+    strcpy(d->line3, line3_tmp);
 }
 
 // Initialize color strings
@@ -761,17 +702,6 @@ void status_log_stop_periodic_print(void) {
     pthread_join(g_status_log.thread, NULL);
     
     pthread_mutex_lock(&g_status_log.mutex);
-    
-    // Clear display if in realtime mode
-    if (status_log_is_realtime_internal()) {
-        status_log_clear_internal();
-        printf("\n");
-        status_log_clear_internal();
-        printf("\n");
-        status_log_clear_internal();
-        printf("\n");
-        fflush(stdout);
-    }
     
     // Free data
     if (g_status_log.data) {
