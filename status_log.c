@@ -207,6 +207,9 @@ void status_log_print(void) {
         return;
     }
     
+    // Update status data before printing
+    status_log_update();
+    
     // Copy line3 to local buffer before unlocking
     char line3_copy[256];
     strncpy(line3_copy, g_status_log.data->line3, sizeof(line3_copy) - 1);
