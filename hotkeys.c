@@ -114,17 +114,25 @@ static void handle_escape_sequence(void) {
 //
 // Frequency command mode
 //
-// 'F' enters frequency command mode where user types digits followed by Enter.
+// 'F' enters frequency command mode where user types digits (and optional dots)
+// followed by Enter.
 // Examples:
-//   F 14200000 Enter  → Set frequency to 14.200 MHz
-//   F ?               → Show current frequency
-//   F ESC             → Cancel
+//   F 14200000 Enter    → 14.200.000 Hz
+//   F 14.200.000 Enter  → 14.200.000 Hz
+//   F 14.2 Enter        → 14.200.000 Hz  (last group right-padded to 3 digits)
+//   F 14. Enter             → 14.000.000 Hz  (missing groups filled with 000)
+//   F 3.630 Enter           → 3.630.000 Hz
+//   F 3.63 Enter            → 3.630.000 Hz
+//   F 1.298.375.000 Enter   → 1298.375 MHz (IC-9700 23cm)
+//   F 1.298.375. Enter      → 1298.375 MHz
+//   F ?                     → Show current frequency
+//   F ESC                   → Cancel
 //
-// Backspace (DEL or BS) removes last digit.
-// Non-digit keys are silently ignored.
+// Backspace (DEL or BS) removes last character.
+// Non-digit, non-dot keys are silently ignored.
 //
 
-static char freq_buf[16] = {0};  // Frequency digit buffer
+static char freq_buf[20] = {0};  // Frequency input buffer (digits and dots)
 static int  freq_len     = 0;    // Current buffer length
 static bool freq_mode    = false; // Frequency command mode active?
 
@@ -136,6 +144,87 @@ static void freq_cmd_reset(void) {
 	freq_len  = 0;
 	freq_mode = false;
 	memset(freq_buf, 0, sizeof(freq_buf));
+}
+
+//
+// Expand a dot-formatted or plain frequency string to a raw Hz value.
+//
+// Rules for dot notation:
+//   Each dot separates a 3-digit group (MHz.kHz.Hz).
+//   The last typed group is right-padded to 3 digits with zeros.
+//   Missing trailing groups are filled with 000.
+//
+//   Examples:
+//     "14200000"   → 14200000
+//     "14.200.000" → 14200000
+//     "14."        → 14000000
+//     "14.2"       → 14200000
+//     "3.630"      → 3630000
+//     "3.63"       → 3630000
+//
+// Returns 0 on parse error.
+//
+
+static uint32_t freq_expand(const char *s) {
+	// No dots: plain integer
+	if (!strchr(s, '.'))
+		return (uint32_t)atol(s);
+
+	// Split on dots — max 4 fields (GHz.MHz.kHz.Hz for IC-9700 23cm)
+	char tmp[24];
+	strncpy(tmp, s, sizeof(tmp) - 1);
+	tmp[sizeof(tmp) - 1] = '\0';
+
+	char  *fields[5] = {0};
+	int     nfields   = 0;
+	char   *p         = tmp;
+	char   *tok;
+
+	while ((tok = strsep(&p, ".")) != NULL && nfields < 5)
+		fields[nfields++] = tok;
+
+	if (nfields < 2 || nfields > 4) return 0;
+
+	// Build result: first field as-is, remaining fields right-padded to 3 digits
+	char result[24] = {0};
+	int  rlen       = 0;
+
+	for (int i = 0; i < nfields; i++) {
+		char *f    = fields[i];
+		int   flen = (int)strlen(f);
+
+		if (i == 0) {
+			// Leading group: 1-3 digits
+			if (flen == 0 || flen > 3) return 0;
+			for (int j = 0; j < flen; j++) {
+				if (f[j] < '0' || f[j] > '9') return 0;
+				result[rlen++] = f[j];
+			}
+		} else {
+			// Subsequent groups: right-pad to 3 digits
+			if (flen > 3) return 0;
+			for (int j = 0; j < flen; j++) {
+				if (f[j] < '0' || f[j] > '9') return 0;
+				result[rlen++] = f[j];
+			}
+			for (int j = flen; j < 3; j++)
+				result[rlen++] = '0';
+		}
+	}
+
+	// Pad missing trailing groups:
+	// 4-field input (GHz.MHz.kHz.Hz): needs 3 groups after first
+	// 1-3 field input (MHz.kHz.Hz):   needs 2 groups after first
+	int min_groups = (nfields == 4) ? 3 : 2;
+	int missing    = min_groups - (nfields - 1);
+	for (int i = 0; i < missing; i++) {
+		result[rlen++] = '0';
+		result[rlen++] = '0';
+		result[rlen++] = '0';
+	}
+
+	result[rlen] = '\0';
+	return (uint32_t)atol(result);
 }
 
 //
@@ -154,11 +243,16 @@ static void freq_cmd_handle(char key) {
 	if (key == '\n' || key == '\r') {
 		printf("\n");
 		if (freq_len > 0) {
-			uint32_t freq = (uint32_t)atol(freq_buf);
-			if (freq > 0)
-				HOTKEY_CMD(civ_control_set_main_vfo_freq(freq), "can't set freq");
-			else
-				log_print("invalid frequency: %s", freq_buf);
+			if (!g_control_stream.common.connected ||
+			    g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+				// Not ready — discard silently
+			} else {
+				uint32_t freq = freq_expand(freq_buf);
+				if (freq > 0)
+					HOTKEY_CMD(civ_control_set_main_vfo_freq(freq), "can't set freq");
+				else
+					log_print("invalid frequency: %s", freq_buf);
+			}
 		}
 		freq_cmd_reset();
 		return;
@@ -167,17 +261,13 @@ static void freq_cmd_handle(char key) {
 	// '?' with empty buffer shows current frequency
 	if (key == '?' && freq_len == 0) {
 		printf("\n");
-		if (g_control_stream.common.connected && 
-		    !g_civ_control.waiting_freq && !g_civ_control.waiting_mode) {
+		if (g_control_stream.common.connected)
 			civ_control_print_freqmode();
-		} else {
-			log_print("press P to power on, X to power off, q to quit, ? for help");
-		}
 		freq_cmd_reset();
 		return;
 	}
 
-	// Backspace removes last digit (both DEL and BS)
+	// Backspace removes last character (both DEL and BS)
 	if ((key == 0x7F || key == 0x08) && freq_len > 0) {
 		freq_len--;
 		freq_buf[freq_len] = '\0';
@@ -187,11 +277,24 @@ static void freq_cmd_handle(char key) {
 		return;
 	}
 
-	// Accumulate digits
-	if (key >= '0' && key <= '9' && freq_len < (int)sizeof(freq_buf) - 1) {
-		freq_buf[freq_len++] = key;
-		putchar(key);
-		fflush(stdout);
+	// Accumulate digits and dots
+	if (freq_len < (int)sizeof(freq_buf) - 1) {
+		if (key >= '0' && key <= '9') {
+			freq_buf[freq_len++] = key;
+			putchar(key);
+			fflush(stdout);
+		} else if (key == '.') {
+			// Allow dot only if there's at least one digit already
+			// and no more than 2 dots (MHz.kHz.Hz = max 2 separators)
+			int ndots = 0;
+			for (int i = 0; i < freq_len; i++)
+				if (freq_buf[i] == '.') ndots++;
+			if (freq_len > 0 && ndots < 3) {
+				freq_buf[freq_len++] = key;
+				putchar(key);
+				fflush(stdout);
+			}
+		}
 	}
 
 	// All other keys silently ignored in frequency mode
@@ -265,8 +368,12 @@ static void mode_cmd_handle(char key) {
 		}
 		printf("\n");
 		fflush(stdout);
-		if (mode_len == 0) {
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (mode_len == 0) {
 			civ_control_print_freqmode();
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard set silently
 		} else {
 			const char *first_name;
 			int matches = mode_cmd_count_matches(&first_name);
@@ -437,14 +544,15 @@ void handle_hotkey(char key) {
 	// Not connected yet OR waiting for initial state: Limited commands
 	//
 
-	if (!g_control_stream.common.connected || 
-	    g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+	if (!g_control_stream.common.connected) {
 		switch (key) {
 		case 'P':  HOTKEY_CMD(civ_control_power_on(),  "can't send power-on");  return;
 		case 'X':  HOTKEY_CMD(civ_control_power_off(), "can't send power-off"); return;
 		case 'q':
 		case 'Q':  g_quit_requested = 1;                                        return;
 		case '?':  print_hotkey_help();                                         return;
+		case 'F':  freq_mode = true; printf("F "); fflush(stdout);              return;
+		case 'M':  mode_mode = true; printf("M "); fflush(stdout);              return;
 		default:
 			log_print("press P to power on, X to power off, q to quit, ? for help");
 			return;

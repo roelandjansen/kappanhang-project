@@ -395,13 +395,6 @@ static int find_band_idx(uint32_t freq) {
 	return 0;
 }
 
-// Check if frequency is within any valid band range
-static bool is_freq_in_range(uint32_t freq) {
-	for (int i = 0; i < civ_bands_count - 1; i++)
-		if (freq >= civ_bands[i].freq_from && freq <= civ_bands[i].freq_to)
-			return true;
-	return false;
-}
 
 //
 // Freq/mode/filter log — debounced to 200ms
@@ -829,10 +822,6 @@ int civ_control_toggle_nb(void) {
 
 int civ_control_set_main_vfo_freq(uint32_t freq) {
 	// Validate frequency is within a valid band range
-	if (!is_freq_in_range(freq)) {
-		log_print("frequency %u Hz is out of range for this radio", freq);
-		return -1;
-	}
 	uint8_t bcd[5];
 	encode_freq_data(freq, bcd);
 	log_debug("set_main_vfo_freq: setting freq to %u Hz, BCD: %02x %02x %02x %02x %02x",
@@ -859,22 +848,26 @@ int civ_control_set_main_vfo_freq(uint32_t freq) {
 		if (new_sub > 0)
 			civ_control_set_sub_vfo_freq((uint32_t)new_sub);
 	}
-	// NOTE: Callers (inc_freq, dec_freq, etc.) will do their own immediate print.
-	// Only print here if called directly (e.g., from F command hotkey).
-	// Check if freq actually changed from last print to avoid duplicate when called from inc/dec.
-	if (result == 0 && freq != g_last_printed_freq) {
-		do_print_freqmode(&g_civ_control);
-		g_freqmode_pending = false;
+	// Always confirm with a 0x03 query: the rig silently ignores 0x05 for
+	// out-of-range frequencies without sending a NAK, so the only way to
+	// discover a rejection is to read back what the rig actually tuned to.
+	// The 0x03 response handler calls do_print_freqmode, which also covers
+	// the normal (accepted) case — so we skip the optimistic print here.
+	if (result == 0 && g_control_stream.common.connected) {
+		uint8_t addr = civ_addr();
+		uint8_t q[]  = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
+		g_civ_control.waiting_freq = true;
+		// Force debouncer to print: clear last-printed freq so the 0x03
+		// response always triggers a log line (accepted or rejected).
+		g_last_printed_freq = 0;
+		init_cmd(&cmd_query_freq, "queryFreqConfirm", q, sizeof(q));
+		send_cmd(&cmd_query_freq);
 	}
 	return result;
 }
 
 int civ_control_set_sub_vfo_freq(uint32_t freq) {
 	// Validate frequency is within a valid band range
-	if (!is_freq_in_range(freq)) {
-		log_print("sub frequency %u Hz is out of range for this radio", freq);
-		return -1;
-	}
 	uint8_t bcd[5];
 	encode_freq_data(freq, bcd);
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x25, 0x01,
