@@ -50,6 +50,7 @@ bool     args_power_on = false;                 // Connect, power on, exit (--po
 bool     args_power_off = false;                // Connect, power off, exit (--power-off)
 bool     args_stereo = false;                   // Request stereo audio (--stereo, L=Main R=Sub)
 bool     args_rtaudio = false;                  // Use RtAudio backend (--rtaudio)
+bool     args_silent = false;                   // Start with audio monitor off (--silent)
 
 extern const char* get_about_str(void);
 
@@ -84,6 +85,7 @@ void print_usage(const char* program_name) {
 	printf("      --power-off             Connect, send power-off/standby command, then exit\n");
 	printf("      --stereo                Request stereo audio (L=Main, R=Sub; requires Dual Watch)\n");
 	printf("      --rtaudio               Use RtAudio backend (lower latency, fixes jitter)\n");
+	printf("      --silent                Start with audio monitor off (toggle with 'l')\n");
 	printf("\n");
 }
 
@@ -121,6 +123,7 @@ int parse_args(int argc, char** argv) {
 		{"power-off",            no_argument,       0,  2 },
 		{"stereo",               no_argument,       0,  3 },
 		{"rtaudio",              no_argument,       0,  4 },
+		{"silent",               no_argument,       0,  5 },
 		{0, 0, 0, 0}
 	};
 
@@ -256,6 +259,7 @@ int parse_args(int argc, char** argv) {
 		case  2 : args_power_off = true; break;  // --power-off
 		case  3 : args_stereo    = true; break;  // --stereo
 		case  4 : args_rtaudio   = true; break;  // --rtaudio
+		case  5 : args_silent    = true; break;  // --silent
 
 		case '?': return 1;  // getopt_long already printed error
 		default:

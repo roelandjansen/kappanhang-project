@@ -371,6 +371,19 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
     }
     s->initialized = true;
     log_print("audio stream initialized on device: %s", device_name);
+    // --silent: start with audio monitor off; user can toggle with 'l'
+    if (args_silent) {
+#ifdef USE_RTAUDIO
+        if (args_rtaudio) {
+            audio_rtaudio_toggle_playback(&g_rtaudio);
+        } else
+#endif
+        {
+            audio_pa_cleanup(s);
+            s->playback_enabled = false;
+        }
+        log_print("audio monitor off (--silent)");
+    }
     return 0;
 }
 static void audio_stream_deinit_internal(audio_stream_t* s) {
