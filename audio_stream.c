@@ -262,8 +262,11 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
                     log_print("audio RX gap: expected #%u got #%u (gap %u-%u, %u pkts) - requesting retransmit",
                              expected, seq, gap_start, gap_end, gap_size);
                     
-                    seq_num_range_t range = {gap_start, gap_end};
-                    stream_common_request_retransmit(&s->common, range);
+                    // Check stream is still connected before requesting retransmit
+                    if (s->common.connected) {
+                        seq_num_range_t range = {gap_start, gap_end};
+                        stream_common_request_retransmit(&s->common, range);
+                    }
                     retransmit_count_this_sec++;
                 } else if (retransmit_count_this_sec >= 10) {
                     rate_limit_hit_count++;
