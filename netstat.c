@@ -12,6 +12,7 @@
 // Features:
 // - Real-time bandwidth calculation (bytes per second)
 // - Cumulative byte counters (upload/download)
+// - Sliding window tracking (15 minutes) for hourly rate estimation
 // - Packet loss tracking
 // - Retransmit tracking
 // - Human-readable formatting (B, KB, MB, GB)
@@ -19,6 +20,18 @@
 // Updated by network code (stream_common, pkt0, etc.) on every packet TX/RX.
 // Read by status_log for display.
 //
+
+#define SLIDING_WINDOW_SECONDS 900  // 15 minutes
+
+//
+// Sliding window sample
+//
+
+typedef struct {
+	time_t   timestamp;
+	uint64_t bytes_up;
+	uint64_t bytes_down;
+} window_sample_t;
 
 //
 // Network statistics structure
@@ -36,6 +49,10 @@ typedef struct {
 	uint32_t        lost_packets;       // Lost packet count
 	uint32_t        retransmit_packets; // Retransmit count
 	time_t          last_reset;         // Time of last reset (for BPS calculation)
+
+	// Sliding window for hourly rate estimation
+	window_sample_t window_start;       // Sample at window start
+	time_t          window_updated;     // Last window update time
 } netstat_t;
 
 //
@@ -53,7 +70,9 @@ static netstat_t g_netstat = {
 	.total_packets = 0,
 	.lost_packets = 0,
 	.retransmit_packets = 0,
-	.last_reset = 0
+	.last_reset = 0,
+	.window_start = {0, 0, 0},
+	.window_updated = 0
 };
 
 //
@@ -72,6 +91,10 @@ void netstat_reset(void) {
 	g_netstat.lost_packets = 0;
 	g_netstat.retransmit_packets = 0;
 	g_netstat.last_reset = time(NULL);
+	g_netstat.window_start.timestamp = 0;
+	g_netstat.window_start.bytes_up = 0;
+	g_netstat.window_start.bytes_down = 0;
+	g_netstat.window_updated = 0;
 	pthread_mutex_unlock(&g_netstat.mutex);
 }
 
@@ -79,6 +102,7 @@ void netstat_reset(void) {
 // Get current statistics
 //
 // Calculates bytes-per-second rates based on delta since last call.
+// Updates sliding window for hourly rate estimation.
 // Called periodically by status_log for display updates.
 //
 
@@ -86,8 +110,32 @@ void netstat_get(uint64_t* up_bps, uint64_t* down_bps,
                  uint32_t* total, uint32_t* lost, uint32_t* retransmits) {
 	pthread_mutex_lock(&g_netstat.mutex);
 
-	// Calculate bytes per second (simple delta since last call)
 	time_t now = time(NULL);
+
+	// Update sliding window if needed
+	if (g_netstat.window_start.timestamp == 0) {
+		// Initialize window
+		g_netstat.window_start.timestamp = now;
+		g_netstat.window_start.bytes_up = g_netstat.bytes_up;
+		g_netstat.window_start.bytes_down = g_netstat.bytes_down;
+		g_netstat.window_updated = now;
+	} else {
+		// Check if window needs rotation
+		time_t window_age = now - g_netstat.window_start.timestamp;
+		if (window_age > SLIDING_WINDOW_SECONDS) {
+			// Rotate window - move start forward
+			g_netstat.window_start.timestamp = now - SLIDING_WINDOW_SECONDS;
+			// Estimate bytes at new window start (linear interpolation)
+			double progress = (double)SLIDING_WINDOW_SECONDS / (double)window_age;
+			uint64_t delta_up = g_netstat.bytes_up - g_netstat.window_start.bytes_up;
+			uint64_t delta_down = g_netstat.bytes_down - g_netstat.window_start.bytes_down;
+			g_netstat.window_start.bytes_up = g_netstat.bytes_up - (uint64_t)(delta_up * progress);
+			g_netstat.window_start.bytes_down = g_netstat.bytes_down - (uint64_t)(delta_down * progress);
+		}
+		g_netstat.window_updated = now;
+	}
+
+	// Calculate bytes per second (simple delta since last measurement)
 	time_t elapsed = now - g_netstat.last_reset;
 
 	if (elapsed > 0) {
@@ -104,6 +152,38 @@ void netstat_get(uint64_t* up_bps, uint64_t* down_bps,
 	*total = g_netstat.total_packets;
 	*lost = g_netstat.lost_packets;
 	*retransmits = g_netstat.retransmit_packets;
+
+	pthread_mutex_unlock(&g_netstat.mutex);
+}
+
+//
+// Get hourly rate estimates
+//
+// Extrapolates current bandwidth over a 1-hour period based on
+// the 15-minute sliding window.
+//
+// Returns estimated bytes per hour for upload and download.
+//
+
+void netstat_get_hourly_estimate(uint64_t* up_per_hour, uint64_t* down_per_hour) {
+	pthread_mutex_lock(&g_netstat.mutex);
+
+	*up_per_hour = 0;
+	*down_per_hour = 0;
+
+	if (g_netstat.window_start.timestamp > 0) {
+		time_t now = time(NULL);
+		time_t window_duration = now - g_netstat.window_start.timestamp;
+
+		if (window_duration > 0) {
+			uint64_t window_up = g_netstat.bytes_up - g_netstat.window_start.bytes_up;
+			uint64_t window_down = g_netstat.bytes_down - g_netstat.window_start.bytes_down;
+
+			// Extrapolate to 1 hour (3600 seconds)
+			*up_per_hour = (window_up * 3600) / window_duration;
+			*down_per_hour = (window_down * 3600) / window_duration;
+		}
+	}
 
 	pthread_mutex_unlock(&g_netstat.mutex);
 }

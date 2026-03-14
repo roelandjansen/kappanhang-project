@@ -389,10 +389,14 @@ int stream_common_request_retransmit(stream_common_t* sc, seq_num_range_t range)
     if (diff == 0) {
         log_debug("%s: requesting pkt #%u retransmit", sc->name, range.start);
         netstat_add_retransmit();
+        netstat_add_lost_packet();
         return stream_common_send_retransmit_request(sc, range.start);
     } else {
         log_debug("%s: requesting pkt #%u-#%u retransmit", sc->name, range.start, range.end);
-        for (uint16_t i = 0; i <= diff; i++) netstat_add_retransmit();
+        for (uint16_t i = 0; i <= diff; i++) {
+            netstat_add_retransmit();
+            netstat_add_lost_packet();
+        }
         return stream_common_send_retransmit_request_for_ranges(sc, &range, 1);
     }
 }

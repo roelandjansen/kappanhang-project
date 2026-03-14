@@ -2,6 +2,7 @@
 #include "civ_control.h"
 #include "pkt0.h"
 #include "control_stream.h"
+#include "stream_common.h"
 #include "log.h"
 #include "pkt7.h"
 #include "status_log.h"
@@ -206,9 +207,61 @@ static int audio_stream_send_part2(audio_stream_t* s, const uint8_t* pcm_data, s
 }
 static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* data, size_t len) {
     if (len < 24) return 0;
+    
+    // Extract sequence number
+    uint16_t seq = (data[18] << 8) | data[19];
+    
     pthread_mutex_lock(&s->mutex);
     s->timeout_at = time(NULL) + (AUDIO_TIMEOUT_DURATION_MS / 1000);
+    
+    // Gap detection and retransmit request (rate limited)
+    static time_t last_retransmit_sec = 0;
+    static int retransmit_count_this_sec = 0;
+    static int rate_limit_hit_count = 0;
+    
+    if (s->received_audio) {
+        uint16_t expected = s->last_received_seq + 1;
+        if (seq != expected) {
+            // Gap detected
+            uint16_t gap_start = expected;
+            uint16_t gap_end = seq - 1;
+            
+            // Handle wraparound
+            uint16_t gap_size;
+            if (gap_end >= gap_start) {
+                gap_size = gap_end - gap_start + 1;
+            } else {
+                gap_size = (0xFFFF - gap_start) + gap_end + 2;
+            }
+            
+            // Rate limiting: max 10 retransmit requests per second
+            time_t now = time(NULL);
+            if (now != last_retransmit_sec) {
+                if (rate_limit_hit_count > 0) {
+                    log_warn("retransmit rate limit was hit %d times in previous second",
+                             rate_limit_hit_count);
+                }
+                last_retransmit_sec = now;
+                retransmit_count_this_sec = 0;
+                rate_limit_hit_count = 0;
+            }
+            
+            // Only request retransmit for reasonable gaps and within rate limit
+            if (gap_size <= 100 && retransmit_count_this_sec < 10) {
+                log_debug("audio gap detected: expected #%u got #%u (gap %u-%u, %u packets)",
+                          expected, seq, gap_start, gap_end, gap_size);
+                
+                seq_num_range_t range = {gap_start, gap_end};
+                stream_common_request_retransmit(&s->common, range);
+                retransmit_count_this_sec++;
+            } else if (retransmit_count_this_sec >= 10) {
+                rate_limit_hit_count++;
+            }
+        }
+    }
+    
     s->received_audio = true;
+    s->last_received_seq = seq;
     pthread_mutex_unlock(&s->mutex);
     
     // DEBUG: Log audio packet details to understand DW behavior

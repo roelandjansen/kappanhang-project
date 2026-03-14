@@ -261,21 +261,15 @@ static void pad_right(char* dst, const char* src, int length) {
 	dst[length] = '\0';
 }
 
-// Get current timestamp string
 // Format uptime
 static void format_uptime(char* buf, size_t size, time_t start_time) {
     time_t uptime = time(NULL) - start_time;
-    int hours = uptime / 3600;
+    int days = uptime / 86400;
+    int hours = (uptime % 86400) / 3600;
     int minutes = (uptime % 3600) / 60;
     int seconds = uptime % 60;
     
-    if (hours > 0) {
-        snprintf(buf, size, "%dh%dm", hours, minutes);
-    } else if (minutes > 0) {
-        snprintf(buf, size, "%dm%ds", minutes, seconds);
-    } else {
-        snprintf(buf, size, "%ds", seconds);
-    }
+    snprintf(buf, size, "%02d:%02d:%02d:%02d", days, hours, minutes, seconds);
 }
 
 // Update audio state string
@@ -599,10 +593,13 @@ static void status_log_update(void) {
         strcat(line2_tmp, d->swr);
     }
     
-    // Build line 3: uptime + rtt + network stats
+    // Build line 3: uptime + rtt + network stats + hourly estimates
     uint64_t up_bps, down_bps;
     uint32_t total, lost, retransmits;
     netstat_get(&up_bps, &down_bps, &total, &lost, &retransmits);
+    
+    uint64_t up_per_hour, down_per_hour;
+    netstat_get_hourly_estimate(&up_per_hour, &down_per_hour);
     
     char uptime_str[32];
     format_uptime(uptime_str, sizeof(uptime_str), d->start_time);
@@ -610,7 +607,7 @@ static void status_log_update(void) {
     char uptime_padded[16], rtt_padded[16];
     char up_padded[16], down_padded[16];
     
-    pad_left(uptime_padded, uptime_str, 6);
+    pad_left(uptime_padded, uptime_str, 11);
     pad_left(rtt_padded, d->rtt_str, 5);
     pad_left(up_padded, netstat_format_byte_count(up_bps), 8);
     pad_left(down_padded, netstat_format_byte_count(down_bps), 8);
@@ -632,16 +629,24 @@ static void status_log_update(void) {
         snprintf(lost_str, sizeof(lost_str), "%s / %s", lost_padded, total_padded);
     }
     
-    char retx_str[32] = "0";
+    char retx_str[32];
     if (retransmits > 0) {
-        snprintf(retx_str, sizeof(retx_str), "%s %u %s",
+        snprintf(retx_str, sizeof(retx_str), "%s%3u%s",
                  COLOR_WHITE_ON_YELLOW, retransmits, COLOR_RESET);
+    } else {
+        snprintf(retx_str, sizeof(retx_str), "%3u", retransmits);
     }
+    
+    // Format hourly estimates
+    char up_hour_padded[16], down_hour_padded[16];
+    pad_left(up_hour_padded, netstat_format_byte_count(up_per_hour), 8);
+    pad_left(down_hour_padded, netstat_format_byte_count(down_per_hour), 8);
     
     char line3_tmp[256];
     snprintf(line3_tmp, sizeof(line3_tmp),
-             "up %s rtt %sms up %s/s down %s/s retx %s lost %s",
-             uptime_padded, rtt_padded, up_padded, down_padded, retx_str, lost_str);
+             "up %s rtt %sms up %s/s down %s/s retx %s lost %s  ~%s/h ~%s/h",
+             uptime_padded, rtt_padded, up_padded, down_padded, retx_str, lost_str,
+             up_hour_padded, down_hour_padded);
     
     // Always use simplified format for log output
     strcpy(d->line1, line1_tmp);

@@ -10,6 +10,8 @@
 void netstat_reset(void);                                       // Reset all statistics
 void netstat_get(uint64_t* up_bps, uint64_t* down_bps,          // Get current stats
                  uint32_t* total, uint32_t* lost, uint32_t* retransmits);
+void netstat_get_hourly_estimate(uint64_t* up_per_hour,         // Get hourly rate estimate
+                                  uint64_t* down_per_hour);
 
 //
 // Update functions (called by network code)
