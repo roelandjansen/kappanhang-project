@@ -9,7 +9,7 @@
 
 void netstat_reset(void);                                       // Reset all statistics
 void netstat_get(uint64_t* up_bps, uint64_t* down_bps,          // Get current stats
-                 uint32_t* lost, uint32_t* retransmits);
+                 uint32_t* total, uint32_t* lost, uint32_t* retransmits);
 
 //
 // Update functions (called by network code)
@@ -17,6 +17,7 @@ void netstat_get(uint64_t* up_bps, uint64_t* down_bps,          // Get current s
 
 void netstat_add_tx_bytes(uint64_t bytes);                      // Add transmitted bytes
 void netstat_add_rx_bytes(uint64_t bytes);                      // Add received bytes
+void netstat_add_rx_packet(void);                               // Increment received packet count
 void netstat_add_lost_packet(void);                             // Increment lost packet count
 void netstat_add_retransmit(void);                              // Increment retransmit count
 

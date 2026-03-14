@@ -601,8 +601,8 @@ static void status_log_update(void) {
     
     // Build line 3: uptime + rtt + network stats
     uint64_t up_bps, down_bps;
-    uint32_t lost, retransmits;
-    netstat_get(&up_bps, &down_bps, &lost, &retransmits);
+    uint32_t total, lost, retransmits;
+    netstat_get(&up_bps, &down_bps, &total, &lost, &retransmits);
     
     char uptime_str[32];
     format_uptime(uptime_str, sizeof(uptime_str), d->start_time);
@@ -611,14 +611,25 @@ static void status_log_update(void) {
     char up_padded[16], down_padded[16];
     
     pad_left(uptime_padded, uptime_str, 6);
-    pad_left(rtt_padded, d->rtt_str, 3);
+    pad_left(rtt_padded, d->rtt_str, 5);
     pad_left(up_padded, netstat_format_byte_count(up_bps), 8);
     pad_left(down_padded, netstat_format_byte_count(down_bps), 8);
     
-    char lost_str[32] = "0";
+    // Format lost/total with right-aligned fixed-width fields
+    char lost_num[16], total_num[16];
+    snprintf(lost_num, sizeof(lost_num), "%u", lost);
+    snprintf(total_num, sizeof(total_num), "%u", total);
+    
+    char lost_padded[16], total_padded[16];
+    pad_left(lost_padded, lost_num, 7);
+    pad_left(total_padded, total_num, 7);
+    
+    char lost_str[64];
     if (lost > 0) {
-        snprintf(lost_str, sizeof(lost_str), "%s %u %s",
-                 COLOR_WHITE_ON_RED, lost, COLOR_RESET);
+        snprintf(lost_str, sizeof(lost_str), "%s%s%s / %s",
+                 COLOR_WHITE_ON_RED, lost_padded, COLOR_RESET, total_padded);
+    } else {
+        snprintf(lost_str, sizeof(lost_str), "%s / %s", lost_padded, total_padded);
     }
     
     char retx_str[32] = "0";
@@ -629,7 +640,7 @@ static void status_log_update(void) {
     
     char line3_tmp[256];
     snprintf(line3_tmp, sizeof(line3_tmp),
-             "up %s rtt %sms up %s/s down %s/s retx %s/1m lost %s/1m",
+             "up %s rtt %sms up %s/s down %s/s retx %s lost %s",
              uptime_padded, rtt_padded, up_padded, down_padded, retx_str, lost_str);
     
     // Always use simplified format for log output

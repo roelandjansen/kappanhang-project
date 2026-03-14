@@ -1,5 +1,6 @@
 #include "seqbuf.h"
 #include "log.h"
+#include "netstat.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -321,6 +322,20 @@ static bool seq_buf_check_lock_timeout(seq_buf_t* buf, uint32_t* retry_in_ms) {
 	if (buf->requested_retransmit) {
 		buf->ignore_missing_pkts_until_seq = buf->last_requested_retransmit_range.end;
 		buf->ignore_missing_pkts_until_enabled = true;
+
+		// Count lost packets
+		seq_num_t start = buf->last_requested_retransmit_range.start;
+		seq_num_t end = buf->last_requested_retransmit_range.end;
+		uint32_t lost_count;
+		if (start <= end) {
+			lost_count = end - start + 1;
+		} else {
+			// Wraparound
+			lost_count = (buf->max_seq_num - start) + end + 2;
+		}
+		for (uint32_t i = 0; i < lost_count; i++) {
+			netstat_add_lost_packet();
+		}
 	}
 
 	return true;  // Unlocked

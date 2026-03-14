@@ -32,6 +32,7 @@ typedef struct {
 	uint64_t        last_down;          // Bytes at last BPS calculation
 	uint64_t        up_bps;             // Upload rate (bytes per second)
 	uint64_t        down_bps;           // Download rate (bytes per second)
+	uint32_t        total_packets;      // Total packets received
 	uint32_t        lost_packets;       // Lost packet count
 	uint32_t        retransmit_packets; // Retransmit count
 	time_t          last_reset;         // Time of last reset (for BPS calculation)
@@ -49,6 +50,7 @@ static netstat_t g_netstat = {
 	.last_down = 0,
 	.up_bps = 0,
 	.down_bps = 0,
+	.total_packets = 0,
 	.lost_packets = 0,
 	.retransmit_packets = 0,
 	.last_reset = 0
@@ -66,6 +68,7 @@ void netstat_reset(void) {
 	g_netstat.last_down = 0;
 	g_netstat.up_bps = 0;
 	g_netstat.down_bps = 0;
+	g_netstat.total_packets = 0;
 	g_netstat.lost_packets = 0;
 	g_netstat.retransmit_packets = 0;
 	g_netstat.last_reset = time(NULL);
@@ -80,7 +83,7 @@ void netstat_reset(void) {
 //
 
 void netstat_get(uint64_t* up_bps, uint64_t* down_bps,
-                 uint32_t* lost, uint32_t* retransmits) {
+                 uint32_t* total, uint32_t* lost, uint32_t* retransmits) {
 	pthread_mutex_lock(&g_netstat.mutex);
 
 	// Calculate bytes per second (simple delta since last call)
@@ -98,6 +101,7 @@ void netstat_get(uint64_t* up_bps, uint64_t* down_bps,
 	// Return current values
 	*up_bps = g_netstat.up_bps;
 	*down_bps = g_netstat.down_bps;
+	*total = g_netstat.total_packets;
 	*lost = g_netstat.lost_packets;
 	*retransmits = g_netstat.retransmit_packets;
 
@@ -153,6 +157,16 @@ void netstat_add_tx_bytes(uint64_t bytes) {
 void netstat_add_rx_bytes(uint64_t bytes) {
 	pthread_mutex_lock(&g_netstat.mutex);
 	g_netstat.bytes_down += bytes;
+	pthread_mutex_unlock(&g_netstat.mutex);
+}
+
+//
+// Add received packet to total counter
+//
+
+void netstat_add_rx_packet(void) {
+	pthread_mutex_lock(&g_netstat.mutex);
+	g_netstat.total_packets++;
 	pthread_mutex_unlock(&g_netstat.mutex);
 }
 

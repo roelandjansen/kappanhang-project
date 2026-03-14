@@ -207,30 +207,28 @@ int pkt7_handle(pkt7_t* pkt, stream_common_t* sc, const uint8_t* data, size_t le
 		pkt7_send_reply(pkt, sc, &data[17], got_seq);
 	} else {
 		// Reply to our request - update latency/timeout
+		pthread_mutex_lock(&pkt->mutex);
+
+		// Reset timeout (if enabled)
+		if (pkt->thread_running && pkt->check_ping_timeout)
+			pkt->timeout_at = time(NULL) + (PKT7_TIMEOUT_DURATION_MS / 1000);
+
+		// Calculate RTT latency (only if we're sending pings)
 		if (pkt->thread_running) {
-			pthread_mutex_lock(&pkt->mutex);
+			struct timespec now;
+			clock_gettime(CLOCK_REALTIME, &now);
+			uint32_t rtt_ms = timespec_diff_ms(&pkt->last_send_at, &now);
 
-			// Reset timeout (if enabled)
-			if (pkt->check_ping_timeout)
-				pkt->timeout_at = time(NULL) + (PKT7_TIMEOUT_DURATION_MS / 1000);
+			// Running average: latency = (latency + new_rtt) / 2
+			pkt->latency_ms = (pkt->latency_ms == 0) ? rtt_ms
+			                                          : (pkt->latency_ms + rtt_ms) / 2;
 
-			// Calculate RTT latency (control stream only)
-			if (strcmp(sc->name, "control") == 0) {
-				struct timespec now;
-				clock_gettime(CLOCK_REALTIME, &now);
-				uint32_t rtt_ms = timespec_diff_ms(&pkt->last_send_at, &now);
-
-				// Running average: latency = (latency + new_rtt) / 2
-				pkt->latency_ms = (pkt->latency_ms == 0) ? rtt_ms
-				                                          : (pkt->latency_ms + rtt_ms) / 2;
-
-				// Update global and status log
-				g_control_stream_latency_ms = pkt->latency_ms;
-				status_log_report_rtt_latency(pkt->latency_ms);
-			}
-
-			pthread_mutex_unlock(&pkt->mutex);
+			// Update global and status log
+			g_control_stream_latency_ms = pkt->latency_ms;
+			status_log_report_rtt_latency(pkt->latency_ms);
 		}
+
+		pthread_mutex_unlock(&pkt->mutex);
 	}
 
 	return 0;

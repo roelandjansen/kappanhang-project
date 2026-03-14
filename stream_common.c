@@ -170,6 +170,7 @@ static int stream_common_read_packet(stream_common_t* sc, uint8_t* buf,
 
 	*out_len = (size_t)n;
 	netstat_add_rx_bytes(n);
+	netstat_add_rx_packet();
 	return 1;
 }
 
