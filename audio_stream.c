@@ -218,50 +218,77 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
     static time_t last_retransmit_sec = 0;
     static int retransmit_count_this_sec = 0;
     static int rate_limit_hit_count = 0;
+    static bool gap_detection_active = false;
     
     if (s->received_audio) {
         uint16_t expected = s->last_received_seq + 1;
         if (seq != expected) {
-            // Gap detected
-            uint16_t gap_start = expected;
-            uint16_t gap_end = seq - 1;
+            // Gap detected - but check for backward sequence (out of order delivery)
+            // If seq < expected and the difference is small, it's likely out-of-order, not wraparound
+            int16_t diff = (int16_t)(seq - expected);
             
-            // Handle wraparound
-            uint16_t gap_size;
-            if (gap_end >= gap_start) {
-                gap_size = gap_end - gap_start + 1;
+            if (diff < 0 && diff > -100) {
+                // Out of order packet - ignore gap (packet arrived late)
+                log_debug("audio RX out-of-order: expected #%u got #%u (arrived late, ignoring)", expected, seq);
+                // Don't update last_received_seq - keep the highest sequence we've seen
             } else {
-                gap_size = (0xFFFF - gap_start) + gap_end + 2;
-            }
-            
-            // Rate limiting: max 10 retransmit requests per second
-            time_t now = time(NULL);
-            if (now != last_retransmit_sec) {
-                if (rate_limit_hit_count > 0) {
-                    log_warn("retransmit rate limit was hit %d times in previous second",
-                             rate_limit_hit_count);
-                }
-                last_retransmit_sec = now;
-                retransmit_count_this_sec = 0;
-                rate_limit_hit_count = 0;
-            }
-            
-            // Only request retransmit for reasonable gaps and within rate limit
-            if (gap_size <= 100 && retransmit_count_this_sec < 10) {
-                log_debug("audio gap detected: expected #%u got #%u (gap %u-%u, %u packets)",
-                          expected, seq, gap_start, gap_end, gap_size);
+                // Real gap - calculate size
+                uint16_t gap_start = expected;
+                uint16_t gap_end = seq - 1;
                 
-                seq_num_range_t range = {gap_start, gap_end};
-                stream_common_request_retransmit(&s->common, range);
-                retransmit_count_this_sec++;
-            } else if (retransmit_count_this_sec >= 10) {
-                rate_limit_hit_count++;
+                uint16_t gap_size;
+                if (seq > expected) {
+                    // Normal case - no wraparound
+                    gap_size = seq - expected;
+                } else {
+                    // Wraparound case - expected is near 65535, seq wrapped to low numbers
+                    gap_size = (0xFFFF - expected + 1) + seq;
+                }
+                
+                // Rate limiting: max 10 retransmit requests per second
+                time_t now = time(NULL);
+                if (now != last_retransmit_sec) {
+                    if (rate_limit_hit_count > 0) {
+                        log_print("retransmit rate limit was hit %d times in previous second",
+                                 rate_limit_hit_count);
+                    }
+                    last_retransmit_sec = now;
+                    retransmit_count_this_sec = 0;
+                    rate_limit_hit_count = 0;
+                }
+                
+                // Only request retransmit for reasonable gaps and within rate limit
+                if (gap_size <= 100 && retransmit_count_this_sec < 10) {
+                    log_print("audio RX gap: expected #%u got #%u (gap %u-%u, %u pkts) - requesting retransmit",
+                             expected, seq, gap_start, gap_end, gap_size);
+                    
+                    seq_num_range_t range = {gap_start, gap_end};
+                    stream_common_request_retransmit(&s->common, range);
+                    retransmit_count_this_sec++;
+                } else if (retransmit_count_this_sec >= 10) {
+                    rate_limit_hit_count++;
+                } else if (gap_size > 100) {
+                    log_print("audio RX gap too large to retransmit: expected #%u got #%u (%u pkts)",
+                             expected, seq, gap_size);
+                }
+                
+                // Update to highest sequence seen (forward progress)
+                s->last_received_seq = seq;
             }
+        } else {
+            // No gap - perfect sequence
+            s->last_received_seq = seq;
         }
+    } else {
+        // First audio packet received
+        if (!gap_detection_active) {
+            log_print("audio RX gap detection active - starting at seq #%u", seq);
+            gap_detection_active = true;
+        }
+        s->last_received_seq = seq;
     }
     
     s->received_audio = true;
-    s->last_received_seq = seq;
     pthread_mutex_unlock(&s->mutex);
     
     // DEBUG: Log audio packet details to understand DW behavior
@@ -321,11 +348,27 @@ static void* audio_stream_loop(void* arg) {
                 log_print("press P to power on, q to quit");
                 // Don't break — keep session alive so P can wake the rig
             } else {
-                // Audio was flowing but has now stopped — rig probably went to standby.
-                g_civ_control.standby_wait = true;
-                g_civ_control.radio_address = 0;  // reset so auto-detect fires on wake
-                log_print("radio available but not powered on");
-                log_print("press P to power on, q to quit");
+                // Audio was flowing but has now stopped.
+                // This could be:
+                // 1. Radio actually powered off
+                // 2. Auth timeout caused control stream issues
+                // 3. Network problem causing sustained packet loss
+                
+                // Check if we recently had auth timeout (within last 60 seconds)
+                extern time_t g_last_auth_timeout;  // Set by control_stream.c
+                time_t now = time(NULL);
+                bool recent_auth_timeout = (g_last_auth_timeout > 0 && 
+                                           (now - g_last_auth_timeout) < 60);
+                
+                if (recent_auth_timeout) {
+                    log_print("audio stream stopped (likely due to auth timeout / network issue)");
+                    log_print("kappanhang will automatically retry connection");
+                } else {
+                    g_civ_control.standby_wait = true;
+                    g_civ_control.radio_address = 0;  // reset so auto-detect fires on wake
+                    log_print("radio available but not powered on");
+                    log_print("press P to power on, q to quit");
+                }
                 // timeout_at already cleared above — loop continues normally
             }
         } else {

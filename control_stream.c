@@ -16,6 +16,12 @@
 
 extern void report_error(const char* error_msg, bool need_wait);
 
+//
+// Global timestamp for last auth timeout (for audio_stream to check)
+//
+
+time_t g_last_auth_timeout = 0;
+
 #define TX_SEQ_BUF_LENGTH_MS 100
 
 //
@@ -389,6 +395,7 @@ static void* control_stream_loop(void* arg) {
 
 		if (s->reauth_timeout != 0 && now >= s->reauth_timeout) {
 			log_error("auth timeout, audio/serial stream may stop");
+			g_last_auth_timeout = now;  // Record for audio_stream to check
 			s->reauth_timeout = 0;
 		}
 

@@ -82,10 +82,10 @@ typedef struct {
 // Global signal and error state (accessed from signal handler and threads)
 //
 
-static volatile sig_atomic_t got_signal    = 0;  // SIGINT/SIGTERM received?
-static volatile sig_atomic_t got_error     = 0;  // Error reported?
-static volatile sig_atomic_t require_wait  = 0;  // Wait before retry?
-volatile sig_atomic_t        g_quit_requested = 0;  // Quit requested (hotkey or signal)?
+static volatile sig_atomic_t got_signal    	= 0;  // SIGINT/SIGTERM received?
+static volatile sig_atomic_t got_error     	= 0;  // Error reported?
+static volatile sig_atomic_t require_wait  	= 0;  // Wait before retry?
+volatile sig_atomic_t        g_quit_requested 	= 0;  // Quit requested (hotkey or signal)?
 
 static pthread_mutex_t error_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  error_cond  = PTHREAD_COND_INITIALIZER;
@@ -112,8 +112,10 @@ static void do_cleanup(void);
 //
 
 const char* get_about_str(void) {
-	return "kappanhang (C version) by Norbert Varga HA2NON and Akos Marton ES1AKOS https://github.com/nonoo/kappanhang\n"
-	       "Converted to C by uncle Claude (Anthropic) and Roeland";
+	return "kappanhang in C - ICOM RS-BA1 remote control client\n"
+	       "Based on kappanhang (go version) by Norbert Varga HA2NON and Akos Marton ES1AKOS https://github.com/nonoo/kappanhang\n"
+	       "The ideas, analyzing ICOM protocols: Elliott H. Liggett, W6EL and Phil E. Taylor, M0VSE.\n"
+	       "Converted to C by uncle Claude (Anthropic) and Roeland Jansen, PA3MET";
 }
 
 //
@@ -128,6 +130,7 @@ static void signal_handler(int signum) {
 	(void)signum;
 	got_signal        = 1;
 	g_quit_requested  = 1;
+
 	// Do NOT call pthread_cond_signal here — it is not async-signal-safe
 	// and can deadlock if the signal arrives while error_mutex is held.
 	// The main loop wakes on its 1s timedwait timeout instead.
@@ -252,11 +255,14 @@ int main(int argc, char* argv[]) {
 
 	log_init();
 
+	// Print about string (always, bypasses -q flag)
+	fprintf(stderr, "%s\n\n", get_about_str());
+
 	struct sigaction sa;
 	memset(&sa, 0, sizeof(sa));
 	sa.sa_handler = signal_handler;
 	sigemptyset(&sa.sa_mask);
-	sa.sa_flags = 0;  // No SA_RESTART — let blocking calls get EINTR
+	sa.sa_flags = 0;  			// No SA_RESTART — let blocking calls get EINTR
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT,  &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);

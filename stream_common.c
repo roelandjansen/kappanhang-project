@@ -69,7 +69,7 @@
 //
 
 #define EXPECT_TIMEOUT_MS                   1000  // Timeout for expect calls
-#define MAX_RETRANSMIT_REQUEST_PACKET_COUNT 10    // Max ranges per retransmit request
+#define MAX_RETRANSMIT_REQUEST_PACKET_COUNT 100   // Max packets per retransmit request
 #define READ_QUEUE_SIZE                     64    // Packet queue size
 #define SOCK_READ_TIMEOUT_MS                200   // recv() timeout (allows close checks)
 
