@@ -147,13 +147,17 @@ static void audio_queue_play(audio_stream_t* s, const uint8_t* data, size_t len)
 
 	// PulseAudio path
 	pthread_mutex_lock(&s->pa_mutex);
+	int write_error = 0;
 	if (s->playback_stream) {
 		int error;
 		// Radio sends proper stereo data - no duplication needed
 		if (pa_simple_write(s->playback_stream, data, len, &error) < 0)
-			log_error("PulseAudio write failed: %s", pa_strerror(error));
+			write_error = error;
 	}
 	pthread_mutex_unlock(&s->pa_mutex);
+
+	if (write_error)
+		log_error("PulseAudio write failed: %s", pa_strerror(write_error));
 }
 static int audio_stream_send_part1(audio_stream_t* s, const uint8_t* pcm_data, size_t len) {
     if (len != AUDIO_PART1_PCM_SIZE) return -1;
