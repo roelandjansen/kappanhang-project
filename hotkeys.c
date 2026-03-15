@@ -694,9 +694,9 @@ static void vfo_cmd_handle(char key) {
 		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
 			// Waiting for initial state — discard silently
 		} else {
-			// For now, VA and VM both call set_vfo(VFO_A)
+			// For now, VA and VM both call set_vfo(0) = VFO A
 			// Future: check radio model and use main/sub vs A/B accordingly
-			if (civ_control_set_vfo(CIV_VFO_A) != 0)
+			if (civ_control_set_vfo(0) != 0)
 				log_error("can't set VFO A");
 		}
 		vfo_cmd_reset();
@@ -712,9 +712,9 @@ static void vfo_cmd_handle(char key) {
 		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
 			// Waiting for initial state — discard silently
 		} else {
-			// For now, VB and VS both call set_vfo(VFO_B)
+			// For now, VB and VS both call set_vfo(1) = VFO B
 			// Future: check radio model and use main/sub vs A/B accordingly
-			if (civ_control_set_vfo(CIV_VFO_B) != 0)
+			if (civ_control_set_vfo(1) != 0)
 				log_error("can't set VFO B");
 		}
 		vfo_cmd_reset();
