@@ -127,6 +127,7 @@ static int           g_reply_queue_len  = 0;  // Current queue length
 static int      g_last_printed_mode_idx = -1;    // Last logged mode
 static int      g_last_printed_filter_idx = -1;  // Last logged filter
 static int      g_last_printed_data_mode = -1;   // Last logged data mode
+static int      g_last_printed_ts_value = -1;    // Last logged tuning step
 
 //
 // Tuning step tracking (debounced)
@@ -424,6 +425,33 @@ static int find_band_idx(uint32_t freq) {
 
 
 //
+// Format tuning step for display
+//
+
+static void format_ts(uint8_t ts_value, char* buf, size_t bufsize) {
+	static const uint32_t ts_hz[] = {
+		1, 10, 100, 500, 1000, 2500, 5000,
+		9000, 10000, 12500, 20000, 25000, 50000, 100000
+	};
+
+	if (ts_value >= sizeof(ts_hz) / sizeof(ts_hz[0])) {
+		snprintf(buf, bufsize, "???");
+		return;
+	}
+
+	uint32_t hz = ts_hz[ts_value];
+
+	if (hz >= 1000) {
+		if (hz % 1000 == 0)
+			snprintf(buf, bufsize, "%u kHz", hz / 1000);
+		else
+			snprintf(buf, bufsize, "%.1f kHz", hz / 1000.0);
+	} else {
+		snprintf(buf, bufsize, "%u Hz", hz);
+	}
+}
+
+//
 // Freq/mode/filter log — debounced to 200ms
 //
 
@@ -431,13 +459,15 @@ static void do_print_freqmode(const civ_control_t* civ) {
 	if (civ->freq == g_last_printed_freq &&
 	    civ->operating_mode_idx == g_last_printed_mode_idx &&
 	    civ->filter_idx == g_last_printed_filter_idx &&
-	    civ->data_mode == g_last_printed_data_mode)
+	    civ->data_mode == g_last_printed_data_mode &&
+	    civ->ts_value == g_last_printed_ts_value)
 		return;
 
 	g_last_printed_freq       = civ->freq;
 	g_last_printed_mode_idx   = civ->operating_mode_idx;
 	g_last_printed_filter_idx = civ->filter_idx;
 	g_last_printed_data_mode  = civ->data_mode;
+	g_last_printed_ts_value   = civ->ts_value;
 
 	char freq_str[16];
 	format_freq(civ->freq, freq_str, sizeof(freq_str));
@@ -449,8 +479,12 @@ static void do_print_freqmode(const civ_control_t* civ) {
 		snprintf(filter_str, sizeof(filter_str), "FIL  %d",
 			civ_filters[civ->filter_idx].code);
 
-	log_print("freq: %s Hz  mode: %-6s  filter: %s",
+	char ts_str[16];
+	format_ts(civ->ts_value, ts_str, sizeof(ts_str));
+
+	log_print("freq: %s Hz  step: %-7s  mode: %-6s  filter: %s",
 		freq_str,
+		ts_str,
 		civ_operating_modes[civ->operating_mode_idx].name,
 		filter_str);
 
