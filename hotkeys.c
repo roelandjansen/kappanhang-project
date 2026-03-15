@@ -52,7 +52,6 @@ static void print_hotkey_help(void) {
 	       "  M <name> Enter  Set mode by name prefix (LSB USB AM CW CW-R RTTY RTTY-R FM WFM DV)\n"
 	       "  f               Cycle filter (FIL1/FIL2/FIL3)\n"
 	       "  D               Cycle data mode (off/D1/D2/D3)\n"
-	       "  ] / [           Frequency +/- (by tuning step)\n"
 	       "  → / ←           Frequency +/- (by tuning step)\n"
 	       "  ↑ / ↓           Band next / prev\n"
 	       "  } / {           Tuning step next / prev\n"
@@ -975,9 +974,7 @@ void handle_hotkey(char key) {
 	case 'r':  HOTKEY_CMD(civ_control_toggle_nr(),             "can't toggle nr");          break;
 	case 'N':  HOTKEY_CMD(civ_control_toggle_nb(),             "can't toggle nb");          break;
 
-	// Frequency control (] / [, arrow keys, > / <)
-	case ']':  HOTKEY_CMD(civ_control_inc_freq(),              "can't increase freq");      break;
-	case '[':  HOTKEY_CMD(civ_control_dec_freq(),              "can't decrease freq");      break;
+	// Frequency control (arrow keys, > / <)
 	case '>':  HOTKEY_CMD(civ_control_inc_freq_mhz(),          "can't increase freq");      break;
 	case '<':  HOTKEY_CMD(civ_control_dec_freq_mhz(),          "can't decrease freq");      break;
 
