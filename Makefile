@@ -47,7 +47,7 @@ endif
 SOURCES = main.c log.c args.c stream_common.c control_stream.c pkt0.c pkt7.c \
           seqbuf.c audio_stream.c serial_stream.c serial_port.c \
           serial_tcp_server.c status_log.c hotkeys.c keyboard.c cmdrunner.c \
-          netstat.c utils.c rigctld.c civ_control.c $(AUDIO_SOURCES)
+          netstat.c utils.c rigctld.c civ_control.c freq_validation.c $(AUDIO_SOURCES)
 
 OBJECTS = $(SOURCES:.c=.o)
 OBJECTS := $(OBJECTS:.cpp=.o)

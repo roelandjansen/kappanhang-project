@@ -4,6 +4,7 @@
 #include "log.h"
 #include "audio_stream.h"
 #include "status_log.h"
+#include "freq_validation.h"
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -250,10 +251,14 @@ static void freq_cmd_handle(char key) {
 			} else {
 				uint32_t freq = freq_expand(freq_buf);
 				if (freq > 0) {
-					if (civ_control_set_main_vfo_freq(freq) == 0)
-						civ_control_print_freqmode();
-					else
-						log_error("can't set freq");
+					// Validate frequency for radio model
+					if (freq_validate((uint64_t)freq, (radio_model_t)g_civ_control.radio_model) == 0) {
+						if (civ_control_set_main_vfo_freq(freq) == 0)
+							civ_control_print_freqmode();
+						else
+							log_error("can't set freq");
+					}
+					// freq_validate() already logged the error with range info
 				} else {
 					log_print("invalid frequency: %s", freq_buf);
 				}

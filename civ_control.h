@@ -112,6 +112,7 @@ typedef struct civ_control {
 	// Radio capabilities (from model)
 	//
 
+	int  radio_model;                       // Radio model number (705, 7610, 7851, 9700, etc.)
 	bool has_sub_rx;                        // Has sub receiver? (IC-7610, 7851, 7760)
 	bool has_wfm;                           // Has wide FM mode? (IC-705 only)
 	bool has_dv;                            // Has DV mode? (IC-705, IC-9700)
