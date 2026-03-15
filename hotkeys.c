@@ -1136,7 +1136,7 @@ void handle_hotkey(char key) {
 	case 'a':  HOTKEY_CMD(civ_control_toggle_agc(),            "can't change agc");         break;
 
 	// VFO / split
-	case 'V':  vfo_mode = true; printf("V"); fflush(stdout);                                break;
+	case 'V':  vfo_mode = true; printf("V "); fflush(stdout);                                break;
 
 	// Frequency command mode
 	case 'F':

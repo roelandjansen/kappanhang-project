@@ -128,6 +128,7 @@ static int      g_last_printed_mode_idx = -1;    // Last logged mode
 static int      g_last_printed_filter_idx = -1;  // Last logged filter
 static int      g_last_printed_data_mode = -1;   // Last logged data mode
 static int      g_last_printed_ts_value = -1;    // Last logged tuning step
+static bool     g_last_printed_vfo_b = false;    // Last logged VFO state
 
 //
 // Tuning step tracking (debounced)
@@ -460,7 +461,8 @@ static void do_print_freqmode(const civ_control_t* civ) {
 	    civ->operating_mode_idx == g_last_printed_mode_idx &&
 	    civ->filter_idx == g_last_printed_filter_idx &&
 	    civ->data_mode == g_last_printed_data_mode &&
-	    civ->ts_value == g_last_printed_ts_value)
+	    civ->ts_value == g_last_printed_ts_value &&
+	    civ->sub_active == g_last_printed_vfo_b)
 		return;
 
 	g_last_printed_freq       = civ->freq;
@@ -468,6 +470,7 @@ static void do_print_freqmode(const civ_control_t* civ) {
 	g_last_printed_filter_idx = civ->filter_idx;
 	g_last_printed_data_mode  = civ->data_mode;
 	g_last_printed_ts_value   = civ->ts_value;
+	g_last_printed_vfo_b      = civ->sub_active;
 
 	char freq_str[16];
 	format_freq(civ->freq, freq_str, sizeof(freq_str));
@@ -482,9 +485,12 @@ static void do_print_freqmode(const civ_control_t* civ) {
 	char ts_str[16];
 	format_ts(civ->ts_value, ts_str, sizeof(ts_str));
 
-	log_print("freq: %s Hz  step: %s  mode: %-6s  filter: %s",
+	const char* vfo_str = civ->sub_active ? "SUB " : "MAIN";
+
+	log_print("freq: %s Hz  step: %s  vfo: %s  mode: %-6s  filter: %s",
 		freq_str,
 		ts_str,
+		vfo_str,
 		civ_operating_modes[civ->operating_mode_idx].name,
 		filter_str);
 
@@ -1419,7 +1425,10 @@ int civ_control_toggle_agc(void) {
 int civ_control_set_vfo(uint8_t vfo) {
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x07, vfo, 0xFD};
 	init_cmd(&cmd_set_vfo, "setVFO", packet, sizeof(packet));
-	return send_cmd(&cmd_set_vfo);
+	int result = send_cmd(&cmd_set_vfo);
+	// Note: vfo state will be updated when radio responds with 0x07 0xD0/0xD1
+	// We don't optimistically update here to avoid race with radio response
+	return result;
 }
 
 int civ_control_toggle_vfo(void) {
@@ -1567,11 +1576,11 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				switch (payload[0]) {
 					case 0xD0:
 						civ->sub_active = false;
-						log_debug("civ: focus -> MAIN");
+						log_print("VFO selected:            MAIN");
 						break;
 					case 0xD1:
 						civ->sub_active = true;
-						log_debug("civ: focus -> SUB");
+						log_print("VFO selected:            SUB");
 						break;
 					case 0xD2:
 						// Read response for focus query: payload[1] = 0x00 (main) or 0x01 (sub)

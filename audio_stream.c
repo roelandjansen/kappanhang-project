@@ -150,8 +150,30 @@ static void audio_queue_play(audio_stream_t* s, const uint8_t* data, size_t len)
 	int write_error = 0;
 	if (s->playback_stream) {
 		int error;
-		// Radio sends proper stereo data - no duplication needed
-		if (pa_simple_write(s->playback_stream, data, len, &error) < 0)
+		const uint8_t* write_data = data;
+		size_t write_len = len;
+
+		// In stereo mode with DW off, duplicate L→R (sub receiver is silent)
+		// Radio sends L+R separately, but R is dead when DW off
+		static uint8_t stereo_buf[2048];  // Large enough for typical audio packet
+		if (args_stereo && !g_civ_control.dualwatch && len <= sizeof(stereo_buf)) {
+			// Data is interleaved: L0 R0 L1 R1 L2 R2...
+			// We need to copy L→R: L0 L0 L1 L1 L2 L2...
+			const int16_t* samples = (const int16_t*)data;
+			int16_t* out = (int16_t*)stereo_buf;
+			size_t num_frames = len / 4;  // 4 bytes per stereo frame (2 channels × 2 bytes)
+			
+			for (size_t i = 0; i < num_frames; i++) {
+				int16_t left = samples[i * 2];      // L channel
+				out[i * 2] = left;                  // L output
+				out[i * 2 + 1] = left;              // R output = L
+			}
+			write_data = stereo_buf;
+			write_len = len;  // Same length, just different content
+		}
+
+		// Radio sends proper stereo data when DW is on - no duplication needed
+		if (pa_simple_write(s->playback_stream, write_data, write_len, &error) < 0)
 			write_error = error;
 	}
 	pthread_mutex_unlock(&s->pa_mutex);
