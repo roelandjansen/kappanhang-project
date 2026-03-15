@@ -79,8 +79,9 @@ void print_usage(const char* program_name) {
 	printf("                              Set to '-' to disable\n");
 	printf("  -i, --log-interval MS       Status bar interval in ms (default: 100)\n");
 	printf("  -d, --set-data-tx           Automatically enable data mode on TX\n");
-	printf("  -m, --model MODEL           Radio model override (705, 7610, 7851, 9700)\n");
+	printf("  -m, --model MODEL           Radio model override (705, 7300, 7610, 7760, 7851, 9700, 905)\n");
 	printf("                              Used if device name doesn't contain model number\n");
+	printf("                              Use 73002 for IC-7300 Mark II (extended to 74.8 MHz)\n");
 	printf("      --power-on              Connect, send power-on command, then exit\n");
 	printf("      --power-off             Connect, send power-off/standby command, then exit\n");
 	printf("      --stereo                Request stereo audio (L=Main, R=Sub; requires Dual Watch)\n");
@@ -246,8 +247,8 @@ int parse_args(int argc, char** argv) {
 		case 'm': {  // Radio model override
 			char* endptr;
 			long val = strtol(optarg, &endptr, 10);
-			if (*endptr != '\0' || val < 1 || val > 9999) {
-				fprintf(stderr, "Error: invalid radio model: %s (use 705, 7610, 7851, 9700, etc.)\n", optarg);
+			if (*endptr != '\0' || val < 1 || val > 99999) {
+				fprintf(stderr, "Error: invalid radio model: %s (use 705, 7300, 73002, 7610, 7760, 7851, 9700, 905)\n", optarg);
 				return 1;
 			}
 			args_radio_model = (int)val;

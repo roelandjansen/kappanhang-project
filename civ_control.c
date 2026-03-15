@@ -281,6 +281,14 @@ static void select_band_table(const char* device_name) {
 		g_civ_control.has_sub_rx = false;
 		g_civ_control.has_wfm    = true;
 		g_civ_control.has_dv     = true;
+	} else if (strstr(device_name, "IC-905")) {
+		civ_bands = civ_bands_705;  // Use IC-705 bands for now (HF+VHF+UHF coverage)
+		civ_bands_count = sizeof(civ_bands_705) / sizeof(civ_bands_705[0]);
+		log_print("using IC-905 band table (HF through K-band satellite transceiver)");
+		g_civ_control.radio_model = 905;
+		g_civ_control.has_sub_rx = false;  // TODO: verify if IC-905 has sub RX
+		g_civ_control.has_wfm    = false;
+		g_civ_control.has_dv     = true;
 	} else if (strstr(device_name, "IC-9700")) {
 		civ_bands = civ_bands_vhfuhf;
 		civ_bands_count = sizeof(civ_bands_vhfuhf) / sizeof(civ_bands_vhfuhf[0]);
