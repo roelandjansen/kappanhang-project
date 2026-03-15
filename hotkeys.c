@@ -64,7 +64,7 @@ static void print_hotkey_help(void) {
 	       "  + / -           TX power +/-\n"
 	       "  0-9 )           TX power 0-100%%\n"
 	       "  ' / ;           RF gain +/-\n"
-	       "  \" / :           Squelch +/-\n"
+	       "  S + / S -       Squelch +/-\n"
 	       "  r / /           Toggle noise reduction (NR)\n"
 	       "  N               Toggle noise blanker (NB)\n"
 	       "  w               Toggle dualwatch (sub receiver on/off)\n"
@@ -485,6 +485,78 @@ static void mode_cmd_handle(char key) {
 	// All other keys silently ignored
 }
 
+//
+// Squelch command mode
+//
+// 'S' enters squelch command mode where user presses + or -.
+// Examples:
+//   S +       → Squelch increase
+//   S -       → Squelch decrease
+//   S ESC     → Cancel
+//
+// This is simpler than frequency/mode modes (no buffer, just wait for +/-).
+//
+
+static bool squelch_mode = false; // Squelch command mode active?
+
+//
+// Reset squelch command mode
+//
+
+static void squelch_cmd_reset(void) {
+	squelch_mode = false;
+}
+
+//
+// Handle keypress in squelch command mode
+//
+
+static void squelch_cmd_handle(char key) {
+	// ESC cancels
+	if (key == '\x1b') {
+		printf("\n");
+		squelch_cmd_reset();
+		return;
+	}
+
+	// + increases squelch
+	if (key == '+') {
+		printf("+\n");
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			if (civ_control_inc_sql() != 0)
+				log_error("can't increase squelch");
+		}
+		squelch_cmd_reset();
+		return;
+	}
+
+	// - decreases squelch
+	if (key == '-') {
+		printf("-\n");
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			if (civ_control_dec_sql() != 0)
+				log_error("can't decrease squelch");
+		}
+		squelch_cmd_reset();
+		return;
+	}
+
+	// All other keys: show help and cancel
+	printf("\n");
+	log_print("press + or - after S, or ESC to cancel");
+	squelch_cmd_reset();
+}
+
 
 // Called for each keypress from keyboard input thread.
 // Handles three input modes:
@@ -502,7 +574,7 @@ void handle_hotkey(char key) {
 	log_debug("hotkey: got key 0x%02x '%c'", (uint8_t)key, key >= 32 && key < 127 ? key : '.');
 
 	//
-	// Mode 1: Command modes active (mode-select or frequency-entry)
+	// Mode 1: Command modes active (mode-select, frequency-entry, or squelch)
 	//
 
 	if (mode_mode) {
@@ -512,6 +584,11 @@ void handle_hotkey(char key) {
 
 	if (freq_mode) {
 		freq_cmd_handle(key);
+		return;
+	}
+
+	if (squelch_mode) {
+		squelch_cmd_handle(key);
 		return;
 	}
 
@@ -628,9 +705,8 @@ void handle_hotkey(char key) {
 	case '\'': HOTKEY_CMD(civ_control_inc_rf_gain(),           "can't increase rf gain");   break;
 	case ';':  HOTKEY_CMD(civ_control_dec_rf_gain(),           "can't decrease rf gain");   break;
 
-	// Squelch (" / :)
-	case '"':  HOTKEY_CMD(civ_control_inc_sql(),               "can't increase sql");       break;
-	case ':':  HOTKEY_CMD(civ_control_dec_sql(),               "can't decrease sql");       break;
+	// Squelch (S + / S -)
+	case 'S':  squelch_mode = true; printf("S"); fflush(stdout);                            break;
 
 	// Noise reduction / blanker
 	case '/':  /* fallthrough */
