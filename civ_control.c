@@ -86,6 +86,7 @@ static int      g_pending_filter_idx = -1;       // Pending filter index
 static struct timespec g_pending_at = {0};       // Time of last change
 
 static uint32_t g_last_printed_freq = 0;         // Last logged frequency
+static bool     g_audio_status_printed = false;  // Audio monitor status shown?
 
 //
 // Reply queue for command/response matching
@@ -432,7 +433,7 @@ static void do_print_freqmode(const civ_control_t* civ) {
 	    civ->filter_idx == g_last_printed_filter_idx &&
 	    civ->data_mode == g_last_printed_data_mode)
 		return;
-	bool first_print = (g_last_printed_freq == 0);
+
 	g_last_printed_freq       = civ->freq;
 	g_last_printed_mode_idx   = civ->operating_mode_idx;
 	g_last_printed_filter_idx = civ->filter_idx;
@@ -453,8 +454,11 @@ static void do_print_freqmode(const civ_control_t* civ) {
 		civ_operating_modes[civ->operating_mode_idx].name,
 		filter_str);
 
-	if (first_print && args_silent)
+	// Show audio monitor status only once at startup (if started with --silent)
+	if (!g_audio_status_printed && args_silent) {
 		log_print("audio monitor off");
+		g_audio_status_printed = true;
+	}
 }
 
 void civ_control_print_freqmode(void) {
