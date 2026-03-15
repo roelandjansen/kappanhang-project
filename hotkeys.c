@@ -63,7 +63,7 @@ static void print_hotkey_help(void) {
 	       "  s               Toggle split\n"
 	       "  + / -           TX power +/-\n"
 	       "  0-9 )           TX power 0-100%%\n"
-	       "  ' / ;           RF gain +/-\n"
+	       "  G + / G -       RF gain +/-\n"
 	       "  S + / S -       Squelch +/-\n"
 	       "  r / /           Toggle noise reduction (NR)\n"
 	       "  N               Toggle noise blanker (NB)\n"
@@ -557,6 +557,76 @@ static void squelch_cmd_handle(char key) {
 	squelch_cmd_reset();
 }
 
+//
+// RF gain command mode
+//
+// 'G' enters RF gain command mode where user presses + or -.
+// Examples:
+//   G +       → RF gain increase
+//   G -       → RF gain decrease
+//   G ESC     → Cancel
+//
+
+static bool rfgain_mode = false; // RF gain command mode active?
+
+//
+// Reset RF gain command mode
+//
+
+static void rfgain_cmd_reset(void) {
+	rfgain_mode = false;
+}
+
+//
+// Handle keypress in RF gain command mode
+//
+
+static void rfgain_cmd_handle(char key) {
+	// ESC cancels
+	if (key == '\x1b') {
+		printf("\n");
+		rfgain_cmd_reset();
+		return;
+	}
+
+	// + increases RF gain
+	if (key == '+') {
+		printf("+\n");
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			if (civ_control_inc_rf_gain() != 0)
+				log_error("can't increase rf gain");
+		}
+		rfgain_cmd_reset();
+		return;
+	}
+
+	// - decreases RF gain
+	if (key == '-') {
+		printf("-\n");
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			if (civ_control_dec_rf_gain() != 0)
+				log_error("can't decrease rf gain");
+		}
+		rfgain_cmd_reset();
+		return;
+	}
+
+	// All other keys: show help and cancel
+	printf("\n");
+	log_print("press + or - after G, or ESC to cancel");
+	rfgain_cmd_reset();
+}
+
 
 // Called for each keypress from keyboard input thread.
 // Handles three input modes:
@@ -574,7 +644,7 @@ void handle_hotkey(char key) {
 	log_debug("hotkey: got key 0x%02x '%c'", (uint8_t)key, key >= 32 && key < 127 ? key : '.');
 
 	//
-	// Mode 1: Command modes active (mode-select, frequency-entry, or squelch)
+	// Mode 1: Command modes active (mode-select, frequency-entry, squelch, or rf-gain)
 	//
 
 	if (mode_mode) {
@@ -589,6 +659,11 @@ void handle_hotkey(char key) {
 
 	if (squelch_mode) {
 		squelch_cmd_handle(key);
+		return;
+	}
+
+	if (rfgain_mode) {
+		rfgain_cmd_handle(key);
 		return;
 	}
 
@@ -701,9 +776,8 @@ void handle_hotkey(char key) {
 	case '9':  HOTKEY_CMD(civ_control_set_pwr(90),             "can't set power");          break;
 	case ')':  HOTKEY_CMD(civ_control_set_pwr(100),            "can't set power");          break;
 
-	// RF gain (' / ; for fine adjust)
-	case '\'': HOTKEY_CMD(civ_control_inc_rf_gain(),           "can't increase rf gain");   break;
-	case ';':  HOTKEY_CMD(civ_control_dec_rf_gain(),           "can't decrease rf gain");   break;
+	// RF gain (G + / G -)
+	case 'G':  rfgain_mode = true; printf("G"); fflush(stdout);                             break;
 
 	// Squelch (S + / S -)
 	case 'S':  squelch_mode = true; printf("S"); fflush(stdout);                            break;
