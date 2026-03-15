@@ -42,6 +42,14 @@ typedef struct pkt7 {
 	struct timespec last_send_at;           // Last send timestamp
 	time_t          timeout_at;             // Timeout timestamp
 	uint32_t        latency_ms;             // Measured latency (ms)
+	
+	//
+	// Latency baseline tracking (like wfview)
+	//
+	
+	uint32_t        baseline_latency_ms;    // Learned baseline latency (exponential moving average)
+	bool            baseline_valid;         // Baseline established?
+	uint32_t        spike_count;            // Count of latency spikes above baseline
 
 	//
 	// Random source
@@ -76,6 +84,13 @@ int  pkt7_send_reply(pkt7_t* pkt, stream_common_t* sc, const uint8_t* reply_id, 
 void pkt7_start_periodic_send(pkt7_t* pkt, stream_common_t* sc,  // Start periodic ping
                                uint16_t first_seq_no, bool check_ping_timeout);
 void pkt7_stop_periodic_send(pkt7_t* pkt);                      // Stop periodic ping
+
+//
+// Latency statistics
+//
+
+void pkt7_get_latency_stats(pkt7_t* pkt, uint32_t* current_ms,  // Get latency statistics
+                             uint32_t* baseline_ms, uint32_t* spike_count);
 
 //
 // Global latency tracking

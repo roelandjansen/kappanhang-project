@@ -223,6 +223,40 @@ int pkt7_handle(pkt7_t* pkt, stream_common_t* sc, const uint8_t* data, size_t le
 			pkt->latency_ms = (pkt->latency_ms == 0) ? rtt_ms
 			                                          : (pkt->latency_ms + rtt_ms) / 2;
 
+			// Baseline tracking with exponential moving average (like wfview)
+			// Baseline learns the steady-state latency, excluding spikes
+			#define BASELINE_MAX_DEVIATION_MS 200  // Don't learn spikes into baseline
+			#define BASELINE_MAX_CLAMP_MS     2000 // Safety clamp
+			
+			if (!pkt->baseline_valid) {
+				// First sample - initialize baseline
+				pkt->baseline_latency_ms = rtt_ms;
+				pkt->baseline_valid = true;
+			} else {
+				// Check if this sample is close to baseline (not a spike)
+				int32_t deviation = (int32_t)rtt_ms - (int32_t)pkt->baseline_latency_ms;
+				
+				if (abs(deviation) < BASELINE_MAX_DEVIATION_MS) {
+					// Normal latency - update baseline with EMA
+					// EMA formula: new = (old * 31 + sample) / 32
+					// This matches wfview's (baselineMs * 31 + pingLatenessMs) / 32
+					pkt->baseline_latency_ms = (pkt->baseline_latency_ms * 31 + rtt_ms) / 32;
+					
+					// Clamp to safety limits
+					if (pkt->baseline_latency_ms > BASELINE_MAX_CLAMP_MS)
+						pkt->baseline_latency_ms = BASELINE_MAX_CLAMP_MS;
+				} else if (deviation > 0) {
+					// Spike detected (latency significantly above baseline)
+					pkt->spike_count++;
+					
+					// Log occasional spikes for network diagnostics
+					if (pkt->spike_count % 10 == 0) {
+						log_print("ping latency spike: %u ms (baseline: %u ms, +%d ms)",
+						         rtt_ms, pkt->baseline_latency_ms, deviation);
+					}
+				}
+			}
+
 			// Update global and status log
 			g_control_stream_latency_ms = pkt->latency_ms;
 			status_log_report_rtt_latency(pkt->latency_ms);
@@ -327,4 +361,25 @@ void pkt7_stop_periodic_send(pkt7_t* pkt) {
 
 	pthread_join(pkt->thread, NULL);
 	pkt->thread_running = false;
+}
+
+//
+// Get latency statistics
+//
+// Returns current RTT, baseline latency, and spike count.
+// Thread-safe.
+//
+
+void pkt7_get_latency_stats(pkt7_t* pkt, uint32_t* current_ms,
+                             uint32_t* baseline_ms, uint32_t* spike_count) {
+	pthread_mutex_lock(&pkt->mutex);
+	
+	if (current_ms)
+		*current_ms = pkt->latency_ms;
+	if (baseline_ms)
+		*baseline_ms = pkt->baseline_valid ? pkt->baseline_latency_ms : 0;
+	if (spike_count)
+		*spike_count = pkt->spike_count;
+	
+	pthread_mutex_unlock(&pkt->mutex);
 }
