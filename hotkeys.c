@@ -10,6 +10,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <time.h>
 
 //
 // Hotkey dispatcher - keyboard command interface for radio control
@@ -96,9 +97,30 @@ static int  esc_len    = 0;    // Current length of sequence
 //
 // Process complete escape sequence (3 bytes: ESC [ A/B/C/D)
 //
+// Arrow keys can generate many repeats when held down. We throttle them to
+// prevent overwhelming the command queue (which causes "can't increase freq" errors).
+//
+
+static struct timespec last_arrow_time = {0};
 
 static void handle_escape_sequence(void) {
 	if (esc_len == 3 && esc_buf[0] == '\x1b' && esc_buf[1] == '[') {
+		// Throttle: only process arrow key if 50ms has passed since last one
+		struct timespec now;
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		
+		uint64_t elapsed_ms = (now.tv_sec - last_arrow_time.tv_sec) * 1000 +
+		                      (now.tv_nsec - last_arrow_time.tv_nsec) / 1000000;
+		
+		if (elapsed_ms < 50 && last_arrow_time.tv_sec != 0) {
+			// Too fast, skip this repeat
+			esc_len = 0;
+			memset(esc_buf, 0, sizeof(esc_buf));
+			return;
+		}
+		
+		last_arrow_time = now;
+		
 		switch (esc_buf[2]) {
 		case 'A': HOTKEY_CMD(civ_control_inc_band(),  "can't change band");   break;  // Up arrow
 		case 'B': HOTKEY_CMD(civ_control_dec_band(),  "can't change band");   break;  // Down arrow
