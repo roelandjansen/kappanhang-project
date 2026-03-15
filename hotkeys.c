@@ -61,6 +61,11 @@ static void print_hotkey_help(void) {
 	       "  p               Toggle preamp\n"
 	       "  a               Toggle AGC\n"
 	       "  V A/B/M/S       Select VFO (A=VFO-A/Main, B=VFO-B/Sub, M=Main, S=Sub)\n"
+	       "  V D             Toggle dualwatch (sub receiver on/off)\n"
+	       "  V T             Toggle tracking (sub follows main)\n"
+	       "  V X             Exchange main/sub\n"
+	       "  V =             Set sub = main (zero offset)\n"
+	       "  V E             Equalize main/sub (radio copies main to sub)\n"
 	       "  s               Toggle split\n"
 	       "  + / -           TX power +/-\n"
 	       "  0-9 )           TX power 0-100%%\n"
@@ -68,12 +73,6 @@ static void print_hotkey_help(void) {
 	       "  S + / S -       Squelch +/-\n"
 	       "  r / /           Toggle noise reduction (NR)\n"
 	       "  N               Toggle noise blanker (NB)\n"
-	       "  w               Toggle dualwatch (sub receiver on/off)\n"
-	       "  k               Toggle main/sub tracking (sub follows main)\n"
-	       "  =               Set sub = main (zero offset)\n"
-	       "  e               Equalize main/sub (radio copies main to sub)\n"
-	       "  m               Sub receiver mode next\n"
-	       "  x               Toggle focus main / sub\n"
 	       "  F <freq> Enter  Set frequency in Hz (e.g. F 14200000)\n"
 	       "  F ?             Show current frequency\n"
 	       "\n");
@@ -652,12 +651,17 @@ static void rfgain_cmd_handle(char key) {
 //
 // VFO command mode
 //
-// 'V' enters VFO command mode where user selects VFO/receiver.
+// 'V' enters VFO command mode for VFO/receiver selection and dual RX control.
 // Examples:
 //   V A       → VFO A (or Main on radios with Main/Sub)
 //   V B       → VFO B (or Sub on radios with Main/Sub)
 //   V M       → Main receiver (same as VA for now)
 //   V S       → Sub receiver (same as VB for now)
+//   V D       → Toggle dualwatch (sub receiver on/off)
+//   V T       → Toggle tracking (sub follows main)
+//   V X       → Exchange main/sub frequencies
+//   V =       → Set sub = main (zero offset)
+//   V E       → Equalize main/sub (radio copies main to sub)
 //   V ESC     → Cancel
 //
 // Future: Split VA/VB vs VM/VS based on radio model (dual RX vs A/B VFOs)
@@ -721,9 +725,89 @@ static void vfo_cmd_handle(char key) {
 		return;
 	}
 
+	// T = Toggle tracking (sub follows main)
+	if (key == 'T' || key == 't') {
+		printf("%c\n", key);
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			if (civ_control_toggle_tracking() != 0)
+				log_error("can't toggle tracking");
+		}
+		vfo_cmd_reset();
+		return;
+	}
+
+	// X = Exchange main/sub
+	if (key == 'X' || key == 'x') {
+		printf("%c\n", key);
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			if (civ_control_exchange_main_sub() != 0)
+				log_error("can't exchange main/sub");
+		}
+		vfo_cmd_reset();
+		return;
+	}
+
+	// = = Set sub = main (zero offset)
+	if (key == '=') {
+		printf("%c\n", key);
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			if (civ_control_set_sub_equal_to_main() != 0)
+				log_error("can't set sub = main");
+		}
+		vfo_cmd_reset();
+		return;
+	}
+
+	// E = Equalize main/sub (radio copies main to sub)
+	if (key == 'E' || key == 'e') {
+		printf("%c\n", key);
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			if (civ_control_equalize_main_sub() != 0)
+				log_error("can't equalize main/sub");
+		}
+		vfo_cmd_reset();
+		return;
+	}
+
+	// D = Toggle dualwatch (sub receiver on/off)
+	if (key == 'D' || key == 'd') {
+		printf("%c\n", key);
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			if (civ_control_toggle_dualwatch() != 0)
+				log_error("can't toggle dualwatch");
+		}
+		vfo_cmd_reset();
+		return;
+	}
+
 	// All other keys: show help and cancel
 	printf("\n");
-	log_print("press A, B, M, or S after V, or ESC to cancel");
+	log_print("press A/B/M/S (select), T (tracking), X (exchange), = (equal), E (equalize), D (dualwatch), or ESC");
 	vfo_cmd_reset();
 }
 
@@ -902,13 +986,7 @@ void handle_hotkey(char key) {
 	case '}':  HOTKEY_CMD(civ_control_inc_ts(),                "can't increase ts");        break;
 	case '{':  HOTKEY_CMD(civ_control_dec_ts(),                "can't decrease ts");        break;
 
-	// Dual receiver control
-	case 'w':  HOTKEY_CMD(civ_control_toggle_dualwatch(),      "can't toggle dualwatch");   break;
-	case 'k':  HOTKEY_CMD(civ_control_toggle_tracking(),       "can't toggle tracking");    break;
-	case '=':  HOTKEY_CMD(civ_control_set_sub_equal_to_main(), "can't set M=S");            break;
-	case 'e':  HOTKEY_CMD(civ_control_equalize_main_sub(),     "can't equalize M=S");       break;
-	case 'm':  civ_control_inc_sub_mode();                                                  break;
-	case 'x':  HOTKEY_CMD(civ_control_exchange_main_sub(),     "can't exchange main/sub");  break;
+	// Dual receiver control - all moved to V command mode (V D/T/X/=/E)
 
 	// Mode / filter / data mode
 	case 'M':
