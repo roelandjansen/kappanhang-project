@@ -245,38 +245,70 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
                     gap_size = (0xFFFF - expected + 1) + seq;
                 }
                 
-                // Rate limiting: max 10 retransmit requests per second
-                time_t now = time(NULL);
-                if (now != last_retransmit_sec) {
-                    if (rate_limit_hit_count > 0) {
-                        log_print("retransmit rate limit was hit %d times in previous second",
-                                 rate_limit_hit_count);
-                    }
-                    last_retransmit_sec = now;
-                    retransmit_count_this_sec = 0;
-                    rate_limit_hit_count = 0;
-                }
+                // Large gap detection: if gap exceeds threshold, assume radio restart
+                // or major packet loss event - reset buffers and resync
+                #define MAX_GAP_BEFORE_RESET 50
                 
-                // Only request retransmit for reasonable gaps and within rate limit
-                if (gap_size <= 100 && retransmit_count_this_sec < 10) {
-                    log_print("audio RX gap: expected #%u got #%u (gap %u-%u, %u pkts) - requesting retransmit",
-                             expected, seq, gap_start, gap_end, gap_size);
-                    
-                    // Check stream is still connected before requesting retransmit
-                    if (s->common.connected) {
-                        seq_num_range_t range = {gap_start, gap_end};
-                        stream_common_request_retransmit(&s->common, range);
-                    }
-                    retransmit_count_this_sec++;
-                } else if (retransmit_count_this_sec >= 10) {
-                    rate_limit_hit_count++;
-                } else if (gap_size > 100) {
-                    log_print("audio RX gap too large to retransmit: expected #%u got #%u (%u pkts)",
+                if (gap_size > MAX_GAP_BEFORE_RESET) {
+                    log_print("audio RX large gap detected: expected #%u got #%u (%u pkts) - resetting buffers",
                              expected, seq, gap_size);
+                    
+                    // Reset sequence buffer to resynchronize
+                    if (s->rx_seq_buf) {
+                        pthread_mutex_lock(&s->rx_seq_buf->mutex);
+                        
+                        // Clear all buffered entries
+                        for (size_t i = 0; i < s->rx_seq_buf->entries_count; i++) {
+                            if (s->rx_seq_buf->entries[i].data) {
+                                free(s->rx_seq_buf->entries[i].data);
+                                s->rx_seq_buf->entries[i].data = NULL;
+                            }
+                        }
+                        s->rx_seq_buf->entries_count = 0;
+                        
+                        // Reset tracking state
+                        s->rx_seq_buf->already_returned_first_seq = false;
+                        s->rx_seq_buf->requested_retransmit = false;
+                        s->rx_seq_buf->locked_by_invalid_seq = false;
+                        
+                        pthread_mutex_unlock(&s->rx_seq_buf->mutex);
+                    }
+                    
+                    // Reset sequence tracking - start fresh from current packet
+                    s->last_received_seq = seq;
+                    gap_detection_active = true;
+                } else {
+                    // Normal gap - attempt retransmit if within limits
+                    
+                    // Rate limiting: max 10 retransmit requests per second
+                    time_t now = time(NULL);
+                    if (now != last_retransmit_sec) {
+                        if (rate_limit_hit_count > 0) {
+                            log_print("retransmit rate limit was hit %d times in previous second",
+                                     rate_limit_hit_count);
+                        }
+                        last_retransmit_sec = now;
+                        retransmit_count_this_sec = 0;
+                        rate_limit_hit_count = 0;
+                    }
+                    
+                    if (retransmit_count_this_sec < 10) {
+                        log_print("audio RX gap: expected #%u got #%u (gap %u-%u, %u pkts) - requesting retransmit",
+                                 expected, seq, gap_start, gap_end, gap_size);
+                        
+                        // Check stream is still connected before requesting retransmit
+                        if (s->common.connected) {
+                            seq_num_range_t range = {gap_start, gap_end};
+                            stream_common_request_retransmit(&s->common, range);
+                        }
+                        retransmit_count_this_sec++;
+                    } else {
+                        rate_limit_hit_count++;
+                    }
+                    
+                    // Update to highest sequence seen (forward progress)
+                    s->last_received_seq = seq;
                 }
-                
-                // Update to highest sequence seen (forward progress)
-                s->last_received_seq = seq;
             }
         } else {
             // No gap - perfect sequence
