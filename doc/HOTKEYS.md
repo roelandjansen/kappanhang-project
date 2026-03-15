@@ -56,7 +56,7 @@ Tuning steps (ICOM standard, selectable with `{`/`}`):
 |-----|--------|
 | `M` _name_ Enter | Set mode by name prefix. Matches case-insensitively against: `LSB` `USB` `AM` `CW` `CW-R` `RTTY` `RTTY-R` `FM` `WFM` `DV`. Type enough letters to be unique; the mode is auto-confirmed as soon as the input is unambiguous and complete. Examples: `M U` → USB, `M CW` → CW, `M CW-` → CW-R, `M R` → RTTY. Press Esc to cancel. |
 | `f` | Cycle filter (FIL1 / FIL2 / FIL3) |
-| `D` | Cycle data mode (off / D1 / D2 / D3) |
+| `d` | Cycle data mode (off / D1 / D2 / D3) |
 
 ## Audio
 
@@ -111,7 +111,7 @@ All VFO and dual receiver functions are under the `V` command mode:
 | `V X` | Exchange main/sub frequencies |
 | `V =` | Set sub frequency = main (zero offset) |
 | `V E` | Equalize: radio copies main freq + mode + filter to sub (`0x07 0xB1`) |
-| `s` | Toggle split (off → on → dup- → dup+) |
+| `V P` | Toggle split (off → on → dup- → dup+) |
 
 **Note**: `V A/B` and `V M/S` are currently identical. Future versions will differentiate based on radio model (dual RX radios with Main/Sub vs VFO A/B radios).
 
@@ -150,6 +150,6 @@ kappanhang uses command modes for grouped functionality. Press the command key, 
 | `S` | Squelch: `S +` or `S -` → adjust squelch |
 | `G` | RF Gain: `G +` or `G -` → adjust RF gain |
 | `N` | Noise control: `N R` (toggle NR), `N R +` (NR on), `N R -` (NR off), `N B` (toggle NB), `N B +` (NB on), `N B -` (NB off) |
-| `V` | VFO/Receiver: `V A/B/M/S` (select), `V D` (dualwatch), `V T` (tracking), `V X` (exchange), `V =` (set equal), `V E` (equalize) |
+| `V` | VFO/Receiver: `V A/B/M/S` (select), `V D` (dualwatch), `V T` (tracking), `V X` (exchange), `V =` (set equal), `V E` (equalize), `V P` (split) |
 
 All command modes can be cancelled with `ESC`.
