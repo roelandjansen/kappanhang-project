@@ -1,158 +1,155 @@
-# Hotkey Cleanup - RF Gain Presets Removed
+# kappanhang Hotkey Reference
 
-**Date**: 2026-03-15  
-**Status**: ✅ Complete  
-**Scope**: Remove unused RF gain preset hotkeys
+## General
 
----
+| Key | Action |
+|-----|--------|
+| `?` | Show this help |
+| `i` | Show status info |
+| `q` / `Q` | Quit |
 
-## What Was Removed
+## Power
 
-### RF Gain Presets (Shift+Digits)
-```
-! → RF gain 10%   (removed)
-@ → RF gain 20%   (removed)
-# → RF gain 30%   (removed)
-$ → RF gain 40%   (removed)
-% → RF gain 50%   (removed)
-^ → RF gain 60%   (removed)
-& → RF gain 70%   (removed)
-* → RF gain 80%   (removed)
-( → RF gain 90%   (removed)
-```
+| Key | Action |
+|-----|--------|
+| `P` | Power on (wake from standby) |
+| `X` | Power off (send to standby) |
 
-**Total**: 9 hotkeys removed
+## Frequency
 
----
+| Key | Action |
+|-----|--------|
+| `→` / `←` | Frequency +/- by current tuning step |
+| `>` / `<` | Frequency +/- 1 MHz |
+| `}` / `{` | Tuning step next / prev |
+| `F` _freq_ Enter | Set frequency in Hz (e.g. `F 14200000` → 14.200.000 Hz). Supports dot notation (e.g. `F 14.200` → 14.200.000 Hz). Backspace/DEL to edit. Press Esc to cancel. |
+| `F ?` | Show current frequency |
 
-## What Was Kept
+Tuning steps (ICOM standard, selectable with `{`/`}`):
 
-### RF Gain Incremental Adjustment
-```
-' (apostrophe) → RF gain +
-; (semicolon)  → RF gain -
-```
+| Step | Hz |
+|------|----|
+| 0 | 1 Hz |
+| 1 | 10 Hz |
+| 2 | 100 Hz |
+| 3 | 500 Hz |
+| 4 | 1 kHz |
+| 5 | 2.5 kHz |
+| 6 | 5 kHz |
+| 7 | 9 kHz |
+| 8 | 10 kHz |
+| 9 | 12.5 kHz |
+| 10 | 20 kHz |
+| 11 | 25 kHz |
+| 12 | 50 kHz |
+| 13 | 100 kHz |
 
-These remain unchanged and provide full RF gain control.
+## Band
 
----
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` | Band next / prev |
 
-## Rationale
+## Mode & Filter
 
-1. **Unused clutter**: Shift+digit presets were complex and rarely used
-2. **Hard to remember**: Which symbol maps to which percentage?
-3. **Redundant**: Incremental adjustment (' and ;) is sufficient
-4. **Inconsistent**: TX power uses 0-9 for absolute values (more intuitive)
-5. **Cognitive load**: Fewer hotkeys = easier to learn and use
+| Key | Action |
+|-----|--------|
+| `M` _name_ Enter | Set mode by name prefix. Matches case-insensitively against: `LSB` `USB` `AM` `CW` `CW-R` `RTTY` `RTTY-R` `FM` `WFM` `DV`. Type enough letters to be unique; the mode is auto-confirmed as soon as the input is unambiguous and complete. Examples: `M U` → USB, `M CW` → CW, `M CW-` → CW-R, `M R` → RTTY. Press Esc to cancel. |
+| `f` | Cycle filter (FIL1 / FIL2 / FIL3) |
+| `D` | Cycle data mode (off / D1 / D2 / D3) |
 
----
+## Audio
 
-## Impact
+| Key | Action |
+|-----|--------|
+| `l` | Toggle audio monitor (listen on/off) |
+| Space | Toggle TX recording |
 
-### Breaking Change
-Users who relied on `!-*(` for RF gain presets will need to use incremental adjustment instead.
+## TX Power
 
-**Before**:
-```
-Press ^ to set RF gain to 60%
-```
+| Key | Action |
+|-----|--------|
+| `+` / `-` | TX power +1% / -1% |
+| `0`–`9` | TX power 0–90% (in steps of 10%) |
+| `)` | TX power 100% |
 
-**After**:
-```
-Press ' multiple times to increase RF gain
-Press ; multiple times to decrease RF gain
-```
+## RF Gain
 
-### Migration Path
-None needed - incremental adjustment already exists and works well.
+| Key | Action |
+|-----|--------|
+| `G +` / `G -` | RF gain +1% / -1%. Press `G`, then `+` or `-`. ESC to cancel. |
 
----
+## Squelch
 
-## Files Changed
+| Key | Action |
+|-----|--------|
+| `S +` / `S -` | Squelch +/-. Press `S`, then `+` or `-`. ESC to cancel. |
 
-### hotkeys.c
-**Lines 629-637**: Removed 9 case handlers
-```c
-// Removed:
-case '!':  HOTKEY_CMD(civ_control_set_rf_gain(10), ...);
-case '@':  HOTKEY_CMD(civ_control_set_rf_gain(20), ...);
-// ... through ...
-case '(':  HOTKEY_CMD(civ_control_set_rf_gain(90), ...);
-```
+## Noise Control
 
-**Lines 66-67**: Updated help text
-```c
-// Before:
-"  ' / ;           RF gain +/-\n"
-"  !-*(            RF gain 10-90%%\n"
-"  \" / :           Squelch +/-\n"
+| Key | Action |
+|-----|--------|
+| `N R` | Toggle noise reduction. Press `N`, then `R`. |
+| `N R +` | Noise reduction ON. Press `N`, then `R`, then `+`. |
+| `N R -` | Noise reduction OFF. Press `N`, then `R`, then `-`. |
+| `N B` | Toggle noise blanker. Press `N`, then `B`. |
+| `N B +` | Noise blanker ON. Press `N`, then `B`, then `+`. |
+| `N B -` | Noise blanker OFF. Press `N`, then `B`, then `-`. |
 
-// After:
-"  ' / ;           RF gain +/-\n"
-"  \" / :           Squelch +/-\n"
-```
+## VFO & Receiver Selection
 
----
+All VFO and dual receiver functions are under the `V` command mode:
 
-## Hotkey Strategy Discussion
+| Key | Action |
+|-----|--------|
+| `V A` | Select VFO A (or Main receiver on dual RX radios) |
+| `V B` | Select VFO B (or Sub receiver on dual RX radios) |
+| `V M` | Select Main receiver (same as `V A` for now) |
+| `V S` | Select Sub receiver (same as `V B` for now) |
+| `V D` | Toggle dualwatch (sub receiver on/off) |
+| `V T` | Toggle main/sub tracking (sub follows main with fixed offset) |
+| `V X` | Exchange main/sub frequencies |
+| `V =` | Set sub frequency = main (zero offset) |
+| `V E` | Equalize: radio copies main freq + mode + filter to sub (`0x07 0xB1`) |
+| `s` | Toggle split (off → on → dup- → dup+) |
 
-### Issues Identified (for future work)
+**Note**: `V A/B` and `V M/S` are currently identical. Future versions will differentiate based on radio model (dual RX radios with Main/Sub vs VFO A/B radios).
 
-1. **Squelch keys** (`"` and `:`) require shift - but needed for FM/AM modes
-2. **General rethink needed** - key assignments could be more intuitive
-3. **Mode cycle removed** - autocomplete `M` command is better (no round-robin needed)
+## Receiver
 
-### Not Changed (working fine)
+| Key | Action |
+|-----|--------|
+| `p` | Toggle preamp (off / 1 / 2) |
+| `a` | Toggle AGC (slow / mid / fast) |
 
-1. **Tuner keys** (`t` vs `T`) - Not an issue, case-sensitivity works
-2. **NR toggle** (`r` and `/`) - Works fine as-is
-3. **Other hotkeys** - Generally well-designed
+## Antenna Tuner
 
-### Future Considerations
+| Key | Action |
+|-----|--------|
+| `t` | Toggle antenna tuner on/off |
+| `T` | Enable tuner and start tune cycle |
 
-- Rethink overall key assignment strategy
-- Consider FM/AM usage patterns (squelch is critical)
-- Balance between mnemonic keys and finger-friendly positions
-- Document common usage patterns (HF vs VHF/UHF workflows)
+## Standby Mode
 
----
+When the radio is in standby, only these keys are active:
 
-## Testing
+| Key | Action |
+|-----|--------|
+| `P` | Power on |
+| `q` / `Q` | Quit |
+| `?` | Show help |
 
-### Compilation
-```bash
-gcc -c -Wall -Wextra hotkeys.c
-# Result: 0 warnings ✅
-```
+## Command Mode Summary
 
-### Functional Test
-1. ✅ `'` increases RF gain
-2. ✅ `;` decreases RF gain
-3. ✅ `!-*(` no longer handled (silent ignore)
-4. ✅ Help text updated
+kappanhang uses command modes for grouped functionality. Press the command key, then the action key:
 
----
+| Command | Actions |
+|---------|---------|
+| `F` | Frequency entry: `F 14200000` Enter → set frequency |
+| `M` | Mode selection: `M USB` Enter → set mode |
+| `S` | Squelch: `S +` or `S -` → adjust squelch |
+| `G` | RF Gain: `G +` or `G -` → adjust RF gain |
+| `N` | Noise control: `N R` (toggle NR), `N R +` (NR on), `N R -` (NR off), `N B` (toggle NB), `N B +` (NB on), `N B -` (NB off) |
+| `V` | VFO/Receiver: `V A/B/M/S` (select), `V D` (dualwatch), `V T` (tracking), `V X` (exchange), `V =` (set equal), `V E` (equalize) |
 
-## Deliverables
-
-1. **hotkeys_cleaned.c** - Updated source file
-2. **COMMIT_MSG_RFGAIN_CLEANUP.txt** - Commit message
-3. **HOTKEY_CLEANUP_SUMMARY.md** - This document
-
----
-
-## Next Steps
-
-**Immediate**: Commit this change (simple cleanup, low risk)
-
-**Future** (requires more thought):
-- Comprehensive hotkey rethink
-- Consider usage patterns (HF SSB vs FM/AM vs VHF)
-- Document recommended workflows
-- Potentially add command mode for complex adjustments
-
----
-
-## Summary
-
-Removed 9 unused RF gain preset hotkeys (`!-*(`), simplifying the interface. Incremental adjustment with `'` and `;` remains and is sufficient. Clean, minimal change with minimal user impact.
+All command modes can be cancelled with `ESC`.
