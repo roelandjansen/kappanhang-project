@@ -64,7 +64,6 @@ static void print_hotkey_help(void) {
 	       "  + / -           TX power +/-\n"
 	       "  0-9 )           TX power 0-100%%\n"
 	       "  ' / ;           RF gain +/-\n"
-	       "  !-*(            RF gain 10-90%%\n"
 	       "  \" / :           Squelch +/-\n"
 	       "  r / /           Toggle noise reduction (NR)\n"
 	       "  N               Toggle noise blanker (NB)\n"
@@ -625,16 +624,7 @@ void handle_hotkey(char key) {
 	case '9':  HOTKEY_CMD(civ_control_set_pwr(90),             "can't set power");          break;
 	case ')':  HOTKEY_CMD(civ_control_set_pwr(100),            "can't set power");          break;
 
-	// RF gain (10-90% via Shift+digits, ' / ; for fine adjust)
-	case '!':  HOTKEY_CMD(civ_control_set_rf_gain(10),         "can't set rfgain");         break;
-	case '@':  HOTKEY_CMD(civ_control_set_rf_gain(20),         "can't set rfgain");         break;
-	case '#':  HOTKEY_CMD(civ_control_set_rf_gain(30),         "can't set rfgain");         break;
-	case '$':  HOTKEY_CMD(civ_control_set_rf_gain(40),         "can't set rfgain");         break;
-	case '%':  HOTKEY_CMD(civ_control_set_rf_gain(50),         "can't set rfgain");         break;
-	case '^':  HOTKEY_CMD(civ_control_set_rf_gain(60),         "can't set rfgain");         break;
-	case '&':  HOTKEY_CMD(civ_control_set_rf_gain(70),         "can't set rfgain");         break;
-	case '*':  HOTKEY_CMD(civ_control_set_rf_gain(80),         "can't set rfgain");         break;
-	case '(':  HOTKEY_CMD(civ_control_set_rf_gain(90),         "can't set rfgain");         break;
+	// RF gain (' / ; for fine adjust)
 	case '\'': HOTKEY_CMD(civ_control_inc_rf_gain(),           "can't increase rf gain");   break;
 	case ';':  HOTKEY_CMD(civ_control_dec_rf_gain(),           "can't decrease rf gain");   break;
 

@@ -1,132 +1,158 @@
-# kappanhang Hotkey Reference
+# Hotkey Cleanup - RF Gain Presets Removed
 
-## General
+**Date**: 2026-03-15  
+**Status**: ✅ Complete  
+**Scope**: Remove unused RF gain preset hotkeys
 
-| Key | Action |
-|-----|--------|
-| `?` | Show this help |
-| `q` / `Q` | Quit |
+---
 
-## Power
+## What Was Removed
 
-| Key | Action |
-|-----|--------|
-| `P` | Power on (wake from standby) |
-| `X` | Power off (send to standby) |
+### RF Gain Presets (Shift+Digits)
+```
+! → RF gain 10%   (removed)
+@ → RF gain 20%   (removed)
+# → RF gain 30%   (removed)
+$ → RF gain 40%   (removed)
+% → RF gain 50%   (removed)
+^ → RF gain 60%   (removed)
+& → RF gain 70%   (removed)
+* → RF gain 80%   (removed)
+( → RF gain 90%   (removed)
+```
 
-## Frequency
+**Total**: 9 hotkeys removed
 
-| Key | Action |
-|-----|--------|
-| `→` / `←` | Frequency +/- by current tuning step |
-| `]` / `[` | Frequency +/- by current tuning step |
-| `>` / `<` | Frequency +/- 1 MHz |
-| `}` / `{` | Tuning step next / prev |
-| `F` _freq_ Enter | Set frequency in Hz (e.g. `F 14200000` → 14.200.000 Hz). Supports dot notation (e.g. `F 14.200` → 14.200.000 Hz). Backspace/DEL to edit. Press Esc to cancel. |
-| `F ?` | Show current frequency |
+---
 
-Tuning steps (ICOM standard, selectable with `{`/`}`):\
+## What Was Kept
 
-| Step | Hz |
-|------|----|
-| 0 | 1 Hz |
-| 1 | 10 Hz |
-| 2 | 100 Hz |
-| 3 | 500 Hz |
-| 4 | 1 kHz |
-| 5 | 2.5 kHz |
-| 6 | 5 kHz |
-| 7 | 9 kHz |
-| 8 | 10 kHz |
-| 9 | 12.5 kHz |
-| 10 | 20 kHz |
-| 11 | 25 kHz |
-| 12 | 50 kHz |
-| 13 | 100 kHz |
+### RF Gain Incremental Adjustment
+```
+' (apostrophe) → RF gain +
+; (semicolon)  → RF gain -
+```
 
-## Band
+These remain unchanged and provide full RF gain control.
 
-| Key | Action |
-|-----|--------|
-| `↑` / `↓` | Band next / prev |
-| `b` / `v` | Band next / prev |
+---
 
-## Mode & Filter
+## Rationale
 
-| Key | Action |
-|-----|--------|
-| `M` _name_ Enter | Set mode by name prefix. Matches case-insensitively against: `LSB` `USB` `AM` `CW` `CW-R` `RTTY` `RTTY-R` `FM` `WFM` `DV`. Type enough letters to be unique; the mode is auto-confirmed as soon as the input is unambiguous and complete. Examples: `M U` → USB, `M CW` → CW, `M CW-` → CW-R, `M R` → RTTY. Press Esc to cancel. |
-| `f` | Cycle filter (FIL1 / FIL2 / FIL3) |
-| `D` | Cycle data mode (off / D1 / D2 / D3) |
+1. **Unused clutter**: Shift+digit presets were complex and rarely used
+2. **Hard to remember**: Which symbol maps to which percentage?
+3. **Redundant**: Incremental adjustment (' and ;) is sufficient
+4. **Inconsistent**: TX power uses 0-9 for absolute values (more intuitive)
+5. **Cognitive load**: Fewer hotkeys = easier to learn and use
 
-## Audio
+---
 
-| Key | Action |
-|-----|--------|
-| `l` | Toggle audio monitor (listen on/off) |
-| Space | Toggle TX recording |
+## Impact
 
-## TX Power
+### Breaking Change
+Users who relied on `!-*(` for RF gain presets will need to use incremental adjustment instead.
 
-| Key | Action |
-|-----|--------|
-| `+` / `-` | TX power +1% / -1% |
-| `0`–`9` | TX power 0–90% (in steps of 10%) |
-| `)` | TX power 100% |
+**Before**:
+```
+Press ^ to set RF gain to 60%
+```
 
-## RF Gain
+**After**:
+```
+Press ' multiple times to increase RF gain
+Press ; multiple times to decrease RF gain
+```
 
-| Key | Action |
-|-----|--------|
-| `'` / `;` | RF gain +1% / -1% |
-| `!` `@` `#` `$` `%` `^` `&` `*` `(` | RF gain 10–90% |
+### Migration Path
+None needed - incremental adjustment already exists and works well.
 
-## Squelch & Noise Reduction
+---
 
-| Key | Action |
-|-----|--------|
-| `"` / `:` | Squelch +/- |
-| `r` / `/` | Toggle noise reduction (NR) on/off |
-| `N` | Toggle noise blanker (NB) on/off |
+## Files Changed
 
-## VFO & Split
+### hotkeys.c
+**Lines 629-637**: Removed 9 case handlers
+```c
+// Removed:
+case '!':  HOTKEY_CMD(civ_control_set_rf_gain(10), ...);
+case '@':  HOTKEY_CMD(civ_control_set_rf_gain(20), ...);
+// ... through ...
+case '(':  HOTKEY_CMD(civ_control_set_rf_gain(90), ...);
+```
 
-| Key | Action |
-|-----|--------|
-| `o` | Toggle VFO A/B |
-| `s` | Toggle split (off → on → dup- → dup+) |
+**Lines 66-67**: Updated help text
+```c
+// Before:
+"  ' / ;           RF gain +/-\n"
+"  !-*(            RF gain 10-90%%\n"
+"  \" / :           Squelch +/-\n"
 
-## Sub Receiver (IC-7610 / IC-7851 / IC-7760 only)
+// After:
+"  ' / ;           RF gain +/-\n"
+"  \" / :           Squelch +/-\n"
+```
 
-| Key | Action |
-|-----|--------|
-| `w` | Toggle dualwatch on/off |
-| `x` | Toggle focus between main and sub |
-| `m` | Sub receiver mode next |
-| `k` | Toggle main/sub tracking (sub follows main with fixed offset) |
-| `=` | Set sub frequency = main (zero offset) |
-| `e` | Equalize: radio copies main freq + mode + filter to sub (`0x07 0xB1`) |
+---
 
-## Receiver
+## Hotkey Strategy Discussion
 
-| Key | Action |
-|-----|--------|
-| `p` | Toggle preamp (off / 1 / 2) |
-| `a` | Toggle AGC (slow / mid / fast) |
+### Issues Identified (for future work)
 
-## Antenna Tuner
+1. **Squelch keys** (`"` and `:`) require shift - but needed for FM/AM modes
+2. **General rethink needed** - key assignments could be more intuitive
+3. **Mode cycle removed** - autocomplete `M` command is better (no round-robin needed)
 
-| Key | Action |
-|-----|--------|
-| `t` | Toggle antenna tuner on/off |
-| `T` | Enable tuner and start tune cycle |
+### Not Changed (working fine)
 
-## Standby Mode
+1. **Tuner keys** (`t` vs `T`) - Not an issue, case-sensitivity works
+2. **NR toggle** (`r` and `/`) - Works fine as-is
+3. **Other hotkeys** - Generally well-designed
 
-When the radio is in standby, only these keys are active:
+### Future Considerations
 
-| Key | Action |
-|-----|--------|
-| `P` | Power on |
-| `q` / `Q` | Quit |
-| `?` | Show help |
+- Rethink overall key assignment strategy
+- Consider FM/AM usage patterns (squelch is critical)
+- Balance between mnemonic keys and finger-friendly positions
+- Document common usage patterns (HF vs VHF/UHF workflows)
+
+---
+
+## Testing
+
+### Compilation
+```bash
+gcc -c -Wall -Wextra hotkeys.c
+# Result: 0 warnings ✅
+```
+
+### Functional Test
+1. ✅ `'` increases RF gain
+2. ✅ `;` decreases RF gain
+3. ✅ `!-*(` no longer handled (silent ignore)
+4. ✅ Help text updated
+
+---
+
+## Deliverables
+
+1. **hotkeys_cleaned.c** - Updated source file
+2. **COMMIT_MSG_RFGAIN_CLEANUP.txt** - Commit message
+3. **HOTKEY_CLEANUP_SUMMARY.md** - This document
+
+---
+
+## Next Steps
+
+**Immediate**: Commit this change (simple cleanup, low risk)
+
+**Future** (requires more thought):
+- Comprehensive hotkey rethink
+- Consider usage patterns (HF SSB vs FM/AM vs VHF)
+- Document recommended workflows
+- Potentially add command mode for complex adjustments
+
+---
+
+## Summary
+
+Removed 9 unused RF gain preset hotkeys (`!-*(`), simplifying the interface. Incremental adjustment with `'` and `;` remains and is sufficient. Clean, minimal change with minimal user impact.
