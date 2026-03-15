@@ -57,7 +57,6 @@ static void print_hotkey_help(void) {
 	       "  ↑ / ↓           Band next / prev\n"
 	       "  } / {           Tuning step next / prev\n"
 	       "  > / <           Frequency +/- 1 MHz\n"
-	       "  b / v           Band next / prev\n"
 	       "  p               Toggle preamp\n"
 	       "  a               Toggle AGC\n"
 	       "  V A/B/M/S       Select VFO (A=VFO-A/Main, B=VFO-B/Sub, M=Main, S=Sub)\n"
@@ -997,9 +996,7 @@ void handle_hotkey(char key) {
 	case 'f':  HOTKEY_CMD(civ_control_inc_filter(),            "can't change filter");      break;
 	case 'D':  HOTKEY_CMD(civ_control_toggle_data_mode(),      "can't change datamode");    break;
 
-	// Band control
-	case 'b':  HOTKEY_CMD(civ_control_inc_band(),              "can't change band");        break;
-	case 'v':  HOTKEY_CMD(civ_control_dec_band(),              "can't change band");        break;
+	// Band control (arrow keys only - see escape sequence handler)
 
 	// RX controls
 	case 'p':  HOTKEY_CMD(civ_control_toggle_preamp(),         "can't change preamp");      break;
