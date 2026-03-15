@@ -51,7 +51,7 @@ static void print_hotkey_help(void) {
 	       "  T               Start tune cycle\n"
 	       "  M <name> Enter  Set mode by name prefix (LSB USB AM CW CW-R RTTY RTTY-R FM WFM DV)\n"
 	       "  f               Cycle filter (FIL1/FIL2/FIL3)\n"
-	       "  D               Cycle data mode (off/D1/D2/D3)\n"
+	       "  d               Cycle data mode (off/D1/D2/D3)\n"
 	       "  → / ←           Frequency +/- (by tuning step)\n"
 	       "  ↑ / ↓           Band next / prev\n"
 	       "  } / {           Tuning step next / prev\n"
@@ -64,7 +64,7 @@ static void print_hotkey_help(void) {
 	       "  V X             Exchange main/sub\n"
 	       "  V =             Set sub = main (zero offset)\n"
 	       "  V E             Equalize main/sub (radio copies main to sub)\n"
-	       "  s               Toggle split\n"
+	       "  V P             Toggle split\n"
 	       "  + / -           TX power +/-\n"
 	       "  0-9 )           TX power 0-100%%\n"
 	       "  G + / G -       RF gain +/-\n"
@@ -802,9 +802,25 @@ static void vfo_cmd_handle(char key) {
 		return;
 	}
 
+	// P = Toggle split
+	if (key == 'P' || key == 'p') {
+		printf("%c\n", key);
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			if (civ_control_toggle_split() != 0)
+				log_error("can't toggle split");
+		}
+		vfo_cmd_reset();
+		return;
+	}
+
 	// All other keys: show help and cancel
 	printf("\n");
-	log_print("press A/B/M/S (select), T (tracking), X (exchange), = (equal), E (equalize), D (dualwatch), or ESC");
+	log_print("press A/B/M/S (select), T (tracking), X (exchange), = (equal), E (equalize), D (dualwatch), P (split), or ESC");
 	vfo_cmd_reset();
 }
 
@@ -1111,7 +1127,7 @@ void handle_hotkey(char key) {
 		fflush(stdout);
 		break;
 	case 'f':  HOTKEY_CMD(civ_control_inc_filter(),            "can't change filter");      break;
-	case 'D':  HOTKEY_CMD(civ_control_toggle_data_mode(),      "can't change datamode");    break;
+	case 'd':  HOTKEY_CMD(civ_control_toggle_data_mode(),      "can't change datamode");    break;
 
 	// Band control (arrow keys only - see escape sequence handler)
 
@@ -1121,7 +1137,6 @@ void handle_hotkey(char key) {
 
 	// VFO / split
 	case 'V':  vfo_mode = true; printf("V"); fflush(stdout);                                break;
-	case 's':  HOTKEY_CMD(civ_control_toggle_split(),          "can't change split");       break;
 
 	// Frequency command mode
 	case 'F':
