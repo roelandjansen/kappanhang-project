@@ -435,7 +435,7 @@ static void format_ts(uint8_t ts_value, char* buf, size_t bufsize) {
 	};
 
 	if (ts_value >= sizeof(ts_hz) / sizeof(ts_hz[0])) {
-		snprintf(buf, bufsize, "???");
+		snprintf(buf, bufsize, "    ???");
 		return;
 	}
 
@@ -443,11 +443,11 @@ static void format_ts(uint8_t ts_value, char* buf, size_t bufsize) {
 
 	if (hz >= 1000) {
 		if (hz % 1000 == 0)
-			snprintf(buf, bufsize, "%u kHz", hz / 1000);
+			snprintf(buf, bufsize, "%3u kHz", hz / 1000);
 		else
-			snprintf(buf, bufsize, "%.1f kHz", hz / 1000.0);
+			snprintf(buf, bufsize, "%4.1f kHz", hz / 1000.0);
 	} else {
-		snprintf(buf, bufsize, "%u Hz", hz);
+		snprintf(buf, bufsize, "%3u Hz ", hz);
 	}
 }
 
@@ -482,7 +482,7 @@ static void do_print_freqmode(const civ_control_t* civ) {
 	char ts_str[16];
 	format_ts(civ->ts_value, ts_str, sizeof(ts_str));
 
-	log_print("freq: %s Hz  step: %-7s  mode: %-6s  filter: %s",
+	log_print("freq: %s Hz  step: %s  mode: %-6s  filter: %s",
 		freq_str,
 		ts_str,
 		civ_operating_modes[civ->operating_mode_idx].name,
