@@ -466,6 +466,12 @@ int stream_common_start(stream_common_t* sc) {
     };
     setsockopt(sc->sock_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(sc->sock_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    // Increase receive buffer to prevent packet loss during stereo audio bursts
+    // Default (~128KB) is too small for high-rate stereo streams
+    int rcvbuf_size = 1024 * 1024;  // 1 MB
+    setsockopt(sc->sock_fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf_size, sizeof(rcvbuf_size));
+
     if (connect(sc->sock_fd, res->ai_addr, res->ai_addrlen) < 0) {
         log_error("%s: failed to connect: %s", sc->name, strerror(errno));
         close(sc->sock_fd); sc->sock_fd = -1;
