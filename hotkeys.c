@@ -59,7 +59,8 @@ static void print_hotkey_help(void) {
 	       "  b / v           Band next / prev\n"
 	       "  p               Toggle preamp\n"
 	       "  a               Toggle AGC\n"
-	       "  o               Toggle VFO A/B\n"
+	       "  V A/B/M/S       Select VFO (A=VFO-A/Main, B=VFO-B/Sub, M=Main, S=Sub)\n"
+	       "  o               Toggle VFO A/B (legacy)\n"
 	       "  s               Toggle split\n"
 	       "  + / -           TX power +/-\n"
 	       "  0-9 )           TX power 0-100%%\n"
@@ -627,6 +628,84 @@ static void rfgain_cmd_handle(char key) {
 	rfgain_cmd_reset();
 }
 
+//
+// VFO command mode
+//
+// 'V' enters VFO command mode where user selects VFO/receiver.
+// Examples:
+//   V A       → VFO A (or Main on radios with Main/Sub)
+//   V B       → VFO B (or Sub on radios with Main/Sub)
+//   V M       → Main receiver (same as VA for now)
+//   V S       → Sub receiver (same as VB for now)
+//   V ESC     → Cancel
+//
+// Future: Split VA/VB vs VM/VS based on radio model (dual RX vs A/B VFOs)
+//
+
+static bool vfo_mode = false; // VFO command mode active?
+
+//
+// Reset VFO command mode
+//
+
+static void vfo_cmd_reset(void) {
+	vfo_mode = false;
+}
+
+//
+// Handle keypress in VFO command mode
+//
+
+static void vfo_cmd_handle(char key) {
+	// ESC cancels
+	if (key == '\x1b') {
+		printf("\n");
+		vfo_cmd_reset();
+		return;
+	}
+
+	// A or M = VFO A / Main
+	if (key == 'A' || key == 'a' || key == 'M' || key == 'm') {
+		printf("%c\n", key);
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			// For now, VA and VM both call set_vfo(VFO_A)
+			// Future: check radio model and use main/sub vs A/B accordingly
+			if (civ_control_set_vfo(CIV_VFO_A) != 0)
+				log_error("can't set VFO A");
+		}
+		vfo_cmd_reset();
+		return;
+	}
+
+	// B or S = VFO B / Sub
+	if (key == 'B' || key == 'b' || key == 'S' || key == 's') {
+		printf("%c\n", key);
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			// For now, VB and VS both call set_vfo(VFO_B)
+			// Future: check radio model and use main/sub vs A/B accordingly
+			if (civ_control_set_vfo(CIV_VFO_B) != 0)
+				log_error("can't set VFO B");
+		}
+		vfo_cmd_reset();
+		return;
+	}
+
+	// All other keys: show help and cancel
+	printf("\n");
+	log_print("press A, B, M, or S after V, or ESC to cancel");
+	vfo_cmd_reset();
+}
+
 
 // Called for each keypress from keyboard input thread.
 // Handles three input modes:
@@ -644,7 +723,7 @@ void handle_hotkey(char key) {
 	log_debug("hotkey: got key 0x%02x '%c'", (uint8_t)key, key >= 32 && key < 127 ? key : '.');
 
 	//
-	// Mode 1: Command modes active (mode-select, frequency-entry, squelch, or rf-gain)
+	// Mode 1: Command modes active (mode-select, frequency-entry, squelch, rf-gain, or vfo)
 	//
 
 	if (mode_mode) {
@@ -664,6 +743,11 @@ void handle_hotkey(char key) {
 
 	if (rfgain_mode) {
 		rfgain_cmd_handle(key);
+		return;
+	}
+
+	if (vfo_mode) {
+		vfo_cmd_handle(key);
 		return;
 	}
 
@@ -823,6 +907,7 @@ void handle_hotkey(char key) {
 	case 'a':  HOTKEY_CMD(civ_control_toggle_agc(),            "can't change agc");         break;
 
 	// VFO / split
+	case 'V':  vfo_mode = true; printf("V"); fflush(stdout);                                break;
 	case 'o':  HOTKEY_CMD(civ_control_toggle_vfo(),            "can't change vfo");         break;
 	case 's':  HOTKEY_CMD(civ_control_toggle_split(),          "can't change split");       break;
 
