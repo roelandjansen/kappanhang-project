@@ -615,6 +615,9 @@ static void civ_control_query_state(void) {
 	g_civ_control.waiting_data = true;
 	uint8_t addr = civ_addr();
 
+	// Initial delay to avoid rate limiting from address discovery
+	usleep(110000);
+
 	uint8_t q_freq[] = {0xFE, 0xFE, addr, 0xE0, 0x03, 0xFD};
 	init_cmd(&cmd_query_freq, "queryFreq", q_freq, sizeof(q_freq));
 	send_cmd(&cmd_query_freq);
@@ -1520,7 +1523,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				uint32_t new_freq = decode_freq_data(payload, 5);
 				civ->band_idx = find_band_idx(new_freq);
 				civ->last_vfo_freq_received_at = time(NULL);
-				if (cmd == 0x03)
+				if (cmd == 0x03 || cmd == 0x00)
 					civ->waiting_freq = false;
 				if (new_freq > 0 && new_freq != civ->freq) {
 					// Apply tracking before updating freq so we can compute delta

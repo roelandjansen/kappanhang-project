@@ -791,10 +791,12 @@ static void vfo_cmd_handle(char key) {
 		printf("%c\n", key);
 		fflush(stdout);
 		if (!g_control_stream.common.connected) {
-			// Not ready — discard silently
+			log_error("dualwatch: not connected");
 		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
-			// Waiting for initial state — discard silently
+			log_error("dualwatch: waiting for radio init (freq=%d mode=%d)",
+			          g_civ_control.waiting_freq, g_civ_control.waiting_mode);
 		} else {
+			log_print("dualwatch: calling toggle, has_sub_rx=%d", g_civ_control.has_sub_rx);
 			if (civ_control_toggle_dualwatch() != 0)
 				log_error("can't toggle dualwatch");
 		}
@@ -956,7 +958,9 @@ static void noise_cmd_handle(char key) {
 //
 
 void handle_hotkey(char key) {
-	log_debug("hotkey: got key 0x%02x '%c'", (uint8_t)key, key >= 32 && key < 127 ? key : '.');
+	// Temporarily using INFO level for V D debugging
+	if (key == 'V' || key == 'v' || key == 'D' || key == 'd')
+		log_print("hotkey: got key 0x%02x '%c' vfo_mode=%d", (uint8_t)key, key >= 32 && key < 127 ? key : '.', vfo_mode);
 
 	//
 	// Mode 1: Command modes active (mode-select, frequency-entry, squelch, rf-gain, vfo, or noise)
@@ -983,6 +987,7 @@ void handle_hotkey(char key) {
 	}
 
 	if (vfo_mode) {
+		log_print("hotkey: vfo_mode active, dispatching key 0x%02x '%c'", (uint8_t)key, key);
 		vfo_cmd_handle(key);
 		return;
 	}
@@ -1136,7 +1141,7 @@ void handle_hotkey(char key) {
 	case 'a':  HOTKEY_CMD(civ_control_toggle_agc(),            "can't change agc");         break;
 
 	// VFO / split
-	case 'V':  vfo_mode = true; printf("V "); fflush(stdout);                                break;
+	case 'V':  vfo_mode = true; log_print("hotkey: V pressed, vfo_mode=true"); printf("V "); fflush(stdout); break;
 
 	// Frequency command mode
 	case 'F':
