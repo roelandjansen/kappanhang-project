@@ -281,6 +281,8 @@ int civ_control_dec_sql(void);                         // Decrement squelch
 
 int civ_control_toggle_nr(void);                       // Toggle noise reduction
 int civ_control_toggle_nb(void);                       // Toggle noise blanker
+int civ_control_set_nr(bool enable);                   // Set noise reduction on/off
+int civ_control_set_nb(bool enable);                   // Set noise blanker on/off
 
 //
 // Frequency control

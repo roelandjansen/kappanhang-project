@@ -846,6 +846,22 @@ int civ_control_toggle_nb(void) {
 	return send_cmd(&cmd_set_nb_enabled);
 }
 
+int civ_control_set_nr(bool enable) {
+	uint8_t b = enable ? 1 : 0;
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x40, b, 0xFD};
+	init_cmd(&cmd_set_nr_enabled, "setNREnabled", packet, sizeof(packet));
+	log_print("noise reduction: %s", b ? "enabled" : "disabled");
+	return send_cmd(&cmd_set_nr_enabled);
+}
+
+int civ_control_set_nb(bool enable) {
+	uint8_t b = enable ? 1 : 0;
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x22, b, 0xFD};
+	init_cmd(&cmd_set_nb_enabled, "setNBEnabled", packet, sizeof(packet));
+	log_print("noise blanker: %s", b ? "enabled" : "disabled");
+	return send_cmd(&cmd_set_nb_enabled);
+}
+
 //
 // Frequency
 //

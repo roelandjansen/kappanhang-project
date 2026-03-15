@@ -69,8 +69,7 @@ static void print_hotkey_help(void) {
 	       "  0-9 )           TX power 0-100%%\n"
 	       "  G + / G -       RF gain +/-\n"
 	       "  S + / S -       Squelch +/-\n"
-	       "  r / /           Toggle noise reduction (NR)\n"
-	       "  N               Toggle noise blanker (NB)\n"
+	       "  N R/B           Noise reduction/blanker (NR toggle, NR+/-, NB toggle, NB+/-)\n"
 	       "  F <freq> Enter  Set frequency in Hz (e.g. F 14200000)\n"
 	       "  F ?             Show current frequency\n"
 	       "\n");
@@ -809,6 +808,124 @@ static void vfo_cmd_handle(char key) {
 	vfo_cmd_reset();
 }
 
+//
+// Noise command mode
+//
+// 'N' enters noise command mode for noise reduction/blanker control.
+// Examples:
+//   N R       → Toggle noise reduction
+//   N R +     → Noise reduction ON
+//   N R -     → Noise reduction OFF
+//   N B       → Toggle noise blanker
+//   N B +     → Noise blanker ON
+//   N B -     → Noise blanker OFF
+//   N ESC     → Cancel
+//
+
+static bool noise_mode = false; // Noise command mode active?
+static char noise_type = 0;     // 'R' or 'B' after N is pressed
+
+//
+// Reset noise command mode
+//
+
+static void noise_cmd_reset(void) {
+	noise_mode = false;
+	noise_type = 0;
+}
+
+//
+// Handle keypress in noise command mode
+//
+
+static void noise_cmd_handle(char key) {
+	// ESC cancels
+	if (key == '\x1b') {
+		printf("\n");
+		noise_cmd_reset();
+		return;
+	}
+
+	// If we haven't selected R or B yet
+	if (noise_type == 0) {
+		if (key == 'R' || key == 'r') {
+			noise_type = 'R';
+			printf("R");
+			fflush(stdout);
+			return;
+		}
+		if (key == 'B' || key == 'b') {
+			noise_type = 'B';
+			printf("B");
+			fflush(stdout);
+			return;
+		}
+		// Invalid key
+		printf("\n");
+		log_print("press R (reduction) or B (blanker) after N, or ESC");
+		noise_cmd_reset();
+		return;
+	}
+
+	// We have R or B, now check for +/- or just toggle
+	if (key == '+') {
+		printf("+\n");
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			if (noise_type == 'R') {
+				if (civ_control_set_nr(true) != 0)
+					log_error("can't enable noise reduction");
+			} else {
+				if (civ_control_set_nb(true) != 0)
+					log_error("can't enable noise blanker");
+			}
+		}
+		noise_cmd_reset();
+		return;
+	}
+
+	if (key == '-') {
+		printf("-\n");
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+			// Waiting for initial state — discard silently
+		} else {
+			if (noise_type == 'R') {
+				if (civ_control_set_nr(false) != 0)
+					log_error("can't disable noise reduction");
+			} else {
+				if (civ_control_set_nb(false) != 0)
+					log_error("can't disable noise blanker");
+			}
+		}
+		noise_cmd_reset();
+		return;
+	}
+
+	// Any other key = just toggle (for backwards compatibility)
+	printf("\n");
+	if (!g_control_stream.common.connected) {
+		// Not ready — discard silently
+	} else if (g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
+		// Waiting for initial state — discard silently
+	} else {
+		if (noise_type == 'R') {
+			if (civ_control_toggle_nr() != 0)
+				log_error("can't toggle noise reduction");
+		} else {
+			if (civ_control_toggle_nb() != 0)
+				log_error("can't toggle noise blanker");
+		}
+	}
+	noise_cmd_reset();
+}
+
 
 // Called for each keypress from keyboard input thread.
 // Handles three input modes:
@@ -826,7 +943,7 @@ void handle_hotkey(char key) {
 	log_debug("hotkey: got key 0x%02x '%c'", (uint8_t)key, key >= 32 && key < 127 ? key : '.');
 
 	//
-	// Mode 1: Command modes active (mode-select, frequency-entry, squelch, rf-gain, or vfo)
+	// Mode 1: Command modes active (mode-select, frequency-entry, squelch, rf-gain, vfo, or noise)
 	//
 
 	if (mode_mode) {
@@ -851,6 +968,11 @@ void handle_hotkey(char key) {
 
 	if (vfo_mode) {
 		vfo_cmd_handle(key);
+		return;
+	}
+
+	if (noise_mode) {
+		noise_cmd_handle(key);
 		return;
 	}
 
@@ -969,10 +1091,8 @@ void handle_hotkey(char key) {
 	// Squelch (S + / S -)
 	case 'S':  squelch_mode = true; printf("S"); fflush(stdout);                            break;
 
-	// Noise reduction / blanker
-	case '/':  /* fallthrough */
-	case 'r':  HOTKEY_CMD(civ_control_toggle_nr(),             "can't toggle nr");          break;
-	case 'N':  HOTKEY_CMD(civ_control_toggle_nb(),             "can't toggle nb");          break;
+	// Noise reduction / blanker command mode
+	case 'N':  noise_mode = true; printf("N"); fflush(stdout);                              break;
 
 	// Frequency control (arrow keys, > / <)
 	case '>':  HOTKEY_CMD(civ_control_inc_freq_mhz(),          "can't increase freq");      break;
