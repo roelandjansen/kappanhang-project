@@ -297,8 +297,10 @@ static bool seq_buf_got_retransmit_range(seq_buf_t* buf) {
 //
 // Caller must hold mutex.
 // Timeout = max(length_ms, 2 * RTT latency)
-// On timeout: unlock and set ignore flag to skip missing packets.
+// On timeout: retry up to MAX_RETRIES times, then give up and set ignore flag.
 //
+
+#define MAX_RETRANSMIT_RETRIES 4  // Match wfview's retry limit
 
 static bool seq_buf_check_lock_timeout(seq_buf_t* buf, uint32_t* retry_in_ms) {
 	time_t now = time(NULL);
@@ -315,7 +317,35 @@ static bool seq_buf_check_lock_timeout(seq_buf_t* buf, uint32_t* retry_in_ms) {
 		return false;  // Still locked
 	}
 
-	// Timeout expired - unlock
+	// Timeout expired - check if we should retry
+	if (buf->requested_retransmit && buf->retransmit_retry_count < MAX_RETRANSMIT_RETRIES) {
+		// Retry retransmit request
+		buf->retransmit_retry_count++;
+		buf->locked_at = now;  // Reset lock timer
+		*retry_in_ms = lock_duration;
+		
+		// Re-request retransmit via callback
+		if (buf->retransmit_callback) {
+			if (buf->retransmit_callback(buf->last_requested_retransmit_range,
+			                              buf->retransmit_callback_user_data) == 0) {
+				log_print("retransmit retry %u/%u for seq range %u-%u",
+				         buf->retransmit_retry_count, MAX_RETRANSMIT_RETRIES,
+				         buf->last_requested_retransmit_range.start,
+				         buf->last_requested_retransmit_range.end);
+				return false;  // Stay locked, retry in progress
+			}
+		}
+	}
+
+	// Max retries reached or no retransmit requested - give up
+	if (buf->retransmit_retry_count >= MAX_RETRANSMIT_RETRIES) {
+		log_print("giving up on retransmit after %u retries for seq range %u-%u",
+		         buf->retransmit_retry_count,
+		         buf->last_requested_retransmit_range.start,
+		         buf->last_requested_retransmit_range.end);
+	}
+
+	// Unlock
 	buf->locked_by_invalid_seq = false;
 
 	// Set ignore flag to skip missing packets until retransmit range end
@@ -403,6 +433,7 @@ static int seq_buf_get_locked(seq_buf_t* buf, seq_buf_entry_t* entry, uint32_t* 
 					buf->locked_by_invalid_seq = true;
 					buf->locked_at = time(NULL);
 					buf->requested_retransmit = false;
+					buf->retransmit_retry_count = 0;  // Reset retry counter for new gap
 					buf->ignore_missing_pkts_until_enabled = false;
 					*retry_in_ms = buf->length_ms;
 

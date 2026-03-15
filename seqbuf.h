@@ -76,6 +76,7 @@ typedef struct seq_buf {
 
 	bool            requested_retransmit;   // Retransmit requested?
 	seq_num_range_t last_requested_retransmit_range;  // Last requested range
+	uint8_t         retransmit_retry_count; // Retry count for current range
 
 	//
 	// Ignore missing packets mode
