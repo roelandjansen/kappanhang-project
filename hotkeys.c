@@ -60,7 +60,6 @@ static void print_hotkey_help(void) {
 	       "  p               Toggle preamp\n"
 	       "  a               Toggle AGC\n"
 	       "  V A/B/M/S       Select VFO (A=VFO-A/Main, B=VFO-B/Sub, M=Main, S=Sub)\n"
-	       "  o               Toggle VFO A/B (legacy)\n"
 	       "  s               Toggle split\n"
 	       "  + / -           TX power +/-\n"
 	       "  0-9 )           TX power 0-100%%\n"
@@ -908,7 +907,6 @@ void handle_hotkey(char key) {
 
 	// VFO / split
 	case 'V':  vfo_mode = true; printf("V"); fflush(stdout);                                break;
-	case 'o':  HOTKEY_CMD(civ_control_toggle_vfo(),            "can't change vfo");         break;
 	case 's':  HOTKEY_CMD(civ_control_toggle_split(),          "can't change split");       break;
 
 	// Frequency command mode
