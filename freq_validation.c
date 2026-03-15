@@ -27,6 +27,18 @@ static int validate_7300(uint64_t freq_hz) {
 }
 
 //
+// Validate frequency for IC-7300 Mark II (extended range)
+//
+
+static int validate_7300mk2(uint64_t freq_hz) {
+	if (freq_hz < FREQ_7300MK2_MIN_HZ || freq_hz > FREQ_7300MK2_MAX_HZ) {
+		log_error("frequency out of range: %llu Hz (valid: 0.030-74.8 MHz)", freq_hz);
+		return -1;
+	}
+	return 0;
+}
+
+//
 // Validate frequency for IC-9700 (VHF/UHF/SHF)
 //
 
@@ -98,6 +110,9 @@ int freq_validate(uint64_t freq_hz, radio_model_t model) {
 	case RADIO_MODEL_7300:
 		return validate_7300(freq_hz);
 	
+	case RADIO_MODEL_7300MK2:
+		return validate_7300mk2(freq_hz);
+	
 	case RADIO_MODEL_9700:
 		return validate_9700(freq_hz);
 	
@@ -129,6 +144,8 @@ const char* freq_get_range_description(radio_model_t model) {
 		return "IC-7760: 0.030-60 MHz (HF/6m)";
 	case RADIO_MODEL_7300:
 		return "IC-7300: 0.030-74.8 MHz (HF/6m)";
+	case RADIO_MODEL_7300MK2:
+		return "IC-7300 Mark II: 0.030-74.8 MHz (HF/6m extended)";
 	case RADIO_MODEL_9700:
 		return "IC-9700: 144-146/430-450/1240-1300 MHz (2m/70cm/23cm)";
 	case RADIO_MODEL_705:

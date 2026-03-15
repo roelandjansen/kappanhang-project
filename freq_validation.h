@@ -39,6 +39,10 @@
 // IC-7300 extended (has some VHF RX)
 #define FREQ_7300_MAX_HZ         74800000ULL       // 74.8 MHz
 
+// IC-7300 Mark II (extended TX range)
+#define FREQ_7300MK2_MIN_HZ         30000ULL       // 30 kHz
+#define FREQ_7300MK2_MAX_HZ      74800000ULL       // 74.8 MHz
+
 // IC-9700 (VHF/UHF/SHF)
 #define FREQ_9700_2M_MIN_HZ     144000000ULL       // 144 MHz (2m)
 #define FREQ_9700_2M_MAX_HZ     146000000ULL       // 146 MHz
@@ -62,14 +66,15 @@
 //
 
 typedef enum {
-	RADIO_MODEL_UNKNOWN = 0,
-	RADIO_MODEL_7610    = 7610,
-	RADIO_MODEL_7851    = 7851,
-	RADIO_MODEL_7760    = 7760,
-	RADIO_MODEL_7300    = 7300,
-	RADIO_MODEL_9700    = 9700,
-	RADIO_MODEL_705     = 705,
-	RADIO_MODEL_905     = 905,
+	RADIO_MODEL_UNKNOWN  = 0,
+	RADIO_MODEL_7610     = 7610,
+	RADIO_MODEL_7851     = 7851,
+	RADIO_MODEL_7760     = 7760,
+	RADIO_MODEL_7300     = 7300,
+	RADIO_MODEL_7300MK2  = 73002,   // IC-7300 Mark II (can't use 7300 again)
+	RADIO_MODEL_9700     = 9700,
+	RADIO_MODEL_705      = 705,
+	RADIO_MODEL_905      = 905,
 } radio_model_t;
 
 //
