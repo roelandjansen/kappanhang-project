@@ -129,6 +129,7 @@ static int      g_last_printed_filter_idx = -1;  // Last logged filter
 static int      g_last_printed_data_mode = -1;   // Last logged data mode
 static int      g_last_printed_ts_value = -1;    // Last logged tuning step
 static bool     g_last_printed_vfo_b = false;    // Last logged VFO state
+static uint32_t g_last_printed_sub_freq = 0;     // Last logged sub frequency
 
 //
 // Tuning step tracking (debounced)
@@ -462,7 +463,8 @@ static void do_print_freqmode(const civ_control_t* civ) {
 	    civ->filter_idx == g_last_printed_filter_idx &&
 	    civ->data_mode == g_last_printed_data_mode &&
 	    civ->ts_value == g_last_printed_ts_value &&
-	    civ->sub_active == g_last_printed_vfo_b)
+	    civ->sub_active == g_last_printed_vfo_b &&
+	    civ->sub_freq == g_last_printed_sub_freq)
 		return;
 
 	g_last_printed_freq       = civ->freq;
@@ -471,6 +473,7 @@ static void do_print_freqmode(const civ_control_t* civ) {
 	g_last_printed_data_mode  = civ->data_mode;
 	g_last_printed_ts_value   = civ->ts_value;
 	g_last_printed_vfo_b      = civ->sub_active;
+	g_last_printed_sub_freq   = civ->sub_freq;
 
 	char freq_str[16];
 	format_freq(civ->freq, freq_str, sizeof(freq_str));
@@ -487,12 +490,25 @@ static void do_print_freqmode(const civ_control_t* civ) {
 
 	const char* vfo_str = civ->sub_active ? "SUB " : "MAIN";
 
-	log_print("freq: %s Hz  step: %s  vfo: %s  mode: %-6s  filter: %s",
-		freq_str,
-		ts_str,
-		vfo_str,
-		civ_operating_modes[civ->operating_mode_idx].name,
-		filter_str);
+	// Show sub freq if dual receiver radio and sub freq is known
+	if (civ->has_sub_rx && civ->sub_freq > 0) {
+		char sub_freq_str[16];
+		format_freq(civ->sub_freq, sub_freq_str, sizeof(sub_freq_str));
+		log_print("MAIN: %s Hz  SUB: %s Hz  step: %s  vfo: %s  mode: %-6s  filter: %s",
+			freq_str,
+			sub_freq_str,
+			ts_str,
+			vfo_str,
+			civ_operating_modes[civ->operating_mode_idx].name,
+			filter_str);
+	} else {
+		log_print("freq: %s Hz  step: %s  vfo: %s  mode: %-6s  filter: %s",
+			freq_str,
+			ts_str,
+			vfo_str,
+			civ_operating_modes[civ->operating_mode_idx].name,
+			filter_str);
+	}
 
 	// Show audio monitor status only once at startup (if started with --silent)
 	if (!g_audio_status_printed && args_silent) {
@@ -1118,7 +1134,8 @@ int civ_control_toggle_tracking(void) {
 	civ->tracking = !civ->tracking;
 	if (civ->tracking && civ->freq > 0 && civ->sub_freq > 0)
 		civ->tracking_offset = (int32_t)civ->sub_freq - (int32_t)civ->freq;
-	log_print("tracking:                %3s", civ->tracking ? "ON" : "OFF");
+	log_print("tracking:                %3s  (main=%u sub=%u offset=%d)", 
+	          civ->tracking ? "ON" : "OFF", civ->freq, civ->sub_freq, civ->tracking_offset);
 	return 0;
 }
 
@@ -1791,9 +1808,11 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 					civ->last_vfo_freq_received_at = time(NULL);
 					if (changed) log_freqmode(civ);
 				} else if (payload[0] == 0x01) {
+					bool changed = (freq != civ->sub_freq);
 					civ->sub_freq = freq;
 					civ->waiting_sub_freq = false;
 					if (freq > 0) status_log_report_sub_frequency(freq);
+					if (changed) log_freqmode(civ);
 				}
 			}
 			break;
