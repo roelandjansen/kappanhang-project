@@ -278,13 +278,17 @@ static void update_audio_state_str(void) {
         return;
     }
     
+    const char* state_str;
     if (g_status_log.data->audio_rec_on) {
-        strcpy(g_status_log.data->audio_state_str, g_status_log.pregen.audio_rec);
+        state_str = g_status_log.pregen.audio_rec;
     } else if (g_status_log.data->audio_mon_on) {
-        strcpy(g_status_log.data->audio_state_str, g_status_log.pregen.audio_mon_on);
+        state_str = g_status_log.pregen.audio_mon_on;
     } else {
-        strcpy(g_status_log.data->audio_state_str, g_status_log.pregen.audio_off);
+        state_str = g_status_log.pregen.audio_off;
     }
+    
+    snprintf(g_status_log.data->audio_state_str, 
+             sizeof(g_status_log.data->audio_state_str), "%s", state_str);
 }
 
 // Report functions
@@ -334,7 +338,8 @@ void status_log_report_mode(const char* mode, bool data_mode, const char* filter
     pthread_mutex_lock(&g_status_log.mutex);
     if (g_status_log.data) {
         strncpy(g_status_log.data->mode, mode, sizeof(g_status_log.data->mode) - 1);
-        strcpy(g_status_log.data->data_mode, data_mode ? "-D" : "");
+        snprintf(g_status_log.data->data_mode, sizeof(g_status_log.data->data_mode), 
+                 "%s", data_mode ? "-D" : "");
         strncpy(g_status_log.data->filter, filter, sizeof(g_status_log.data->filter) - 1);
     }
     pthread_mutex_unlock(&g_status_log.mutex);
@@ -344,7 +349,8 @@ void status_log_report_sub_mode(const char* mode, bool data_mode, const char* fi
     pthread_mutex_lock(&g_status_log.mutex);
     if (g_status_log.data) {
         strncpy(g_status_log.data->sub_mode, mode, sizeof(g_status_log.data->sub_mode) - 1);
-        strcpy(g_status_log.data->sub_data_mode, data_mode ? "-D" : "");
+        snprintf(g_status_log.data->sub_data_mode, sizeof(g_status_log.data->sub_data_mode),
+                 "%s", data_mode ? "-D" : "");
         strncpy(g_status_log.data->sub_filter, filter, sizeof(g_status_log.data->sub_filter) - 1);
     }
     pthread_mutex_unlock(&g_status_log.mutex);
@@ -480,66 +486,59 @@ static void status_log_update(void) {
     
     status_log_data_t* d = g_status_log.data;
     
-    // Build line 1: audio state + filter + preamp + agc + nr + rf gain + sql
-    char line1_tmp[256] = {0};
-    strcat(line1_tmp, d->audio_state_str);
+    // Build line 1: audio state + filter + preamp + agc + nr + nb + rf gain + sql
+    char line1_tmp[256];
+    int pos = 0;
     
-    if (d->filter[0]) {
-        strcat(line1_tmp, " ");
-        strcat(line1_tmp, d->filter);
+    // Start with audio state
+    pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, "%s", d->audio_state_str);
+    
+    // Add optional fields with space separator
+    if (d->filter[0] && pos < (int)sizeof(line1_tmp)) {
+        pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " %s", d->filter);
     }
-    if (d->preamp[0]) {
-        strcat(line1_tmp, " ");
-        strcat(line1_tmp, d->preamp);
+    if (d->preamp[0] && pos < (int)sizeof(line1_tmp)) {
+        pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " %s", d->preamp);
     }
-    if (d->agc[0]) {
-        strcat(line1_tmp, " ");
-        strcat(line1_tmp, d->agc);
+    if (d->agc[0] && pos < (int)sizeof(line1_tmp)) {
+        pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " %s", d->agc);
     }
-    if (d->nr_enabled) {
-        strcat(line1_tmp, " NR");
+    if (d->nr_enabled && pos < (int)sizeof(line1_tmp)) {
+        pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " NR");
     }
-    if (d->nb_enabled) {
-        strcat(line1_tmp, " NB");
+    if (d->nb_enabled && pos < (int)sizeof(line1_tmp)) {
+        pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " NB");
     }
-    if (d->rf_gain[0]) {
-        strcat(line1_tmp, " rfg ");
-        strcat(line1_tmp, d->rf_gain);
+    if (d->rf_gain[0] && pos < (int)sizeof(line1_tmp)) {
+        pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " rfg %s", d->rf_gain);
     }
-    if (d->sql[0]) {
-        strcat(line1_tmp, " sql ");
-        strcat(line1_tmp, d->sql);
+    if (d->sql[0] && pos < (int)sizeof(line1_tmp)) {
+        pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " sql %s", d->sql);
     }
     
     // Build line 2: state + frequency + ts + mode + split + tx power + swr
     char line2_tmp[256] = {0};
-    char state_str[64] = {0};
+    char state_str[64];
     
     if (d->tune) {
-        strcpy(state_str, g_status_log.pregen.state_tune);
+        snprintf(state_str, sizeof(state_str), "%s", g_status_log.pregen.state_tune);
     } else if (d->ptt) {
-        strcpy(state_str, g_status_log.pregen.state_tx);
+        snprintf(state_str, sizeof(state_str), "%s", g_status_log.pregen.state_tx);
     } else {
         // RX mode
         char s_padded[16];
-        char ovf_str[32] = {0};
-        
-        if (d->ovf) {
-            strcpy(ovf_str, g_status_log.pregen.ovf);
-        }
+        const char* ovf_str = d->ovf ? g_status_log.pregen.ovf : "";
         
         if (strlen(d->s) <= 2) {
             char temp[16];
-            snprintf(temp, sizeof(temp), "  ");
-            strcat(temp, d->s);
+            snprintf(temp, sizeof(temp), "  %s", d->s);
             pad_right(s_padded, temp, 4);
             snprintf(state_str, sizeof(state_str), "%s%s %s%s",
                      g_status_log.pregen.rx_color_start, s_padded, 
                      COLOR_RESET, ovf_str);
         } else {
             char temp[16];
-            snprintf(temp, sizeof(temp), " ");
-            strcat(temp, d->s);
+            snprintf(temp, sizeof(temp), " %s", d->s);
             pad_right(s_padded, temp, 5);
             snprintf(state_str, sizeof(state_str), "%s%s%s%s",
                      g_status_log.pregen.rx_color_start, s_padded,
@@ -547,50 +546,47 @@ static void status_log_update(void) {
         }
     }
     
-    strcat(line2_tmp, state_str);
+    pos = snprintf(line2_tmp, sizeof(line2_tmp), "%s", state_str);
     
     // Frequency
-    char freq_str[32];
-    snprintf(freq_str, sizeof(freq_str), " %.6f", (double)d->frequency / 1000000.0);
-    strcat(line2_tmp, freq_str);
+    if (pos < (int)sizeof(line2_tmp)) {
+        pos += snprintf(line2_tmp + pos, sizeof(line2_tmp) - pos, 
+                        " %.6f", (double)d->frequency / 1000000.0);
+    }
     
     // TS
-    if (d->ts[0]) {
-        strcat(line2_tmp, " ");
-        strcat(line2_tmp, d->ts);
+    if (d->ts[0] && pos < (int)sizeof(line2_tmp)) {
+        pos += snprintf(line2_tmp + pos, sizeof(line2_tmp) - pos, " %s", d->ts);
     }
     
     // Mode
-    if (d->mode[0]) {
-        strcat(line2_tmp, " ");
-        strcat(line2_tmp, d->mode);
-        strcat(line2_tmp, d->data_mode);
+    if (d->mode[0] && pos < (int)sizeof(line2_tmp)) {
+        pos += snprintf(line2_tmp + pos, sizeof(line2_tmp) - pos, 
+                        " %s%s", d->mode, d->data_mode);
     }
     
     // Split
-    if (d->split[0]) {
-        strcat(line2_tmp, " ");
-        strcat(line2_tmp, d->split);
-        
+    if (d->split[0] && pos < (int)sizeof(line2_tmp)) {
         if (d->split_mode == 1) {
-            char split_info[128];
-            snprintf(split_info, sizeof(split_info), "/%.6f/%s%s/%s",
-                     (double)d->sub_frequency / 1000000.0,
-                     d->sub_mode, d->sub_data_mode, d->sub_filter);
-            strcat(line2_tmp, split_info);
+            pos += snprintf(line2_tmp + pos, sizeof(line2_tmp) - pos,
+                            " %s/%.6f/%s%s/%s",
+                            d->split,
+                            (double)d->sub_frequency / 1000000.0,
+                            d->sub_mode, d->sub_data_mode, d->sub_filter);
+        } else {
+            pos += snprintf(line2_tmp + pos, sizeof(line2_tmp) - pos, " %s", d->split);
         }
     }
     
     // TX power
-    if (d->tx_power[0]) {
-        strcat(line2_tmp, " txpwr ");
-        strcat(line2_tmp, d->tx_power);
+    if (d->tx_power[0] && pos < (int)sizeof(line2_tmp)) {
+        pos += snprintf(line2_tmp + pos, sizeof(line2_tmp) - pos, 
+                        " txpwr %s", d->tx_power);
     }
     
     // SWR (only when transmitting)
-    if ((d->tune || d->ptt) && d->swr[0]) {
-        strcat(line2_tmp, " SWR");
-        strcat(line2_tmp, d->swr);
+    if ((d->tune || d->ptt) && d->swr[0] && pos < (int)sizeof(line2_tmp)) {
+        pos += snprintf(line2_tmp + pos, sizeof(line2_tmp) - pos, " SWR%s", d->swr);
     }
     
     // Build line 3: uptime + rtt + network stats + hourly estimates

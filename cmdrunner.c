@@ -108,7 +108,9 @@ static char** parse_cmdline(const char* cmdline, int* argc) {
 	}
 
 	// Parse again to fill argv (second pass)
-	strcpy(copy, cmdline);
+	// Safe: copy was allocated via strdup(cmdline), same size
+	size_t cmdline_len = strlen(cmdline);
+	memcpy(copy, cmdline, cmdline_len + 1);  // +1 for null terminator
 	int i = 0;
 	token = strtok(copy, " ");
 	while (token && i < *argc) {
