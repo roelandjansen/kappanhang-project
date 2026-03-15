@@ -513,12 +513,12 @@ static void status_log_update(void) {
         pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " rfg %s", d->rf_gain);
     }
     if (d->sql[0] && pos < (int)sizeof(line1_tmp)) {
-        pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " sql %s", d->sql);
+        snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " sql %s", d->sql);
     }
     
     // Build line 2: state + frequency + ts + mode + split + tx power + swr
     char line2_tmp[256] = {0};
-    char state_str[64];
+    char state_str[96];  // Increased from 64: rx_color[32] + s_padded[16] + space + RESET[4] + ovf[32] = 85 bytes max
     
     if (d->tune) {
         snprintf(state_str, sizeof(state_str), "%s", g_status_log.pregen.state_tune);
@@ -586,7 +586,7 @@ static void status_log_update(void) {
     
     // SWR (only when transmitting)
     if ((d->tune || d->ptt) && d->swr[0] && pos < (int)sizeof(line2_tmp)) {
-        pos += snprintf(line2_tmp + pos, sizeof(line2_tmp) - pos, " SWR%s", d->swr);
+        snprintf(line2_tmp + pos, sizeof(line2_tmp) - pos, " SWR%s", d->swr);
     }
     
     // Build line 3: uptime + rtt + network stats + hourly estimates
