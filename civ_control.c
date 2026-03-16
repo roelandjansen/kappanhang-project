@@ -2030,13 +2030,13 @@ static void* civ_control_loop(void* arg) {
 			send_cmd(&cmd_poll_dualwatch);
 		}
 
-		// Poll sub frequency every 1s when dualwatch is active
+		// Poll sub frequency every 500ms when dualwatch is active
 		if (civ->has_sub_rx && civ->dualwatch) {
 			struct timespec ts_now;
 			clock_gettime(CLOCK_MONOTONIC, &ts_now);
 			long ms_since_sub_poll = (ts_now.tv_sec - last_sub_poll.tv_sec) * 1000 +
 			                         (ts_now.tv_nsec - last_sub_poll.tv_nsec) / 1000000;
-			if (ms_since_sub_poll >= 1000) {
+			if (ms_since_sub_poll >= 500) {
 				last_sub_poll = ts_now;
 				uint8_t addr = civ->radio_address ? civ->radio_address : args_civ_address;
 				uint8_t q_sub[] = {0xFE, 0xFE, addr, 0xE0, 0x25, 0x01, 0xFD};
