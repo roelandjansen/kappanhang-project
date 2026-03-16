@@ -22,8 +22,11 @@
 | `→` / `←` | Frequency +/- by current tuning step |
 | `>` / `<` | Frequency +/- 1 MHz |
 | `}` / `{` | Tuning step next / prev |
-| `F` _freq_ Enter | Set frequency in Hz (e.g. `F 14200000` → 14.200.000 Hz). Supports dot notation (e.g. `F 14.200` → 14.200.000 Hz). Backspace/DEL to edit. Press Esc to cancel. |
+| `F` _freq_ Enter | Set MAIN frequency in Hz (e.g. `F 14200000` → 14.200.000 Hz). Supports dot notation (e.g. `F 14.200` → 14.200.000 Hz). Backspace/DEL to edit. Press Esc to cancel. |
+| `F S` _freq_ Enter | Set SUB frequency (dual RX radios only). Example: `F S 14.201` |
 | `F ?` | Show current frequency |
+
+**Tracking**: When tracking is enabled (`V T`), setting MAIN with `F` will automatically move SUB by the same amount, preserving the offset.
 
 Tuning steps (ICOM standard, selectable with `{`/`}`):
 
@@ -109,8 +112,8 @@ All VFO and dual receiver functions are under the `V` command mode:
 | `V D` | Toggle dualwatch (sub receiver on/off) |
 | `V T` | Toggle main/sub tracking (sub follows main with fixed offset) |
 | `V X` | Exchange main/sub frequencies |
-| `V =` | Set sub frequency = main (zero offset) |
-| `V E` | Equalize: radio copies main freq + mode + filter to sub (`0x07 0xB1`) |
+| `V =` | Set sub frequency = main frequency (software-side, resets tracking offset to 0) |
+| `V E` | Equalize: radio copies main freq + mode + filter to sub (CI-V `0x07 0xB1`) |
 | `V P` | Toggle split (off → on → dup- → dup+) |
 
 **Note**: `V A/B` and `V M/S` are currently identical. Future versions will differentiate based on radio model (dual RX radios with Main/Sub vs VFO A/B radios).
@@ -145,7 +148,7 @@ kappanhang uses command modes for grouped functionality. Press the command key, 
 
 | Command | Actions |
 |---------|---------|
-| `F` | Frequency entry: `F 14200000` Enter → set frequency |
+| `F` | Frequency entry: `F 14.200` Enter → set MAIN frequency, `F S 14.201` Enter → set SUB frequency |
 | `M` | Mode selection: `M USB` Enter → set mode |
 | `S` | Squelch: `S +` or `S -` → adjust squelch |
 | `G` | RF Gain: `G +` or `G -` → adjust RF gain |
