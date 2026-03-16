@@ -947,11 +947,14 @@ int civ_control_set_main_vfo_freq(uint32_t freq) {
 		g_reply_queue[last].freq = freq;
 	}
 	// Apply tracking: move sub by same delta if tracking is on
-	if (result == 0 && g_civ_control.has_sub_rx && g_civ_control.tracking &&
+	// Do this regardless of send_cmd result since we've already done the optimistic update
+	if (g_civ_control.has_sub_rx && g_civ_control.tracking &&
 	    g_civ_control.sub_freq > 0) {
 		int32_t new_sub = (int32_t)freq + g_civ_control.tracking_offset;
-		if (new_sub > 0)
+		if (new_sub > 0) {
+			usleep(110000);  // Wait for rate limit window
 			civ_control_set_sub_vfo_freq((uint32_t)new_sub);
+		}
 	}
 	// Always confirm with a 0x03 query: the rig silently ignores 0x05 for
 	// out-of-range frequencies without sending a NAK, so the only way to

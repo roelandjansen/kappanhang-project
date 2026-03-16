@@ -154,6 +154,7 @@ static void handle_escape_sequence(void) {
 static char freq_buf[20] = {0};  // Frequency input buffer (digits and dots)
 static int  freq_len     = 0;    // Current buffer length
 static bool freq_mode    = false; // Frequency command mode active?
+static bool freq_target_sub = false; // Target SUB VFO instead of MAIN
 
 //
 // Reset frequency command mode
@@ -162,6 +163,7 @@ static bool freq_mode    = false; // Frequency command mode active?
 static void freq_cmd_reset(void) {
 	freq_len  = 0;
 	freq_mode = false;
+	freq_target_sub = false;
 	memset(freq_buf, 0, sizeof(freq_buf));
 }
 
@@ -270,7 +272,13 @@ static void freq_cmd_handle(char key) {
 				if (freq > 0) {
 					// Validate frequency for radio model
 					if (freq_validate((uint64_t)freq, (radio_model_t)g_civ_control.radio_model) == 0) {
-						if (civ_control_set_main_vfo_freq(freq) == 0)
+						int result;
+						if (freq_target_sub && g_civ_control.has_sub_rx) {
+							result = civ_control_set_sub_vfo_freq(freq);
+						} else {
+							result = civ_control_set_main_vfo_freq(freq);
+						}
+						if (result == 0)
 							civ_control_print_freqmode();
 						else
 							log_error("can't set freq");
@@ -282,6 +290,19 @@ static void freq_cmd_handle(char key) {
 			}
 		}
 		freq_cmd_reset();
+		return;
+	}
+
+	// S at start of input targets SUB VFO
+	if ((key == 'S' || key == 's') && freq_len == 0 && !freq_target_sub) {
+		if (g_civ_control.has_sub_rx) {
+			freq_target_sub = true;
+			printf("S ");
+			fflush(stdout);
+		} else {
+			log_print("sub receiver not supported on this model");
+			freq_cmd_reset();
+		}
 		return;
 	}
 
