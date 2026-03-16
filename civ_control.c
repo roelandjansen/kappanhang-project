@@ -1443,11 +1443,22 @@ int civ_control_toggle_agc(void) {
 //
 
 int civ_control_set_vfo(uint8_t vfo) {
-	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x07, vfo, 0xFD};
+	civ_control_t* civ = &g_civ_control;
+	uint8_t subcmd;
+	
+	// For dual-receiver radios (IC-7610/7851/7760), use Main/Sub select (0xD0/0xD1)
+	// For single-receiver radios, use VFO A/B select (0x00/0x01)
+	if (civ->has_sub_rx) {
+		subcmd = (vfo == 0) ? 0xD0 : 0xD1;  // 0xD0 = Main, 0xD1 = Sub
+	} else {
+		subcmd = (vfo == 0) ? 0x00 : 0x01;  // 0x00 = VFO A, 0x01 = VFO B
+	}
+	
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x07, subcmd, 0xFD};
 	init_cmd(&cmd_set_vfo, "setVFO", packet, sizeof(packet));
 	int result = send_cmd(&cmd_set_vfo);
-	// Note: vfo state will be updated when radio responds with 0x07 0xD0/0xD1
-	// We don't optimistically update here to avoid race with radio response
+	if (result == 0)
+		log_print("vfo:                    %4s", (vfo == 0) ? "MAIN" : "SUB");
 	return result;
 }
 
@@ -1596,11 +1607,9 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				switch (payload[0]) {
 					case 0xD0:
 						civ->sub_active = false;
-						log_print("VFO selected:            MAIN");
 						break;
 					case 0xD1:
 						civ->sub_active = true;
-						log_print("VFO selected:            SUB");
 						break;
 					case 0xD2:
 						// Read response for focus query: payload[1] = 0x00 (main) or 0x01 (sub)
@@ -2021,13 +2030,13 @@ static void* civ_control_loop(void* arg) {
 			send_cmd(&cmd_poll_dualwatch);
 		}
 
-		// Poll sub frequency every 250ms when dualwatch is active (faster tracking)
+		// Poll sub frequency every 1s when dualwatch is active
 		if (civ->has_sub_rx && civ->dualwatch) {
 			struct timespec ts_now;
 			clock_gettime(CLOCK_MONOTONIC, &ts_now);
 			long ms_since_sub_poll = (ts_now.tv_sec - last_sub_poll.tv_sec) * 1000 +
 			                         (ts_now.tv_nsec - last_sub_poll.tv_nsec) / 1000000;
-			if (ms_since_sub_poll >= 250) {
+			if (ms_since_sub_poll >= 1000) {
 				last_sub_poll = ts_now;
 				uint8_t addr = civ->radio_address ? civ->radio_address : args_civ_address;
 				uint8_t q_sub[] = {0xFE, 0xFE, addr, 0xE0, 0x25, 0x01, 0xFD};
