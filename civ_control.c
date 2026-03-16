@@ -1134,8 +1134,8 @@ int civ_control_toggle_tracking(void) {
 	civ->tracking = !civ->tracking;
 	if (civ->tracking && civ->freq > 0 && civ->sub_freq > 0)
 		civ->tracking_offset = (int32_t)civ->sub_freq - (int32_t)civ->freq;
-	log_print("tracking:                %3s  (main=%u sub=%u offset=%d)", 
-	          civ->tracking ? "ON" : "OFF", civ->freq, civ->sub_freq, civ->tracking_offset);
+	log_print("tracking:                %3s  offset: %+d Hz", 
+	          civ->tracking ? "ON" : "OFF", civ->tracking_offset);
 	return 0;
 }
 
@@ -1948,6 +1948,7 @@ static void* civ_control_loop(void* arg) {
 	time_t last_tune_poll    = 0;
 	time_t last_status_print = 0;
 	time_t last_dw_poll      = 0;
+	struct timespec last_sub_poll = {0, 0};  // Sub freq poll (ms precision)
 
 	while (!civ->stop_requested) {
 		time_t now = time(NULL);
@@ -2018,6 +2019,22 @@ static void* civ_control_loop(void* arg) {
 			static civ_cmd_t cmd_poll_dualwatch;
 			init_cmd(&cmd_poll_dualwatch, "pollDualwatch", q_dw, sizeof(q_dw));
 			send_cmd(&cmd_poll_dualwatch);
+		}
+
+		// Poll sub frequency every 250ms when dualwatch is active (faster tracking)
+		if (civ->has_sub_rx && civ->dualwatch) {
+			struct timespec ts_now;
+			clock_gettime(CLOCK_MONOTONIC, &ts_now);
+			long ms_since_sub_poll = (ts_now.tv_sec - last_sub_poll.tv_sec) * 1000 +
+			                         (ts_now.tv_nsec - last_sub_poll.tv_nsec) / 1000000;
+			if (ms_since_sub_poll >= 250) {
+				last_sub_poll = ts_now;
+				uint8_t addr = civ->radio_address ? civ->radio_address : args_civ_address;
+				uint8_t q_sub[] = {0xFE, 0xFE, addr, 0xE0, 0x25, 0x01, 0xFD};
+				static civ_cmd_t cmd_poll_sub_freq;
+				init_cmd(&cmd_poll_sub_freq, "pollSubFreq", q_sub, sizeof(q_sub));
+				send_cmd(&cmd_poll_sub_freq);
+			}
 		}
 
 		if (civ->power_on_pending && civ->freq == 0) {
