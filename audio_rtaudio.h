@@ -26,8 +26,10 @@ typedef struct RtAudioOpaque RtAudioOpaque;
 //
 
 typedef struct {
-	RtAudioOpaque*  dac;                    // RtAudio device context (opaque)
+	RtAudioOpaque*  dac;                    // RtAudio output device context (opaque)
+	RtAudioOpaque*  adc;                    // RtAudio input device context (opaque)
 	bool            playback_enabled;       // Is playback currently enabled?
+	bool            capture_enabled;        // Is mic capture currently enabled?
 	int             channels;               // Number of audio channels (1=mono, 2=stereo)
 } audio_rtaudio_t;
 
@@ -39,6 +41,15 @@ int  audio_rtaudio_init(audio_rtaudio_t* audio, const char* device_name, int cha
 void audio_rtaudio_deinit(audio_rtaudio_t* audio);                                       // Cleanup RtAudio
 void audio_rtaudio_queue(audio_rtaudio_t* audio, const uint8_t* data, size_t len);      // Queue audio for playback
 void audio_rtaudio_toggle_playback(audio_rtaudio_t* audio);                              // Toggle playback on/off
+
+//
+// TX capture functions
+//
+
+int  audio_rtaudio_start_capture(audio_rtaudio_t* audio);                               // Start mic capture
+void audio_rtaudio_stop_capture(audio_rtaudio_t* audio);                                // Stop mic capture
+size_t audio_rtaudio_read_tx(int16_t* out, size_t samples);                             // Read samples from TX buffer
+size_t audio_rtaudio_tx_available(void);                                                // Get available TX samples
 
 #ifdef __cplusplus
 }

@@ -42,6 +42,7 @@ typedef struct audio_stream {
 	seq_buf_t*      rx_seq_buf;             // RX sequence buffer (reordering)
 
 	uint16_t        audio_send_seq;         // TX sequence number
+	bool            tx_active;              // TX audio active (mic capture running)
 
 	char*           device_name;            // Audio device name
 	bool            initialized;            // Stream initialized?

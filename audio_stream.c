@@ -387,6 +387,10 @@ static void* audio_stream_loop(void* arg) {
     uint8_t silent_audio_part2[AUDIO_PART2_PCM_SIZE];
     memset(silent_audio_part1, 0, sizeof(silent_audio_part1));
     memset(silent_audio_part2, 0, sizeof(silent_audio_part2));
+
+    // TX audio buffer: 960 samples = 1920 bytes (part1 682 samples + part2 278 samples)
+    int16_t tx_samples[960];
+
     uint64_t last_tx_time = 0;
     const uint64_t TX_INTERVAL_US = 20000;
     while (!s->stop_requested) {
@@ -439,8 +443,30 @@ static void* audio_stream_loop(void* arg) {
         clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t now_us = (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
         if (now_us - last_tx_time >= TX_INTERVAL_US) {
+#ifdef USE_RTAUDIO
+            if (s->tx_active) {
+                // TX active: read mic samples and send
+                // Need 960 samples per 20ms (48kHz)
+                // Part1: 682 samples (1364 bytes), Part2: 278 samples (556 bytes)
+                size_t available = audio_rtaudio_tx_available();
+                if (available >= 960) {
+                    audio_rtaudio_read_tx(tx_samples, 960);
+                    audio_stream_send_part1(s, (uint8_t*)tx_samples, AUDIO_PART1_PCM_SIZE);
+                    audio_stream_send_part2(s, (uint8_t*)(tx_samples + 682), AUDIO_PART2_PCM_SIZE);
+                } else {
+                    // Underrun: send silence
+                    audio_stream_send_part1(s, silent_audio_part1, sizeof(silent_audio_part1));
+                    audio_stream_send_part2(s, silent_audio_part2, sizeof(silent_audio_part2));
+                }
+            } else {
+                // Not TX: send silence
+                audio_stream_send_part1(s, silent_audio_part1, sizeof(silent_audio_part1));
+                audio_stream_send_part2(s, silent_audio_part2, sizeof(silent_audio_part2));
+            }
+#else
             audio_stream_send_part1(s, silent_audio_part1, sizeof(silent_audio_part1));
             audio_stream_send_part2(s, silent_audio_part2, sizeof(silent_audio_part2));
+#endif
             last_tx_time = now_us;
         }
         usleep(5000);
@@ -612,14 +638,37 @@ void audio_stream_toggle_playback(void) {
 	}
 }
 //
-// Toggle PTT (TX audio path not yet implemented)
+// Toggle PTT and TX audio capture
 //
 
 void audio_stream_toggle_recording(void) {
 	bool new_state = !g_civ_control.ptt;
-	if (civ_control_set_ptt(new_state) == 0) {
-		log_print("PTT %s (TX audio: not yet implemented)", new_state ? "ON" : "OFF");
+
+	if (new_state) {
+		// Starting TX
+#ifdef USE_RTAUDIO
+		if (audio_rtaudio_start_capture(&g_rtaudio) != 0) {
+			log_print("TX: failed to start mic capture");
+			return;
+		}
+#endif
+		g_audio_stream.tx_active = true;
+		if (civ_control_set_ptt(true) == 0) {
+			log_print("TX: PTT ON");
+		} else {
+			log_print("TX: PTT command failed");
+			g_audio_stream.tx_active = false;
+#ifdef USE_RTAUDIO
+			audio_rtaudio_stop_capture(&g_rtaudio);
+#endif
+		}
 	} else {
-		log_print("PTT toggle failed");
+		// Ending TX
+		g_audio_stream.tx_active = false;
+		civ_control_set_ptt(false);
+#ifdef USE_RTAUDIO
+		audio_rtaudio_stop_capture(&g_rtaudio);
+#endif
+		log_print("TX: PTT OFF");
 	}
 }
