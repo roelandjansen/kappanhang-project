@@ -20,20 +20,14 @@ Expected files:
 ```bash
 cd kappanhang
 
-# Clean previous builds
-make -f Makefile.rtaudio clean
-
-# Build with RtAudio
-make -f Makefile.rtaudio USE_RTAUDIO=1
+# Clean and build (RtAudio is auto-detected)
+make clean && make
 ```
 
 Expected output:
 ```
-Building with RtAudio backend
-RtAudio pkg-config not found, trying common paths...
-Found RtAudio at /usr/include/rtaudio/
-gcc -Wall -Wextra ... -DUSE_RTAUDIO -DRTAUDIO_SYSTEM_HEADER ...
-g++ -Wall -Wextra ... -DUSE_RTAUDIO -DRTAUDIO_SYSTEM_HEADER ...
+Building with BOTH PulseAudio + RtAudio backends
+...
 ```
 
 ## Verify RtAudio backend
@@ -53,10 +47,10 @@ Look for:
 
 ```bash
 # Start with stereo
-./kappanhang -a <radio_ip> -S
+./kappanhang -a <radio_ip> --stereo
 
-# Enable dual watch on radio (w hotkey)
-# Listen for clean stereo separation (no hickups)
+# Enable dual watch on radio (V D hotkey)
+# Listen for clean stereo separation (no hiccups)
 ```
 
 ## Troubleshooting
@@ -99,16 +93,17 @@ The Makefile should auto-detect. If it fails, manually check:
 ls /usr/include/rtaudio/RtAudio.h
 ```
 
-If file exists but compile fails, try:
+If file exists but compile fails, try overriding flags:
 ```bash
-make -f Makefile.rtaudio USE_RTAUDIO=1 RTAUDIO_CFLAGS="-I/usr/include -DRTAUDIO_SYSTEM_HEADER" RTAUDIO_LDFLAGS="-lrtaudio"
+make clean && make RTAUDIO_CFLAGS="-I/usr/include -DRTAUDIO_SYSTEM_HEADER" RTAUDIO_LDFLAGS="-lrtaudio"
 ```
 
-## Switch back to PulseAudio
+## Build without RtAudio
+
+If you want PulseAudio-only (e.g. RtAudio not installed), just build normally — the Makefile detects what's available:
 
 ```bash
-make -f Makefile.rtaudio clean
-make -f Makefile.rtaudio
+make clean && make
 ```
 
 ## ALSA Configuration (Optional)
@@ -145,8 +140,7 @@ unsigned int bufferFrames = 128;  // Lower = less latency, higher CPU
 
 Rebuild:
 ```bash
-make -f Makefile.rtaudio clean
-make -f Makefile.rtaudio USE_RTAUDIO=1
+make clean && make
 ```
 
 ### CPU governor for real-time audio

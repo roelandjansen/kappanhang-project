@@ -56,6 +56,12 @@ Routes keyboard input to radio commands. Three modes: immediate, escape sequence
 
 ## Supporting Infrastructure
 
+**freq_validation.c** - Frequency range validation  
+Per-model TX frequency validation. Band tables for IC-705, IC-7300 Mk2, IC-7610, IC-7760, IC-7851, IC-9700, IC-905. Range description strings for error messages. Rejects out-of-band frequencies before sending to radio.
+
+**utils.c** - Utility functions  
+Password encoding (passcode_encode), cryptographic random bytes (get_random_bytes via /dev/urandom), string zeroization, device name sanitization.
+
 **main.c** - Program entry and orchestration  
 Connection flow, error handling, retry logic (5 attempts, 1s between). Power management (--power-on/--power-off). Signal handling with async-signal-safe requirements.
 
@@ -71,11 +77,11 @@ Tracks bandwidth (bytes up/down), packet loss, retransmits. BPS calculation (del
 **cmdrunner.c** - External command lifecycle  
 Manages --exec and --exec-serial commands. fork/exec, process monitoring, graceful shutdown (SIGTERM → 1s wait → SIGKILL). Automatic restart on crash.
 
-**civ_control.c** - CI-V protocol core (1800 lines)  
+**civ_control.c** - CI-V protocol core (2100+ lines)  
 Decodes/encodes CI-V commands. Manages radio state (freq, mode, PTT, S-meter, etc.). Reply queue (circular, size 8). Band tables (HF/VHF/UHF). Debounced logging (200ms/800ms).
 
 ---
 
-**Total**: 16 source files, ~6,500 lines of code  
+**Total**: 22 source files (.c/.cpp), ~11,000 lines of code  
 **Build**: Linux, GCC/G++, POSIX threads, PulseAudio/RtAudio  
 **Protocol**: ICOM RS-BA1 UDP, CI-V serial

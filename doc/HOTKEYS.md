@@ -67,7 +67,7 @@ Tuning steps (ICOM standard, selectable with `{`/`}`):
 | Key | Action |
 |-----|--------|
 | `l` | Toggle audio monitor (listen on/off) |
-| Space | Toggle TX recording |
+| Space | Toggle TX/RX (PTT) |
 
 ## TX Power
 

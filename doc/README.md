@@ -56,12 +56,16 @@ See [doc/AUDIO_BACKENDS.md](doc/AUDIO_BACKENDS.md) for detailed comparison and t
 
 Tested and working:
 - IC-705
-- IC-7300
+- IC-7300 Mark II
 - IC-7610
+- IC-7760
 - IC-7851
+- IC-905
 - IC-9700
 
-See [doc/COMPATIBLE_RIGS.md](doc/COMPATIBLE_RIGS.md) for full list.
+Note: All models require RS-BA1 network capability. USB-only models (e.g. original IC-7300) are not supported.
+
+See [doc/COMPATIBLE_RIGS.md](doc/COMPATIBLE_RIGS.md) for full list and CI-V addresses.
 
 ## Command-Line Options
 
@@ -98,20 +102,28 @@ Interactive control via hotkeys (when connected):
 
 | Key | Action |
 |-----|--------|
-| `F` | Enter frequency (kHz) |
-| `M` | Cycle mode (LSB→USB→AM→CW→RTTY→FM→CW-R→RTTY-R→D1→D2→D3) |
-| `W` | Cycle filter width |
-| `=` / `+` | VFO up |
-| `-` | VFO down |
-| `V` | Toggle VFO A/B |
-| `S` | Swap VFO A↔B |
-| `P` | Toggle split |
-| `T` | Antenna tuner cycle (auto→start→stop) |
-| `A` | Toggle audio monitor |
-| Arrow keys | Change band |
-| `Q` | Quit |
+| `?` | Show help |
+| `i` | Show status info |
+| `q` / `Q` | Quit |
+| `P` / `X` | Power on / off (standby) |
+| `F` _freq_ Enter | Set frequency (e.g. `F 14.200`). `A`/`M`=main, `S`/`B`=sub |
+| `F` Enter | Show current frequency/mode/filter |
+| `M` _name_ Enter | Set mode by name prefix (e.g. `M U` → USB) |
+| `f` | Cycle filter (FIL1/FIL2/FIL3) |
+| `d` | Cycle data mode (off/D1/D2/D3) |
+| `→` / `←` | Frequency +/- by tuning step |
+| `↑` / `↓` | Band next / prev |
+| `>` / `<` | Frequency +/- 1 MHz |
+| `}` / `{` | Tuning step next / prev |
+| `l` | Toggle audio monitor (listen) |
+| Space | Toggle TX/RX (PTT) |
+| `p` | Toggle preamp |
+| `a` | Toggle AGC |
+| `+` / `-` | TX power +/- |
+| `V` | VFO/receiver commands (`V A/B/M/S/D/T/X/=/E/P`) |
+| `t` / `T` | Antenna tuner toggle / tune cycle |
 
-See [doc/HOTKEYS.md](doc/HOTKEYS.md) for full list.
+See [doc/HOTKEYS.md](doc/HOTKEYS.md) for full list including RF gain, squelch, noise control, and VFO details.
 
 ## Examples
 
@@ -143,11 +155,13 @@ See [doc/BUILDING.md](doc/BUILDING.md) for detailed build instructions, includin
 ## Documentation
 
 - **[BUILDING.md](doc/BUILDING.md)** - Build instructions and dependencies
+- **[SUSE_BUILD.md](doc/SUSE_BUILD.md)** - SUSE/openSUSE-specific build notes
 - **[AUDIO_BACKENDS.md](doc/AUDIO_BACKENDS.md)** - PulseAudio vs RtAudio guide
-- **[TROUBLESHOOTING.md](doc/TROUBLESHOOTING.md)** - Common issues and solutions
 - **[HOTKEYS.md](doc/HOTKEYS.md)** - Complete keyboard shortcut reference
-- **[COMPATIBLE_RIGS.md](doc/COMPATIBLE_RIGS.md)** - Supported radio models
-- **[DEVELOPMENT.md](doc/DEVELOPMENT.md)** - Contributing and protocol details
+- **[COMPATIBLE_RIGS.md](doc/COMPATIBLE_RIGS.md)** - Supported radio models and CI-V addresses
+- **[MODELS_SUPPORTED.md](doc/MODELS_SUPPORTED.md)** - Detailed model capabilities and detection
+- **[FREQUENCY_SUPPORT.md](doc/FREQUENCY_SUPPORT.md)** - Per-model frequency validation ranges
+- **[FILE_DESCRIPTIONS.md](doc/FILE_DESCRIPTIONS.md)** - Source file overview
 
 ## Troubleshooting
 
@@ -160,15 +174,11 @@ See [doc/BUILDING.md](doc/BUILDING.md) for detailed build instructions, includin
 **CI-V address not detected?**
 → Use `-c 0x<address>` to specify manually (e.g., `-c 0x8e` for IC-7851)
 
-See [doc/TROUBLESHOOTING.md](doc/TROUBLESHOOTING.md) for more solutions.
+See [doc/AUDIO_BACKENDS.md](doc/AUDIO_BACKENDS.md) for more audio troubleshooting.
 
 ## Development
 
-Contributions welcome! See [doc/DEVELOPMENT.md](doc/DEVELOPMENT.md) for:
-- Source code structure
-- RS-BA1 protocol documentation
-- CI-V command reference
-- Testing guidelines
+Contributions welcome! See [doc/FILE_DESCRIPTIONS.md](doc/FILE_DESCRIPTIONS.md) for source code structure.
 
 ## License
 

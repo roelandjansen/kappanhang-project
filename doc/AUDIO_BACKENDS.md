@@ -246,7 +246,7 @@ ping -c 100 <radio-ip>
 
 **Checks:**
 ```bash
-# 1. Verify audio is enabled (press 'a' hotkey)
+# 1. Verify audio is enabled (press 'l' hotkey)
 # 2. Check PulseAudio
 pactl list sinks short
 pactl info
@@ -260,16 +260,16 @@ alsamixer
 
 ### Audio Monitor Toggle Not Working
 
-**Symptom**: Pressing 'a' key does nothing
+**Symptom**: Pressing 'l' key does nothing
 
 The `a` key toggles audio playback. With RtAudio:
 ```
-Press 'a' → "rtaudio: playback ON" or "rtaudio: playback OFF"
+Press 'l' → "rtaudio: playback ON" or "rtaudio: playback OFF"
 ```
 
 With PulseAudio:
 ```
-Press 'a' → "audio monitor on" or "audio monitor off"
+Press 'l' → "audio monitor on" or "audio monitor off"
 ```
 
 ### Wrong Audio Device
@@ -393,4 +393,4 @@ When reporting audio problems, include:
 6. Network quality (ping statistics to radio)
 7. For crackling: try different buffer sizes and report results
 
-See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for more diagnostic steps.
+See [HOTKEYS.md](HOTKEYS.md) for keyboard shortcut reference.
