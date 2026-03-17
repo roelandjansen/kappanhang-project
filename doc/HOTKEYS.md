@@ -23,8 +23,9 @@
 | `>` / `<` | Frequency +/- 1 MHz |
 | `}` / `{` | Tuning step next / prev |
 | `F` _freq_ Enter | Set MAIN frequency in Hz (e.g. `F 14200000` → 14.200.000 Hz). Supports dot notation (e.g. `F 14.200` → 14.200.000 Hz). Backspace/DEL to edit. Press Esc to cancel. |
-| `F S` _freq_ Enter | Set SUB frequency (dual RX radios only). Example: `F S 14.201` |
-| `F ?` | Show current frequency |
+| `F A` _freq_ Enter | Set MAIN frequency (explicit, same as `F` _freq_). `F M` is also accepted. |
+| `F S` _freq_ Enter | Set SUB frequency (dual RX radios only). `F B` is also accepted. Example: `F S 14.201` |
+| `F` Enter | Show current frequency/mode/filter |
 
 **Tracking**: When tracking is enabled (`V T`), setting MAIN with `F` will automatically move SUB by the same amount, preserving the offset.
 
@@ -148,7 +149,7 @@ kappanhang uses command modes for grouped functionality. Press the command key, 
 
 | Command | Actions |
 |---------|---------|
-| `F` | Frequency entry: `F 14.200` Enter → set MAIN frequency, `F S 14.201` Enter → set SUB frequency |
+| `F` | Frequency entry: `F 14.200` Enter → set MAIN frequency, `F S 14.201` Enter → set SUB frequency. `A`/`M` = MAIN, `S`/`B` = SUB. |
 | `M` | Mode selection: `M USB` Enter → set mode |
 | `S` | Squelch: `S +` or `S -` → adjust squelch |
 | `G` | RF Gain: `G +` or `G -` → adjust RF gain |

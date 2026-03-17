@@ -5,6 +5,7 @@
 #include "audio_stream.h"
 #include "status_log.h"
 #include "freq_validation.h"
+#include <ctype.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -263,6 +264,13 @@ static void freq_cmd_handle(char key) {
 	// Enter executes command
 	if (key == '\n' || key == '\r') {
 		printf("\n");
+		if (freq_len == 0) {
+			// Empty buffer: show current freq/mode/filter
+			if (g_control_stream.common.connected)
+				civ_control_print_freqmode();
+			freq_cmd_reset();
+			return;
+		}
 		if (freq_len > 0) {
 			if (!g_control_stream.common.connected ||
 			    g_civ_control.waiting_freq || g_civ_control.waiting_mode) {
@@ -293,11 +301,11 @@ static void freq_cmd_handle(char key) {
 		return;
 	}
 
-	// S at start of input targets SUB VFO
-	if ((key == 'S' || key == 's') && freq_len == 0 && !freq_target_sub) {
+	// S/B at start of input targets SUB VFO
+	if ((key == 'S' || key == 's' || key == 'B' || key == 'b') && freq_len == 0 && !freq_target_sub) {
 		if (g_civ_control.has_sub_rx) {
 			freq_target_sub = true;
-			printf("S ");
+			printf("%c ", toupper(key));
 			fflush(stdout);
 		} else {
 			log_print("sub receiver not supported on this model");
@@ -306,12 +314,10 @@ static void freq_cmd_handle(char key) {
 		return;
 	}
 
-	// '?' with empty buffer shows current frequency
-	if (key == '?' && freq_len == 0) {
-		printf("\n");
-		if (g_control_stream.common.connected)
-			civ_control_print_freqmode();
-		freq_cmd_reset();
+	// A/M at start of input explicitly targets MAIN VFO (already the default)
+	if ((key == 'A' || key == 'a' || key == 'M' || key == 'm') && freq_len == 0 && !freq_target_sub) {
+		printf("%c ", toupper(key));
+		fflush(stdout);
 		return;
 	}
 
