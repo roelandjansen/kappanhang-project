@@ -611,7 +611,15 @@ void audio_stream_toggle_playback(void) {
 		}
 	}
 }
-// Toggle TX recording — PTT + recording not yet implemented
+//
+// Toggle PTT (TX audio path not yet implemented)
+//
+
 void audio_stream_toggle_recording(void) {
-    log_print("audio recording (TX) toggle: not yet implemented");
+	bool new_state = !g_civ_control.ptt;
+	if (civ_control_set_ptt(new_state) == 0) {
+		log_print("PTT %s (TX audio: not yet implemented)", new_state ? "ON" : "OFF");
+	} else {
+		log_print("PTT toggle failed");
+	}
 }

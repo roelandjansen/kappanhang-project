@@ -73,6 +73,6 @@ struct seq_buf_entry {
 int  audio_stream_init(const char* dev_name);   // Initialize audio stream
 void audio_stream_deinit(void);                 // Deinitialize audio stream
 void audio_stream_toggle_playback(void);        // Toggle playback on/off
-void audio_stream_toggle_recording(void);       // Toggle recording on/off (TODO)
+void audio_stream_toggle_recording(void);       // Toggle PTT (TX audio TODO)
 
 #endif // KAPPANHANG_AUDIO_STREAM_H
