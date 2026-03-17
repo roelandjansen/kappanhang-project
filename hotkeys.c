@@ -71,8 +71,8 @@ static void print_hotkey_help(void) {
 	       "  G + / G -       RF gain +/-\n"
 	       "  S + / S -       Squelch +/-\n"
 	       "  N R/B           Noise reduction/blanker (NR toggle, NR+/-, NB toggle, NB+/-)\n"
-	       "  F <freq> Enter  Set frequency in Hz (e.g. F 14200000)\n"
-	       "  F ?             Show current frequency\n"
+	       "  F <freq> Enter  Set frequency (e.g. F 14.200). A/M=main, S/B=sub\n"
+	       "  F Enter         Show current frequency/mode/filter\n"
 	       "\n");
 }
 
@@ -145,7 +145,7 @@ static void handle_escape_sequence(void) {
 //   F 3.63 Enter            → 3.630.000 Hz
 //   F 1.298.375.000 Enter   → 1298.375 MHz (IC-9700 23cm)
 //   F 1.298.375. Enter      → 1298.375 MHz
-//   F ?                     → Show current frequency
+//   F Enter                   → Show current frequency/mode/filter
 //   F ESC                   → Cancel
 //
 // Backspace (DEL or BS) removes last character.
