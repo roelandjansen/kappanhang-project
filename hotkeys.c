@@ -47,7 +47,7 @@ static void print_hotkey_help(void) {
 	       "  P               Power on (wake from standby)\n"
 	       "  X               Power off (send to standby)\n"
 	       "  l               Toggle audio monitor (listen)\n"
-	       "  Space           Toggle TX recording\n"
+	       "  Space           Toggle TX/RX (PTT)\n"
 	       "  t               Toggle antenna tuner on/off\n"
 	       "  T               Start tune cycle\n"
 	       "  M <name> Enter  Set mode by name prefix (LSB USB AM CW CW-R RTTY RTTY-R FM WFM DV)\n"
@@ -1101,7 +1101,7 @@ void handle_hotkey(char key) {
 
 	// Audio control
 	case 'l':  audio_stream_toggle_playback();                                              break;
-	case ' ':  audio_stream_toggle_recording();                                             break;
+	case ' ':  audio_stream_toggle_recording();                                              break;
 
 	// Power control
 	case 'P':  HOTKEY_CMD(civ_control_power_on(),              "can't send power-on");      break;

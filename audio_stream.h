@@ -55,6 +55,15 @@ typedef struct audio_stream {
 	bool            playback_enabled;       // Playback enabled?
 	pthread_mutex_t pa_mutex;               // PulseAudio mutex
 
+	//
+	// PulseAudio capture (TX mic input)
+	//
+
+	pa_simple*      capture_stream;         // PulseAudio capture stream
+	bool            capture_enabled;        // Capture running?
+	pthread_t       capture_thread;         // Capture read thread
+	bool            capture_thread_running; // Capture thread active?
+
 } audio_stream_t;
 
 //

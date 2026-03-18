@@ -29,6 +29,90 @@ static audio_rtaudio_t g_rtaudio = {0};
 extern void report_error(const char* error_msg, bool need_wait);
 audio_stream_t g_audio_stream = {0};
 
+//
+// PulseAudio TX capture ring buffer
+// Shared between the PA capture thread (writer) and audio_stream_loop (reader).
+//
+
+#define PA_TX_RING_SIZE (1920 * 8)   // ~160ms at 48kHz mono (8 × 20ms frames)
+
+static struct {
+	int16_t         buffer[PA_TX_RING_SIZE];
+	size_t          write_pos;
+	size_t          read_pos;
+	size_t          available;
+	pthread_mutex_t mutex;
+} g_pa_tx_ring = { .mutex = PTHREAD_MUTEX_INITIALIZER };
+
+static void pa_tx_ring_reset(void) {
+	pthread_mutex_lock(&g_pa_tx_ring.mutex);
+	g_pa_tx_ring.write_pos = 0;
+	g_pa_tx_ring.read_pos  = 0;
+	g_pa_tx_ring.available = 0;
+	pthread_mutex_unlock(&g_pa_tx_ring.mutex);
+}
+
+static size_t pa_tx_ring_write(const int16_t *data, size_t samples) {
+	pthread_mutex_lock(&g_pa_tx_ring.mutex);
+	size_t space = PA_TX_RING_SIZE - g_pa_tx_ring.available;
+	if (samples > space) samples = space;
+	size_t todo = samples;
+	while (todo > 0) {
+		size_t chunk = PA_TX_RING_SIZE - g_pa_tx_ring.write_pos;
+		if (chunk > todo) chunk = todo;
+		memcpy(&g_pa_tx_ring.buffer[g_pa_tx_ring.write_pos], data, chunk * sizeof(int16_t));
+		g_pa_tx_ring.write_pos = (g_pa_tx_ring.write_pos + chunk) % PA_TX_RING_SIZE;
+		data += chunk;
+		todo -= chunk;
+	}
+	g_pa_tx_ring.available += samples;
+	pthread_mutex_unlock(&g_pa_tx_ring.mutex);
+	return samples;
+}
+
+static size_t pa_tx_ring_read(int16_t *out, size_t samples) {
+	pthread_mutex_lock(&g_pa_tx_ring.mutex);
+	if (samples > g_pa_tx_ring.available) samples = g_pa_tx_ring.available;
+	size_t todo = samples;
+	while (todo > 0) {
+		size_t chunk = PA_TX_RING_SIZE - g_pa_tx_ring.read_pos;
+		if (chunk > todo) chunk = todo;
+		memcpy(out, &g_pa_tx_ring.buffer[g_pa_tx_ring.read_pos], chunk * sizeof(int16_t));
+		g_pa_tx_ring.read_pos = (g_pa_tx_ring.read_pos + chunk) % PA_TX_RING_SIZE;
+		out += chunk;
+		todo -= chunk;
+	}
+	g_pa_tx_ring.available -= samples;
+	pthread_mutex_unlock(&g_pa_tx_ring.mutex);
+	return samples;
+}
+
+static size_t pa_tx_ring_available(void) {
+	pthread_mutex_lock(&g_pa_tx_ring.mutex);
+	size_t avail = g_pa_tx_ring.available;
+	pthread_mutex_unlock(&g_pa_tx_ring.mutex);
+	return avail;
+}
+
+//
+// PulseAudio capture thread — reads mic samples into the TX ring buffer
+//
+
+static void *pa_capture_thread_func(void *arg) {
+	audio_stream_t *s = (audio_stream_t *)arg;
+	int16_t buf[960];   // 20ms at 48kHz mono
+	int error;
+
+	while (s->capture_enabled && s->capture_stream) {
+		if (pa_simple_read(s->capture_stream, buf, sizeof(buf), &error) < 0) {
+			log_error("PulseAudio capture read failed: %s", pa_strerror(error));
+			break;
+		}
+		pa_tx_ring_write(buf, 960);
+	}
+	return NULL;
+}
+
 // Check if a PulseAudio sink with the given name exists.
 // Uses fork/execvp so the device_name is never interpolated into a shell command.
 static bool pulse_sink_exists(const char* device_name) {
@@ -443,14 +527,27 @@ static void* audio_stream_loop(void* arg) {
         clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t now_us = (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
         if (now_us - last_tx_time >= TX_INTERVAL_US) {
-#ifdef USE_RTAUDIO
             if (s->tx_active) {
                 // TX active: read mic samples and send
                 // Need 960 samples per 20ms (48kHz)
                 // Part1: 682 samples (1364 bytes), Part2: 278 samples (556 bytes)
-                size_t available = audio_rtaudio_tx_available();
+                size_t available = 0;
+#ifdef USE_RTAUDIO
+                if (args_rtaudio) {
+                    available = audio_rtaudio_tx_available();
+                    if (available >= 960) {
+                        audio_rtaudio_read_tx(tx_samples, 960);
+                    }
+                } else
+#endif
+                {
+                    available = pa_tx_ring_available();
+                    if (available >= 960) {
+                        pa_tx_ring_read(tx_samples, 960);
+                    }
+                }
+
                 if (available >= 960) {
-                    audio_rtaudio_read_tx(tx_samples, 960);
                     audio_stream_send_part1(s, (uint8_t*)tx_samples, AUDIO_PART1_PCM_SIZE);
                     audio_stream_send_part2(s, (uint8_t*)(tx_samples + 682), AUDIO_PART2_PCM_SIZE);
                 } else {
@@ -463,10 +560,6 @@ static void* audio_stream_loop(void* arg) {
                 audio_stream_send_part1(s, silent_audio_part1, sizeof(silent_audio_part1));
                 audio_stream_send_part2(s, silent_audio_part2, sizeof(silent_audio_part2));
             }
-#else
-            audio_stream_send_part1(s, silent_audio_part1, sizeof(silent_audio_part1));
-            audio_stream_send_part2(s, silent_audio_part2, sizeof(silent_audio_part2));
-#endif
             last_tx_time = now_us;
         }
         usleep(5000);
@@ -572,7 +665,21 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
 }
 static void audio_stream_deinit_internal(audio_stream_t* s) {
     if (!s || !s->initialized) return;
-    // Stop loop thread first — it may be calling audio_queue_play
+
+    // Stop any active TX capture first
+    if (s->capture_enabled) {
+        s->capture_enabled = false;
+        if (s->capture_thread_running) {
+            pthread_join(s->capture_thread, NULL);
+            s->capture_thread_running = false;
+        }
+        if (s->capture_stream) {
+            pa_simple_free(s->capture_stream);
+            s->capture_stream = NULL;
+        }
+    }
+
+    // Stop loop thread — it may be calling audio_queue_play
     if (s->thread_running) {
         s->stop_requested = true;
         pthread_cond_signal(&s->cond);
@@ -643,32 +750,93 @@ void audio_stream_toggle_playback(void) {
 
 void audio_stream_toggle_recording(void) {
 	bool new_state = !g_civ_control.ptt;
+	audio_stream_t *s = &g_audio_stream;
 
 	if (new_state) {
-		// Starting TX
+		// Starting TX — open mic capture on the active backend
 #ifdef USE_RTAUDIO
-		if (audio_rtaudio_start_capture(&g_rtaudio) != 0) {
-			log_print("TX: failed to start mic capture");
-			return;
-		}
+		if (args_rtaudio) {
+			if (audio_rtaudio_start_capture(&g_rtaudio) != 0) {
+				log_print("TX: failed to start mic capture (RtAudio)");
+				return;
+			}
+		} else
 #endif
-		g_audio_stream.tx_active = true;
+		{
+			// PulseAudio capture path
+			pa_sample_spec ss = {
+				.format   = PA_SAMPLE_S16LE,
+				.rate     = AUDIO_SAMPLE_RATE,
+				.channels = AUDIO_CHANNELS
+			};
+			int error;
+			s->capture_stream = pa_simple_new(
+				NULL, "kappanhang", PA_STREAM_RECORD,
+				NULL, "Radio TX", &ss, NULL, NULL, &error);
+			if (!s->capture_stream) {
+				log_error("PulseAudio capture init failed: %s", pa_strerror(error));
+				log_print("TX: failed to start mic capture (PulseAudio)");
+				return;
+			}
+			pa_tx_ring_reset();
+			s->capture_enabled = true;
+			s->capture_thread_running = true;
+			if (pthread_create(&s->capture_thread, NULL,
+			                   pa_capture_thread_func, s) != 0) {
+				log_error("failed to create PA capture thread");
+				s->capture_enabled = false;
+				s->capture_thread_running = false;
+				pa_simple_free(s->capture_stream);
+				s->capture_stream = NULL;
+				return;
+			}
+			log_print("PulseAudio capture started (default input device)");
+		}
+
+		s->tx_active = true;
 		if (civ_control_set_ptt(true) == 0) {
 			log_print("TX: PTT ON");
 		} else {
 			log_print("TX: PTT command failed");
-			g_audio_stream.tx_active = false;
+			s->tx_active = false;
 #ifdef USE_RTAUDIO
-			audio_rtaudio_stop_capture(&g_rtaudio);
+			if (args_rtaudio) {
+				audio_rtaudio_stop_capture(&g_rtaudio);
+			} else
 #endif
+			{
+				s->capture_enabled = false;
+				if (s->capture_thread_running) {
+					pthread_join(s->capture_thread, NULL);
+					s->capture_thread_running = false;
+				}
+				if (s->capture_stream) {
+					pa_simple_free(s->capture_stream);
+					s->capture_stream = NULL;
+				}
+			}
 		}
 	} else {
-		// Ending TX
-		g_audio_stream.tx_active = false;
+		// Ending TX — stop capture first, then release PTT
+		s->tx_active = false;
 		civ_control_set_ptt(false);
 #ifdef USE_RTAUDIO
-		audio_rtaudio_stop_capture(&g_rtaudio);
+		if (args_rtaudio) {
+			audio_rtaudio_stop_capture(&g_rtaudio);
+		} else
 #endif
+		{
+			s->capture_enabled = false;
+			if (s->capture_thread_running) {
+				pthread_join(s->capture_thread, NULL);
+				s->capture_thread_running = false;
+			}
+			if (s->capture_stream) {
+				pa_simple_free(s->capture_stream);
+				s->capture_stream = NULL;
+			}
+			log_print("PulseAudio capture stopped");
+		}
 		log_print("TX: PTT OFF");
 	}
 }
