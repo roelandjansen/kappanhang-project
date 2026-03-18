@@ -35,6 +35,7 @@ extern bool     args_set_data_mode_on_tx;           // Automatically enable data
 
 extern bool     args_power_on;                      // Send power-on command, then exit
 extern bool     args_power_off;                     // Send power-off/standby command, then exit
+extern bool     args_exit;                          // Exit after power command (--exit)
 
 //
 // Serial port

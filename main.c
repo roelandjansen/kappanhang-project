@@ -200,12 +200,19 @@ static control_stream_result_t run_control_stream(void) {
 		ts.tv_sec += 1;
 		pthread_cond_timedwait(&error_cond, &error_mutex, &ts);
 
-		if (args_power_off && g_civ_control.power_cmd_sent) {
-			pthread_mutex_unlock(&error_mutex);
-			log_print("power command sent, disconnecting...");
-			usleep(POWER_CMD_FLUSH_MS * 1000);
-			g_quit_requested = 1;
-			goto done;
+		if (g_civ_control.power_cmd_sent) {
+			if (args_exit) {
+				pthread_mutex_unlock(&error_mutex);
+				log_print("power command sent, disconnecting...");
+				usleep(POWER_CMD_FLUSH_MS * 1000);
+				g_quit_requested = 1;
+				goto done;
+			}
+			// No --exit: stay connected after power command.
+			// --power-off: audio timeout will detect standby and print
+			// the "press P to power on, q to quit" hint.
+			// --power-on: normal operation continues.
+			g_civ_control.power_cmd_sent = false;
 		}
 	}
 

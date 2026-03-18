@@ -48,6 +48,7 @@ bool     args_set_data_mode_on_tx = false;      // Auto-enable data mode on TX (
 int      args_radio_model = 0;                  // Radio model override (-m, 0 = auto-detect)
 bool     args_power_on = false;                 // Connect, power on, exit (--power-on)
 bool     args_power_off = false;                // Connect, power off, exit (--power-off)
+bool     args_exit = false;                     // Exit after power command (--exit)
 bool     args_stereo = false;                   // Request stereo audio (--stereo, L=Main R=Sub)
 bool     args_rtaudio = false;                  // Use RtAudio backend (--rtaudio)
 bool     args_silent = false;                   // Start with audio monitor off (--silent)
@@ -83,7 +84,10 @@ void print_usage(const char* program_name) {
 	printf("                              Used if device name doesn't contain model number\n");
 	printf("                              Use 73002 for IC-7300 Mark II (extended to 74.8 MHz)\n");
 	printf("      --power-on              Connect, send power-on command, then exit\n");
-	printf("      --power-off             Connect, send power-off/standby command, then exit\n");
+	printf("      --power-off             Connect, send power-off/standby command\n");
+	printf("                              Without --exit: stays connected (press P to wake, q to quit)\n");
+	printf("                              With --exit: disconnects and exits after sending command\n");
+	printf("      --exit                  Exit after --power-on / --power-off command\n");
 	printf("      --stereo                Request stereo audio (L=Main, R=Sub; requires Dual Watch)\n");
 	printf("      --rtaudio               Use RtAudio backend (lower latency, fixes jitter)\n");
 	printf("      --silent                Start with audio monitor off (toggle with 'l')\n");
@@ -125,6 +129,7 @@ int parse_args(int argc, char** argv) {
 		{"stereo",               no_argument,       0,  3 },
 		{"rtaudio",              no_argument,       0,  4 },
 		{"silent",               no_argument,       0,  5 },
+		{"exit",                 no_argument,       0,  6 },
 		{0, 0, 0, 0}
 	};
 
@@ -261,6 +266,7 @@ int parse_args(int argc, char** argv) {
 		case  3 : args_stereo    = true; break;  // --stereo
 		case  4 : args_rtaudio   = true; break;  // --rtaudio
 		case  5 : args_silent    = true; break;  // --silent
+		case  6 : args_exit      = true; break;  // --exit
 
 		case '?': return 1;  // getopt_long already printed error
 		default:
@@ -285,6 +291,11 @@ int parse_args(int argc, char** argv) {
 
 	if (args_power_on && args_power_off) {
 		fprintf(stderr, "Error: cannot use both --power-on and --power-off\n");
+		return 1;
+	}
+
+	if (args_exit && !args_power_on && !args_power_off) {
+		fprintf(stderr, "Error: --exit requires --power-on or --power-off\n");
 		return 1;
 	}
 
