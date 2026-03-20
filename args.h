@@ -55,6 +55,14 @@ extern bool     args_rtaudio;                       // Use RtAudio backend (defa
 extern bool     args_silent;                        // Start with audio monitor off (--silent)
 
 //
+// CW sending (connect, send CW, optionally beacon, exit)
+//
+
+extern char*    args_cw_message;                    // CW message text (--cw "text")
+extern int      args_cw_speed;                      // CW speed in WPM (--speed, default: 30)
+extern uint32_t args_cw_beacon_interval;            // Beacon interval in seconds (--beacon, 0=off)
+
+//
 // Misc
 //
 

@@ -18,6 +18,7 @@
 #include "netstat.h"
 #include "cmdrunner.h"
 #include "common.h"
+#include "cw_sender.h"
 #include "civ_control.h"
 
 //
@@ -201,6 +202,22 @@ static control_stream_result_t run_control_stream(void) {
 		pthread_cond_timedwait(&error_cond, &error_mutex, &ts);
 
 		if (g_civ_control.power_cmd_sent) {
+			if (args_cw_message) {
+				// CW mode: after power-on, wait for radio to be ready
+				// then send CW message
+				pthread_mutex_unlock(&error_mutex);
+				log_print("power command sent, preparing CW...");
+				usleep(3000000);  // 3s for radio to fully wake up
+
+				if (args_cw_beacon_interval > 0) {
+					cw_run_beacon();  // Runs until quit
+				} else {
+					cw_run_oneshot();
+				}
+
+				g_quit_requested = 1;
+				goto done;
+			}
 			if (args_exit) {
 				pthread_mutex_unlock(&error_mutex);
 				log_print("power command sent, disconnecting...");
@@ -213,6 +230,23 @@ static control_stream_result_t run_control_stream(void) {
 			// the "press P to power on, q to quit" hint.
 			// --power-on: normal operation continues.
 			g_civ_control.power_cmd_sent = false;
+		}
+
+		// CW mode without power command: once connected and freq known
+		if (args_cw_message && !g_civ_control.power_on_pending &&
+		    g_civ_control.freq > 0 && !g_cw_sender.active) {
+			pthread_mutex_unlock(&error_mutex);
+			log_print("connected, starting CW...");
+			usleep(500000);  // 0.5s settle
+
+			if (args_cw_beacon_interval > 0) {
+				cw_run_beacon();
+			} else {
+				cw_run_oneshot();
+			}
+
+			g_quit_requested = 1;
+			goto done;
 		}
 	}
 

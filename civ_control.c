@@ -339,6 +339,7 @@ static civ_cmd_t cmd_dualwatch;
 static civ_cmd_t cmd_set_mode, cmd_set_data_mode, cmd_set_preamp, cmd_set_agc;
 static civ_cmd_t cmd_set_nb_enabled, cmd_set_nr_enabled, cmd_set_ts, cmd_set_vfo, cmd_set_split, cmd_query_split;
 static civ_cmd_t cmd_set_power;
+static civ_cmd_t cmd_cw_speed, cmd_cw_message, cmd_cw_stop;
 // Each query type gets its own static so concurrent send_cmd calls don't
 // overwrite each other's packet data before serial_stream_send reads it.
 static civ_cmd_t cmd_query_freq, cmd_query_mode, cmd_query_ptt;
@@ -2123,6 +2124,44 @@ int civ_control_init(serial_stream_t* stream) {
 	}
 
 	return 0;
+}
+
+//
+// CW sending (CI-V command 0x17)
+//
+
+int civ_control_set_cw_speed(const uint8_t bcd[2]) {
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x14, 0x0C, bcd[0], bcd[1], 0xFD};
+	init_cmd(&cmd_cw_speed, "setCWSpeed", packet, sizeof(packet));
+	return send_cmd(&cmd_cw_speed);
+}
+
+int civ_control_send_cw_message(const uint8_t *msg, size_t len) {
+	if (len == 0 || len > 30) return -1;
+
+	// Build packet: FE FE <addr> E0 17 <msg bytes> FD
+	uint8_t packet[36];  // 4 header + 1 cmd + 30 data + 1 FD = 36 max
+	size_t pkt_len = 0;
+
+	packet[pkt_len++] = 0xFE;
+	packet[pkt_len++] = 0xFE;
+	packet[pkt_len++] = civ_addr();
+	packet[pkt_len++] = 0xE0;
+	packet[pkt_len++] = 0x17;
+
+	for (size_t i = 0; i < len; i++)
+		packet[pkt_len++] = msg[i];
+
+	packet[pkt_len++] = 0xFD;
+
+	init_cmd(&cmd_cw_message, "sendCW", packet, pkt_len);
+	return send_cmd(&cmd_cw_message);
+}
+
+int civ_control_send_cw_stop(void) {
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x17, 0xFF, 0xFD};
+	init_cmd(&cmd_cw_stop, "stopCW", packet, sizeof(packet));
+	return send_cmd(&cmd_cw_stop);
 }
 
 void civ_control_set_device_model(const char* device_name) {

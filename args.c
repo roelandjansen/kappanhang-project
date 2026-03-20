@@ -52,6 +52,9 @@ bool     args_exit = false;                     // Exit after power command (--e
 bool     args_stereo = false;                   // Request stereo audio (--stereo, L=Main R=Sub)
 bool     args_rtaudio = false;                  // Use RtAudio backend (--rtaudio)
 bool     args_silent = false;                   // Start with audio monitor off (--silent)
+char*    args_cw_message = NULL;               // CW message text (--cw "text")
+int      args_cw_speed = 30;                   // CW speed in WPM (--speed, default: 30)
+uint32_t args_cw_beacon_interval = 0;          // Beacon interval in sec (--beacon, 0=off)
 
 extern const char* get_about_str(void);
 
@@ -91,6 +94,14 @@ void print_usage(const char* program_name) {
 	printf("      --stereo                Request stereo audio (L=Main, R=Sub; requires Dual Watch)\n");
 	printf("      --rtaudio               Use RtAudio backend (lower latency, fixes jitter)\n");
 	printf("      --silent                Start with audio monitor off (toggle with 'l')\n");
+	printf("      --cw TEXT               Send CW message, then exit\n");
+	printf("                              Use with --power-on to wake radio first\n");
+	printf("                              Max 30 chars per buffer; longer messages are chunked\n");
+	printf("                              Valid: A-Z 0-9 space / ? . - , : ' ( ) = + \" @ ^\n");
+	printf("      --speed WPM             CW keying speed in WPM (default: 30, range: 6-48)\n");
+	printf("      --beacon INTERVAL       Repeat CW message at interval (requires --cw)\n");
+	printf("                              Plain number=seconds, suffix m=minutes, h=hours\n");
+	printf("                              Examples: 120, 2m, 1h (range: 5s-86400s)\n");
 	printf("\n");
 }
 
@@ -130,6 +141,9 @@ int parse_args(int argc, char** argv) {
 		{"rtaudio",              no_argument,       0,  4 },
 		{"silent",               no_argument,       0,  5 },
 		{"exit",                 no_argument,       0,  6 },
+		{"cw",                   required_argument, 0,  7 },
+		{"speed",                required_argument, 0,  8 },
+		{"beacon",               required_argument, 0,  9 },
 		{0, 0, 0, 0}
 	};
 
@@ -268,6 +282,49 @@ int parse_args(int argc, char** argv) {
 		case  5 : args_silent    = true; break;  // --silent
 		case  6 : args_exit      = true; break;  // --exit
 
+		case  7 :  // --cw TEXT
+			free(args_cw_message);
+			args_cw_message = strdup(optarg);
+			break;
+
+		case  8 : {  // --speed WPM
+			char* endptr;
+			long val = strtol(optarg, &endptr, 10);
+			if (*endptr != '\0' || val < 6 || val > 48) {
+				fprintf(stderr, "Error: invalid CW speed: %s (range: 6-48 WPM)\n", optarg);
+				return 1;
+			}
+			args_cw_speed = (int)val;
+			break;
+		}
+
+		case  9 : {  // --beacon INTERVAL
+			// Parsing is deferred to cw_parse_interval() for suffix support.
+			// Store raw string temporarily, parse after all args are processed.
+			// For now, do inline parsing here.
+			char* endptr;
+			long val = strtol(optarg, &endptr, 10);
+			if (val < 1) {
+				fprintf(stderr, "Error: invalid beacon interval: %s\n", optarg);
+				return 1;
+			}
+			uint32_t multiplier = 1;
+			if (*endptr == 'm' || *endptr == 'M') { multiplier = 60; endptr++; }
+			else if (*endptr == 'h' || *endptr == 'H') { multiplier = 3600; endptr++; }
+			else if (*endptr == 's' || *endptr == 'S') { multiplier = 1; endptr++; }
+			if (*endptr != '\0') {
+				fprintf(stderr, "Error: invalid beacon interval suffix: %s\n", optarg);
+				return 1;
+			}
+			uint32_t seconds = (uint32_t)val * multiplier;
+			if (seconds < 5 || seconds > 86400) {
+				fprintf(stderr, "Error: beacon interval %u seconds out of range (5-86400)\n", seconds);
+				return 1;
+			}
+			args_cw_beacon_interval = seconds;
+			break;
+		}
+
 		case '?': return 1;  // getopt_long already printed error
 		default:
 			print_usage(argv[0]);
@@ -294,8 +351,13 @@ int parse_args(int argc, char** argv) {
 		return 1;
 	}
 
-	if (args_exit && !args_power_on && !args_power_off) {
-		fprintf(stderr, "Error: --exit requires --power-on or --power-off\n");
+	if (args_exit && !args_power_on && !args_power_off && !args_cw_message) {
+		fprintf(stderr, "Error: --exit requires --power-on, --power-off, or --cw\n");
+		return 1;
+	}
+
+	if (args_cw_beacon_interval > 0 && !args_cw_message) {
+		fprintf(stderr, "Error: --beacon requires --cw\n");
 		return 1;
 	}
 
@@ -326,4 +388,5 @@ void args_cleanup(void) {
 	free(args_run_cmd);         args_run_cmd = NULL;
 	free(args_run_cmd_on_serial_port_created);
 	args_run_cmd_on_serial_port_created = NULL;
+	free(args_cw_message); args_cw_message = NULL;
 }

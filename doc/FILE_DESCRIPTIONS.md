@@ -80,8 +80,11 @@ Manages --exec and --exec-serial commands. fork/exec, process monitoring, gracef
 **civ_control.c** - CI-V protocol core (2100+ lines)  
 Decodes/encodes CI-V commands. Manages radio state (freq, mode, PTT, S-meter, etc.). Reply queue (circular, size 8). Band tables (HF/VHF/UHF). Debounced logging (200ms/800ms).
 
+**cw_sender.c** - CW message sending  
+Sends CW text via CI-V command 0x17. Character validation, WPM-to-BCD speed conversion, message chunking (30-char radio buffer limit), one-shot and beacon modes, interval parsing (seconds/minutes/hours).
+
 ---
 
-**Total**: 22 source files (.c/.cpp), ~11,000 lines of code  
+**Total**: 23 source files (.c/.cpp), ~11,500 lines of code  
 **Build**: Linux, GCC/G++, POSIX threads, PulseAudio/RtAudio  
 **Protocol**: ICOM RS-BA1 UDP, CI-V serial

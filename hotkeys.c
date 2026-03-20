@@ -5,6 +5,7 @@
 #include "audio_stream.h"
 #include "status_log.h"
 #include "freq_validation.h"
+#include "cw_sender.h"
 #include <ctype.h>
 #include <signal.h>
 #include <stdio.h>
@@ -73,6 +74,7 @@ static void print_hotkey_help(void) {
 	       "  N R/B           Noise reduction/blanker (NR toggle, NR+/-, NB toggle, NB+/-)\n"
 	       "  F <freq> Enter  Set frequency (e.g. F 14.200). A/M=main, S/B=sub\n"
 	       "  F Enter         Show current frequency/mode/filter\n"
+	       "  cw <text> Enter Send CW message (max 30 chars, break-in must be ON)\n"
 	       "\n");
 }
 
@@ -970,6 +972,115 @@ static void noise_cmd_handle(char key) {
 }
 
 
+//
+// CW command mode
+//
+// Triggered by typing 'c' then 'w' in sequence (not a single keypress).
+// Once active, user types the CW message text followed by Enter.
+//
+// Examples:
+//   cw pa3met 5nn n4 Enter   → Send "PA3MET 5NN N4" in CW
+//   cw Enter                 → Cancel (empty message)
+//   cw ESC                   → Cancel
+//
+// Valid characters: A-Z, 0-9, space, / ? . - , : ' ( ) = + " @ ^
+// Maximum 30 characters per radio buffer; longer messages are chunked.
+// Backspace removes last character.
+//
+
+static char cw_buf[256] = {0};   // CW message buffer (generous for multi-chunk)
+static int  cw_len      = 0;     // Current buffer length
+static bool cw_mode     = false; // CW command mode active?
+static bool cw_prefix_c = false; // Saw 'c', waiting for 'w'
+
+//
+// Reset CW command mode
+//
+
+static void cw_cmd_reset(void) {
+	cw_len      = 0;
+	cw_mode     = false;
+	cw_prefix_c = false;
+	memset(cw_buf, 0, sizeof(cw_buf));
+}
+
+//
+// Handle keypress in CW command mode
+//
+
+static void cw_cmd_handle(char key) {
+	// ESC cancels
+	if (key == '\x1b') {
+		printf("\n");
+		cw_cmd_reset();
+		return;
+	}
+
+	// Enter sends the message
+	if (key == '\n' || key == '\r') {
+		printf("\n");
+		if (cw_len == 0) {
+			// Empty buffer: cancel
+			cw_cmd_reset();
+			return;
+		}
+
+		if (!g_control_stream.common.connected) {
+			log_print("not connected");
+			cw_cmd_reset();
+			return;
+		}
+
+		// Validate message
+		if (!cw_validate_message(cw_buf, (size_t)cw_len)) {
+			cw_cmd_reset();
+			return;
+		}
+
+		// Send in chunks of CW_MAX_MSG_LEN
+		int offset = 0;
+		while (offset < cw_len) {
+			int chunk = cw_len - offset;
+			if (chunk > CW_MAX_MSG_LEN) chunk = CW_MAX_MSG_LEN;
+
+			if (cw_send_message(cw_buf + offset, (size_t)chunk) != 0) {
+				log_error("cw: send failed");
+				break;
+			}
+			offset += chunk;
+
+			// If more chunks, brief pause to avoid overwhelming the radio
+			if (offset < cw_len)
+				usleep(100000);  // 100ms between chunks
+		}
+
+		cw_cmd_reset();
+		return;
+	}
+
+	// Backspace removes last character (both DEL and BS)
+	if ((key == 0x7F || key == 0x08) && cw_len > 0) {
+		cw_len--;
+		cw_buf[cw_len] = '\0';
+		printf("\b \b");
+		fflush(stdout);
+		return;
+	}
+
+	// Accept valid CW characters
+	if (cw_len < (int)sizeof(cw_buf) - 1 && cw_is_valid_char(key)) {
+		char upper = (key >= 'a' && key <= 'z') ? key - 32 : key;
+		cw_buf[cw_len++] = upper;
+		cw_buf[cw_len]   = '\0';
+		putchar(upper);
+		fflush(stdout);
+		return;
+	}
+
+	// Silently ignore invalid characters
+}
+
+
 // Called for each keypress from keyboard input thread.
 // Handles three input modes:
 // 1. Frequency command mode (F <digits> Enter)
@@ -1015,6 +1126,24 @@ void handle_hotkey(char key) {
 	if (noise_mode) {
 		noise_cmd_handle(key);
 		return;
+	}
+
+	if (cw_mode) {
+		cw_cmd_handle(key);
+		return;
+	}
+
+	// 'c' prefix: waiting for 'w' to enter CW command mode
+	if (cw_prefix_c) {
+		cw_prefix_c = false;
+		if (key == 'w' || key == 'W') {
+			cw_mode = true;
+			printf("w ");
+			fflush(stdout);
+			return;
+		}
+		// Not 'w' — cancel silently and re-process the key
+		// (fall through to normal handling below)
 	}
 
 	//
@@ -1167,6 +1296,13 @@ void handle_hotkey(char key) {
 	case 'F':
 		freq_mode = true;
 		printf("F ");
+		fflush(stdout);
+		break;
+
+	// CW command mode (two-key: c then w)
+	case 'c':
+		cw_prefix_c = true;
+		printf("c");
 		fflush(stdout);
 		break;
 

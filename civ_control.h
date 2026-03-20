@@ -357,6 +357,14 @@ int civ_control_set_sub_equal_to_main(void);           // Set sub = main
 int civ_control_equalize_main_sub(void);               // Equalize main/sub
 
 //
+// CW sending (CI-V command 0x17)
+//
+
+int civ_control_set_cw_speed(const uint8_t bcd[2]);           // Set CW keying speed (BCD)
+int civ_control_send_cw_message(const uint8_t *msg, size_t len); // Send CW message (max 30 chars)
+int civ_control_send_cw_stop(void);                            // Stop CW transmission (0xFF)
+
+//
 // Radio model
 //
 

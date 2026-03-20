@@ -1,0 +1,366 @@
+#include "cw_sender.h"
+#include "civ_control.h"
+#include "args.h"
+#include "log.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <unistd.h>
+#include <signal.h>
+#include <errno.h>
+
+//
+// CW sender - send CW messages via CI-V command 0x17
+//
+// The ICOM CI-V protocol supports sending CW text through command 0x17.
+// The radio's internal keyer generates the Morse code at the configured
+// speed (command 0x14 0x0C).
+//
+// Constraints:
+//   - Maximum 30 characters per CI-V message
+//   - Speed range: 6 to 48 WPM
+//   - 0xFF stops CW transmission immediately
+//   - Accepted characters: A-Z, 0-9, space, / ? . - , : ' ( ) = + " @ ^
+//   - The radio must be in CW mode with break-in enabled for
+//     automatic TX/RX switching
+//
+// Longer messages are split into 30-character chunks and sent
+// sequentially with a delay between chunks.
+//
+
+//
+// Global CW sender state
+//
+
+cw_sender_state_t g_cw_sender = {0};
+
+extern volatile sig_atomic_t g_quit_requested;
+
+//
+// Forward declaration for CI-V address helper (from civ_control.c)
+//
+
+extern civ_control_t g_civ_control;
+
+//
+// Valid CW character set
+//
+// Characters accepted by the ICOM CI-V 0x17 command.
+// Space (0x20) is a valid inter-word separator.
+//
+
+static const char CW_VALID_CHARS[] =
+	"ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	"0123456789"
+	" /?.,-:'()=+\"@^";
+
+//
+// Check if a single character is valid for CW transmission
+//
+
+bool cw_is_valid_char(char c) {
+	char upper = (c >= 'a' && c <= 'z') ? c - 32 : c;
+	return strchr(CW_VALID_CHARS, upper) != NULL;
+}
+
+//
+// Validate an entire message string
+//
+// Returns true if all characters are valid and length is within bounds.
+// Logs the first invalid character found.
+//
+
+bool cw_validate_message(const char *msg, size_t len) {
+	if (len == 0) {
+		log_error("cw: empty message");
+		return false;
+	}
+
+	for (size_t i = 0; i < len; i++) {
+		if (!cw_is_valid_char(msg[i])) {
+			log_error("cw: invalid character '%c' (0x%02x) at position %zu",
+			          msg[i], (uint8_t)msg[i], i);
+			return false;
+		}
+	}
+
+	return true;
+}
+
+//
+// Convert WPM speed to CI-V BCD value
+//
+// The CI-V keying speed register (0x14 0x0C) uses BCD encoding:
+//   0x00 0x00 = 6 WPM (minimum)
+//   0x02 0x55 = 48 WPM (maximum)
+//
+// Linear interpolation: value = (wpm - 6) * 255 / 42
+// BCD encoding: high nibbles = tens/ones, split across two bytes.
+//
+
+void cw_wpm_to_bcd(uint8_t wpm, uint8_t bcd_out[2]) {
+	if (wpm < CW_SPEED_MIN) wpm = CW_SPEED_MIN;
+	if (wpm > CW_SPEED_MAX) wpm = CW_SPEED_MAX;
+
+	// Linear map: 6 WPM → 0, 48 WPM → 255
+	int raw = ((int)(wpm - CW_SPEED_MIN) * 255) / (CW_SPEED_MAX - CW_SPEED_MIN);
+	if (raw > 255) raw = 255;
+
+	// Convert to ICOM BCD: value 0-255 → 0x0000-0x0255
+	// High byte = hundreds digit in BCD
+	// Low byte  = tens and ones in BCD
+	int hundreds = raw / 100;
+	int remainder = raw % 100;
+	int tens = remainder / 10;
+	int ones = remainder % 10;
+
+	bcd_out[0] = (uint8_t)((hundreds / 10) << 4 | (hundreds % 10));
+	bcd_out[1] = (uint8_t)((tens << 4) | ones);
+}
+
+//
+// Send CW keying speed via CI-V (command 0x14, sub 0x0C)
+//
+
+int cw_send_speed(uint8_t wpm) {
+	if (wpm < CW_SPEED_MIN || wpm > CW_SPEED_MAX) {
+		log_error("cw: speed %d out of range (%d-%d WPM)",
+		          wpm, CW_SPEED_MIN, CW_SPEED_MAX);
+		return -1;
+	}
+
+	uint8_t bcd[2];
+	cw_wpm_to_bcd(wpm, bcd);
+
+	log_print("cw: setting speed to %d WPM (BCD: %02x %02x)", wpm, bcd[0], bcd[1]);
+	return civ_control_set_cw_speed(bcd);
+}
+
+//
+// Send a CW message chunk via CI-V (command 0x17)
+//
+// The message is sent as ASCII bytes in the CI-V data field.
+// Lowercase letters are converted to uppercase.
+// Maximum 30 characters per packet.
+//
+
+int cw_send_message(const char *msg, size_t len) {
+	if (len == 0 || len > CW_MAX_MSG_LEN) {
+		log_error("cw: message length %zu out of range (1-%d)",
+		          len, CW_MAX_MSG_LEN);
+		return -1;
+	}
+
+	// Convert to uppercase for CI-V
+	char upper[CW_MAX_MSG_LEN + 1];
+	for (size_t i = 0; i < len; i++) {
+		upper[i] = (msg[i] >= 'a' && msg[i] <= 'z') ? msg[i] - 32 : msg[i];
+	}
+
+	log_print("cw: sending \"%.*s\" (%zu chars)", (int)len, upper, len);
+	return civ_control_send_cw_message((const uint8_t *)upper, len);
+}
+
+//
+// Stop CW transmission immediately (send 0xFF)
+//
+
+int cw_send_stop(void) {
+	log_print("cw: stopping transmission");
+	return civ_control_send_cw_stop();
+}
+
+//
+// Parse beacon interval string
+//
+// Accepts:
+//   "120"   → 120 seconds
+//   "2m"    → 120 seconds
+//   "1h"    → 3600 seconds
+//
+// Returns 0 on success, -1 on error.
+//
+
+int cw_parse_interval(const char *str, uint32_t *out_seconds) {
+	if (!str || !str[0]) {
+		log_error("cw: empty interval");
+		return -1;
+	}
+
+	char *endptr;
+	errno = 0;
+	long val = strtol(str, &endptr, 10);
+
+	if (errno != 0 || endptr == str || val < 1) {
+		log_error("cw: invalid interval: %s", str);
+		return -1;
+	}
+
+	uint32_t multiplier = 1;
+
+	if (*endptr == 'm' || *endptr == 'M') {
+		multiplier = 60;
+		endptr++;
+	} else if (*endptr == 'h' || *endptr == 'H') {
+		multiplier = 3600;
+		endptr++;
+	} else if (*endptr == 's' || *endptr == 'S') {
+		multiplier = 1;
+		endptr++;
+	}
+
+	if (*endptr != '\0') {
+		log_error("cw: invalid interval suffix: %s", str);
+		return -1;
+	}
+
+	uint32_t seconds = (uint32_t)val * multiplier;
+	if (seconds < CW_BEACON_MIN || seconds > CW_BEACON_MAX) {
+		log_error("cw: interval %u seconds out of range (%d-%d)",
+		          seconds, CW_BEACON_MIN, CW_BEACON_MAX);
+		return -1;
+	}
+
+	*out_seconds = seconds;
+	return 0;
+}
+
+//
+// Send a full message, splitting into 30-char chunks if needed
+//
+// Waits between chunks to allow the radio to process each one.
+// The delay is a rough estimate based on WPM and message length.
+//
+
+static int cw_send_full_message(const char *msg, size_t len, uint8_t wpm) {
+	size_t offset = 0;
+
+	while (offset < len && !g_quit_requested) {
+		size_t chunk_len = len - offset;
+		if (chunk_len > CW_MAX_MSG_LEN)
+			chunk_len = CW_MAX_MSG_LEN;
+
+		int rc = cw_send_message(msg + offset, chunk_len);
+		if (rc != 0) return rc;
+
+		offset += chunk_len;
+
+		// If more chunks follow, wait for the radio to finish keying
+		// this chunk before sending the next one.
+		// Rough estimate: average CW character ≈ 10 dot-lengths
+		// At W WPM, one dot = 1200/W ms, so one char ≈ 12000/W ms
+		if (offset < len) {
+			uint32_t ms_per_char = 12000 / (wpm > 0 ? wpm : CW_SPEED_DEFAULT);
+			uint32_t wait_ms = (uint32_t)chunk_len * ms_per_char;
+			log_debug("cw: waiting %u ms for chunk to finish keying", wait_ms);
+			usleep(wait_ms * 1000);
+		}
+	}
+
+	return 0;
+}
+
+//
+// One-shot CW send (CLI --cw mode)
+//
+// Called from main() after connection is established and power-on
+// is confirmed. Sets CW speed, sends the message, waits for
+// completion, then signals exit.
+//
+
+int cw_run_oneshot(void) {
+	const char *msg = args_cw_message;
+	size_t len = strlen(msg);
+
+	if (!cw_validate_message(msg, len)) return -1;
+
+	uint8_t speed = (uint8_t)args_cw_speed;
+
+	// Set keying speed
+	int rc = cw_send_speed(speed);
+	if (rc != 0) {
+		log_error("cw: failed to set speed");
+		return rc;
+	}
+
+	// Small delay for speed command to take effect
+	usleep(200000);
+
+	// Send message
+	rc = cw_send_full_message(msg, len, speed);
+	if (rc != 0) {
+		log_error("cw: failed to send message");
+		return rc;
+	}
+
+	// Wait for transmission to complete
+	// Estimate: average char ≈ 10 dot-lengths, dot = 1200/WPM ms
+	uint32_t ms_per_char = 12000 / speed;
+	uint32_t total_ms = (uint32_t)len * ms_per_char + 1000;  // +1s margin
+	log_print("cw: waiting ~%u ms for transmission to complete", total_ms);
+	usleep(total_ms * 1000);
+
+	return 0;
+}
+
+//
+// Beacon loop (CLI --cw --beacon mode)
+//
+// Sends the CW message repeatedly at the configured interval.
+// Runs until quit is requested (Ctrl-C or signal).
+//
+
+int cw_run_beacon(void) {
+	const char *msg = args_cw_message;
+	size_t len = strlen(msg);
+
+	if (!cw_validate_message(msg, len)) return -1;
+
+	uint8_t speed = (uint8_t)args_cw_speed;
+
+	// Set keying speed once
+	int rc = cw_send_speed(speed);
+	if (rc != 0) {
+		log_error("cw: failed to set speed");
+		return rc;
+	}
+	usleep(200000);
+
+	uint32_t interval = args_cw_beacon_interval;
+	log_print("cw: beacon mode — \"%s\" every %u seconds at %d WPM",
+	          msg, interval, speed);
+
+	g_cw_sender.active = true;
+	g_cw_sender.beacon_mode = true;
+
+	while (!g_quit_requested) {
+		rc = cw_send_full_message(msg, len, speed);
+		if (rc != 0) {
+			log_error("cw: beacon send failed");
+			break;
+		}
+
+		// Wait for transmission to finish + beacon interval
+		uint32_t ms_per_char = 12000 / speed;
+		uint32_t tx_ms = (uint32_t)len * ms_per_char + 500;
+
+		// Sleep in 1-second increments to check quit flag
+		uint32_t total_wait_ms = tx_ms + (interval * 1000);
+		uint32_t waited_ms = 0;
+
+		while (waited_ms < total_wait_ms && !g_quit_requested) {
+			uint32_t sleep_ms = total_wait_ms - waited_ms;
+			if (sleep_ms > 1000) sleep_ms = 1000;
+			usleep(sleep_ms * 1000);
+			waited_ms += sleep_ms;
+		}
+	}
+
+	g_cw_sender.active = false;
+	g_cw_sender.beacon_mode = false;
+
+	log_print("cw: beacon stopped");
+	return 0;
+}

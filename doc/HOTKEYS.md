@@ -69,6 +69,16 @@ Tuning steps (ICOM standard, selectable with `{`/`}`):
 | `l` | Toggle audio monitor (listen on/off) |
 | Space | Toggle TX/RX (PTT) |
 
+## CW Sending
+
+| Key | Action |
+|-----|--------|
+| `cw` _text_ Enter | Send CW message. Type `c`, then `w`, then the message text, then Enter. |
+
+Valid characters: `A`–`Z`, `0`–`9`, space, `/ ? . - , : ' ( ) = + " @ ^`.
+Maximum 30 characters per radio buffer; longer messages are automatically chunked.
+The radio must be in CW mode with break-in (semi or full) enabled.
+
 ## TX Power
 
 | Key | Action |
@@ -155,5 +165,6 @@ kappanhang uses command modes for grouped functionality. Press the command key, 
 | `G` | RF Gain: `G +` or `G -` → adjust RF gain |
 | `N` | Noise control: `N R` (toggle NR), `N R +` (NR on), `N R -` (NR off), `N B` (toggle NB), `N B +` (NB on), `N B -` (NB off) |
 | `V` | VFO/Receiver: `V A/B/M/S` (select), `V D` (dualwatch), `V T` (tracking), `V X` (exchange), `V =` (set equal), `V E` (equalize), `V P` (split) |
+| `cw` | CW sending: `cw PA3MET 5NN N4` Enter → send CW message. Max 30 chars per buffer; longer messages are chunked. Break-in must be ON. |
 
 All command modes can be cancelled with `ESC`.
