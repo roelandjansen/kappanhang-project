@@ -97,6 +97,7 @@ void print_usage(const char* program_name) {
 	printf("      --cw TEXT               Send CW message, then exit\n");
 	printf("                              Use with --power-on to wake radio first\n");
 	printf("                              Quoting optional: --cw \"cq de pa3met\" or --cw cq de pa3met\n");
+	printf("                              Unquoted form: --cw must be last option on the command line\n");
 	printf("                              Max 30 chars per buffer; longer messages are chunked\n");
 	printf("                              Valid: A-Z 0-9 space / ? . - , : ' ( ) = + @ ^\n");
 	printf("      --speed WPM             CW keying speed in WPM (default: 30, range: 6-48)\n");
@@ -339,12 +340,24 @@ int parse_args(int argc, char** argv) {
 	// Allows unquoted usage:  --cw cq test pa3met
 	// Same result as:         --cw "cq test pa3met"
 	//
+	// When using the unquoted form, --cw must be the last option
+	// on the command line. Place --speed, --beacon etc. before --cw.
+	//
 
 	if (args_cw_message && optind < argc) {
+		// Check for misplaced options mixed into CW text
+		for (int i = optind; i < argc; i++) {
+			if (argv[i][0] == '-' && argv[i][1] == '-') {
+				fprintf(stderr, "Error: option '%s' found after --cw message text\n", argv[i]);
+				fprintf(stderr, "Place options before --cw, or quote the message: --cw \"...\"\n");
+				return 1;
+			}
+		}
+
 		// Calculate total length: existing + space + each trailing arg
 		size_t total = strlen(args_cw_message);
 		for (int i = optind; i < argc; i++)
-			total += 1 + strlen(argv[i]);  // space + arg
+			total += 1 + strlen(argv[i]);
 
 		char *joined = malloc(total + 1);
 		if (!joined) {
