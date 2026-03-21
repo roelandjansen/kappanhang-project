@@ -45,6 +45,18 @@ extern volatile sig_atomic_t g_quit_requested;
 extern civ_control_t g_civ_control;
 
 //
+// Retry helper for CI-V commands
+//
+// send_cmd() has a 100ms rate limiter that silently rejects commands
+// sent too quickly.  After mode switches or initial connect, the
+// command queue may still be busy.  This retries with increasing
+// back-off to ride out the rate limiter.
+//
+
+#define CW_RETRY_COUNT    5
+#define CW_RETRY_BASE_MS  150
+
+//
 // Valid CW character set
 //
 // Characters accepted by the ICOM CI-V 0x17 command.
@@ -282,24 +294,32 @@ int cw_run_oneshot(void) {
 		log_error("cw: failed to switch to CW mode");
 		return rc;
 	}
-	usleep(200000);  // Let mode switch settle
+	usleep(500000);  // 500ms — let mode switch settle and rate limiter clear
 
 	uint8_t speed = (uint8_t)args_cw_speed;
 
-	// Set keying speed
-	rc = cw_send_speed(speed);
+	// Set keying speed (retry to ride out rate limiter)
+	rc = -1;
+	for (int attempt = 0; attempt < CW_RETRY_COUNT && rc != 0; attempt++) {
+		rc = cw_send_speed(speed);
+		if (rc != 0) usleep(CW_RETRY_BASE_MS * (uint32_t)(attempt + 1) * 1000);
+	}
 	if (rc != 0) {
-		log_error("cw: failed to set speed");
+		log_error("cw: failed to set speed after retries");
 		return rc;
 	}
 
-	// Small delay for speed command to take effect
-	usleep(200000);
+	// Let speed command take effect
+	usleep(300000);
 
-	// Send message
-	rc = cw_send_full_message(msg, len, speed);
+	// Send message (retry first chunk)
+	rc = -1;
+	for (int attempt = 0; attempt < CW_RETRY_COUNT && rc != 0; attempt++) {
+		rc = cw_send_full_message(msg, len, speed);
+		if (rc != 0) usleep(CW_RETRY_BASE_MS * (uint32_t)(attempt + 1) * 1000);
+	}
 	if (rc != 0) {
-		log_error("cw: failed to send message");
+		log_error("cw: failed to send message after retries");
 		return rc;
 	}
 
@@ -332,17 +352,21 @@ int cw_run_beacon(void) {
 		log_error("cw: failed to switch to CW mode");
 		return rc;
 	}
-	usleep(200000);
+	usleep(500000);  // 500ms — let mode switch settle and rate limiter clear
 
 	uint8_t speed = (uint8_t)args_cw_speed;
 
-	// Set keying speed once
-	rc = cw_send_speed(speed);
+	// Set keying speed once (retry to ride out rate limiter)
+	rc = -1;
+	for (int attempt = 0; attempt < CW_RETRY_COUNT && rc != 0; attempt++) {
+		rc = cw_send_speed(speed);
+		if (rc != 0) usleep(CW_RETRY_BASE_MS * (uint32_t)(attempt + 1) * 1000);
+	}
 	if (rc != 0) {
-		log_error("cw: failed to set speed");
+		log_error("cw: failed to set speed after retries");
 		return rc;
 	}
-	usleep(200000);
+	usleep(300000);
 
 	uint32_t interval = args_cw_beacon_interval;
 	log_print("cw: beacon mode — \"%s\" every %u seconds at %d WPM",

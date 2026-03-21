@@ -2193,7 +2193,12 @@ bool civ_control_is_cw_mode(void) {
 
 int civ_control_ensure_cw_mode(void) {
 	if (civ_control_is_cw_mode()) return 0;
-	log_print("switching to CW mode");
+	civ_control_t* civ = &g_civ_control;
+	const char *cur = "unknown";
+	if (civ->operating_mode_idx >= 0 &&
+	    civ->operating_mode_idx < (int)CIV_OPERATING_MODES_COUNT)
+		cur = civ_operating_modes[civ->operating_mode_idx].name;
+	log_print("current mode is %s, switching to CW", cur);
 	return civ_control_set_operating_mode_by_name("CW");
 }
 
