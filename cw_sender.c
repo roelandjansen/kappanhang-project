@@ -146,7 +146,7 @@ int cw_send_speed(uint8_t wpm) {
 	uint8_t bcd[2];
 	cw_wpm_to_bcd(wpm, bcd);
 
-	log_print("cw: setting speed to %d WPM (BCD: %02x %02x)", wpm, bcd[0], bcd[1]);
+	log_debug("cw: setting speed to %d WPM (BCD: %02x %02x)", wpm, bcd[0], bcd[1]);
 	return civ_control_set_cw_speed(bcd);
 }
 
@@ -321,6 +321,7 @@ int cw_run_oneshot(void) {
 		log_error("cw: failed to set speed after retries");
 		return rc;
 	}
+	log_print("cw: speed set to %d WPM", speed);
 
 	// Let speed command take effect
 	usleep(300000);
@@ -379,6 +380,7 @@ int cw_run_beacon(void) {
 		log_error("cw: failed to set speed after retries");
 		return rc;
 	}
+	log_print("cw: speed set to %d WPM", speed);
 	usleep(300000);
 
 	uint32_t interval = args_cw_beacon_interval;
