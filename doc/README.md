@@ -143,7 +143,18 @@ See [doc/HOTKEYS.md](doc/HOTKEYS.md) for full list including RF gain, squelch, n
 # Power control (connect, send command, exit)
 ./kappanhang -a radio --power-on
 ./kappanhang -a radio --power-off
+
+# Set frequency and tune
+./kappanhang -a radio --freq 14.007.003 --tune
+
+# Full CW sequence: power on, set freq, tune, send CW
+./kappanhang -a radio --power-on --freq 14.007 --tune --speed 26 --cw cq de pa3met k
+
+# CW beacon every 2 minutes
+./kappanhang -a radio --power-on --freq 14.007 --speed 30 --beacon 2m --cw vvv de pa3met
 ```
+
+See [doc/COMMANDLINE.md](doc/COMMANDLINE.md) for the full command-line reference.
 
 ## Building from Source
 
@@ -156,6 +167,8 @@ See [doc/BUILDING.md](doc/BUILDING.md) for detailed build instructions, includin
 
 - **[BUILDING.md](doc/BUILDING.md)** - Build instructions and dependencies
 - **[SUSE_BUILD.md](doc/SUSE_BUILD.md)** - SUSE/openSUSE-specific build notes
+- **[COMMANDLINE.md](doc/COMMANDLINE.md)** - Command-line reference (one-shot operations, freq, tune, CW)
+- **[CW_SENDING.md](doc/CW_SENDING.md)** - CW sending (CLI and interactive, character set, break-in)
 - **[AUDIO_BACKENDS.md](doc/AUDIO_BACKENDS.md)** - PulseAudio vs RtAudio guide
 - **[HOTKEYS.md](doc/HOTKEYS.md)** - Complete keyboard shortcut reference
 - **[COMPATIBLE_RIGS.md](doc/COMPATIBLE_RIGS.md)** - Supported radio models and CI-V addresses

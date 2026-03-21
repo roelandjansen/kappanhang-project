@@ -39,10 +39,41 @@ This connects to the radio, sends the power-on command, waits for the
 radio to wake up, sets the keying speed, sends the CW message, waits
 for transmission to complete, and exits.
 
+### Full sequence: frequency, tune, and CW
+
+Combine `--freq` and `--tune` to set the operating frequency and run
+the antenna tuner before sending CW:
+
+```
+kappanhang -a pa3met.com --power-on --freq 14.007.003 --tune --speed 26 --cw cq de pa3met k
+```
+
+Execution order is always: power-on → set frequency → tune → CW.
+See [COMMANDLINE.md](COMMANDLINE.md) for full frequency notation and
+all command-line options.
+
+### Unquoted form
+
+Quoting the message is optional. Trailing words on the command line
+are joined with spaces:
+
+```
+kappanhang -a pa3met.com --power-on --speed 26 --cw cq cq de pa3met k
+```
+
+When using the unquoted form, `--cw` must be the **last option** on
+the command line. Place `--speed`, `--beacon`, and other options
+before `--cw`. Misplaced options are detected and rejected:
+
+```
+Error: option '--speed' found after --cw message text
+Place options before --cw, or quote the message: --cw "..."
+```
+
 ### Beacon mode: repeat at an interval
 
 ```
-kappanhang -a pa3met.com --power-on --cw "VVV DE PA3MET" --beacon 120 --speed 30
+kappanhang -a pa3met.com --power-on --speed 30 --beacon 120 --cw VVV DE PA3MET
 ```
 
 Sends the message every 120 seconds at 30 WPM. The beacon runs until

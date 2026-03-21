@@ -117,7 +117,9 @@ const char* get_about_str(void) {
 	return "kappanhang in C - ICOM RS-BA1 remote control client\n"
 	       "Based on kappanhang (go version) by Norbert Varga HA2NON and Akos Marton ES1AKOS https://github.com/nonoo/kappanhang\n"
 	       "The ideas, analyzing ICOM protocols: Elliott H. Liggett, W6EL and Phil E. Taylor, M0VSE.\n"
-	       "Converted to C by uncle Claude (Anthropic) and Roeland Jansen, PA3MET";
+	       "Converted to C by uncle Claude (Anthropic) and Roeland Jansen, PA3MET\n\n"
+	       "additional features not in the original kappanhang added by both above too";
+
 }
 
 //
