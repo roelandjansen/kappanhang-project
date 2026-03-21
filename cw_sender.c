@@ -339,13 +339,22 @@ int cw_run_oneshot(void) {
 
 	if (!cw_validate_message(msg, len)) return -1;
 
-	// Ensure radio is in CW mode
+	//
+	// Ensure CW mode and enable break-in (CLI one-shot only).
+	// Break-in is forced only in CLI mode (--cw) where the intent is
+	// to transmit immediately. The interactive cw hotkey command does
+	// not touch break-in — the operator controls it via bk.
+	//
+
 	int rc = civ_control_ensure_cw_mode();
 	if (rc != 0) {
 		log_error("cw: failed to switch to CW mode");
 		return rc;
 	}
-	usleep(500000);  // 500ms — let mode switch settle and rate limiter clear
+	usleep(500000);
+	log_print("cw: enabling semi break-in");
+	civ_control_set_breakin(1);
+	usleep(500000);
 
 	uint8_t speed = (uint8_t)args_cw_speed;
 
@@ -362,7 +371,7 @@ int cw_run_oneshot(void) {
 	log_print("cw: speed set to %d WPM", speed);
 
 	// Let speed command take effect
-	usleep(300000);
+	usleep(1000000);  // 1s — radio needs time after speed change
 
 	// Send message (retry first chunk)
 	rc = -1;
@@ -414,13 +423,20 @@ int cw_run_beacon(void) {
 
 	if (!cw_validate_message(msg, len)) return -1;
 
-	// Ensure radio is in CW mode
+	//
+	// Ensure CW mode and enable break-in (CLI beacon only).
+	// Same rationale as cw_run_oneshot — CLI implies transmit intent.
+	//
+
 	int rc = civ_control_ensure_cw_mode();
 	if (rc != 0) {
 		log_error("cw: failed to switch to CW mode");
 		return rc;
 	}
-	usleep(500000);  // 500ms — let mode switch settle and rate limiter clear
+	usleep(500000);
+	log_print("cw: enabling semi break-in");
+	civ_control_set_breakin(1);
+	usleep(500000);
 
 	uint8_t speed = (uint8_t)args_cw_speed;
 
@@ -435,7 +451,7 @@ int cw_run_beacon(void) {
 		return rc;
 	}
 	log_print("cw: speed set to %d WPM", speed);
-	usleep(300000);
+	usleep(1000000);  // 1s — radio needs time after speed change before accepting CW text
 
 	uint32_t interval = args_cw_beacon_interval;
 	log_print("cw: beacon mode — \"%s\" every %u seconds at %d WPM",
