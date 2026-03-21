@@ -274,13 +274,51 @@ static int cw_send_full_message(const char *msg, size_t len, uint8_t wpm) {
 
 		// If more chunks follow, wait for the radio to finish keying
 		// this chunk before sending the next one.
-		// Rough estimate: average CW character ≈ 10 dot-lengths
-		// At W WPM, one dot = 1200/W ms, so one char ≈ 12000/W ms
+		//
+		// The radio's 0x17 buffer does NOT queue: a new command while
+		// keying replaces the current buffer and restarts.
+		//
+		// With break-in enabled, the radio asserts PTT during keying
+		// and drops it when done. We watch for PTT to go high (keying
+		// started), then wait for it to drop (keying finished).
+		//
+		// Fallback: if PTT doesn't go high within 2 seconds (break-in
+		// might be off), fall back to a timing estimate.
+		//
 		if (offset < len) {
-			uint32_t ms_per_char = 12000 / (wpm > 0 ? wpm : CW_SPEED_DEFAULT);
-			uint32_t wait_ms = (uint32_t)chunk_len * ms_per_char;
-			log_debug("cw: waiting %u ms for chunk to finish keying", wait_ms);
-			usleep(wait_ms * 1000);
+			// Wait for PTT to assert (keying started)
+			bool ptt_seen = false;
+			for (int i = 0; i < 20 && !g_quit_requested; i++) {
+				usleep(100000);  // 100ms
+				if (g_civ_control.ptt) {
+					ptt_seen = true;
+					break;
+				}
+			}
+
+			if (ptt_seen) {
+				// Wait for PTT to drop (keying finished)
+				log_debug("cw: PTT active, waiting for keying to finish");
+				uint32_t max_wait_ms = 60000;  // 60s absolute max
+				uint32_t waited_ms = 0;
+				while (g_civ_control.ptt && waited_ms < max_wait_ms && !g_quit_requested) {
+					usleep(100000);  // 100ms
+					waited_ms += 100;
+				}
+				if (g_civ_control.ptt) {
+					log_print("cw: PTT still active after %u ms, sending next chunk anyway",
+					          waited_ms);
+				}
+				// Small gap after PTT drops to let the radio settle
+				usleep(300000);
+			} else {
+				// Break-in not active or PTT not detected — fall back
+				// to timing estimate
+				log_debug("cw: PTT not detected, using timing estimate");
+				uint32_t ms_per_char = 14000 / (wpm > 0 ? wpm : CW_SPEED_DEFAULT);
+				uint32_t wait_ms = (uint32_t)chunk_len * ms_per_char + 3000;
+				usleep(wait_ms * 1000);
+			}
 		}
 	}
 
@@ -337,12 +375,28 @@ int cw_run_oneshot(void) {
 		return rc;
 	}
 
-	// Wait for transmission to complete
-	// Estimate: average char ≈ 10 dot-lengths, dot = 1200/WPM ms
-	uint32_t ms_per_char = 12000 / speed;
-	uint32_t total_ms = (uint32_t)len * ms_per_char + 1000;  // +1s margin
-	log_print("cw: waiting ~%u ms for transmission to complete", total_ms);
-	usleep(total_ms * 1000);
+	// Wait for transmission to complete (PTT drop)
+	bool ptt_seen = false;
+	for (int i = 0; i < 20 && !g_quit_requested; i++) {
+		usleep(100000);
+		if (g_civ_control.ptt) { ptt_seen = true; break; }
+	}
+	if (ptt_seen) {
+		log_print("cw: waiting for keying to finish...");
+		uint32_t max_wait_ms = 60000;
+		uint32_t waited_ms = 0;
+		while (g_civ_control.ptt && waited_ms < max_wait_ms && !g_quit_requested) {
+			usleep(100000);
+			waited_ms += 100;
+		}
+		log_print("cw: keying complete");
+	} else {
+		// Fallback timing estimate if PTT not detected
+		uint32_t ms_per_char = 14000 / speed;
+		uint32_t total_ms = (uint32_t)len * ms_per_char + 3000;
+		log_print("cw: waiting ~%u ms for transmission to complete", total_ms);
+		usleep(total_ms * 1000);
+	}
 
 	return 0;
 }
@@ -397,12 +451,23 @@ int cw_run_beacon(void) {
 			break;
 		}
 
-		// Wait for transmission to finish + beacon interval
-		uint32_t ms_per_char = 12000 / speed;
-		uint32_t tx_ms = (uint32_t)len * ms_per_char + 500;
+		// Wait for keying to finish (PTT drop), then wait beacon interval
+		bool ptt_seen = false;
+		for (int i = 0; i < 20 && !g_quit_requested; i++) {
+			usleep(100000);
+			if (g_civ_control.ptt) { ptt_seen = true; break; }
+		}
+		if (ptt_seen) {
+			uint32_t max_wait_ms = 60000;
+			uint32_t waited_ms = 0;
+			while (g_civ_control.ptt && waited_ms < max_wait_ms && !g_quit_requested) {
+				usleep(100000);
+				waited_ms += 100;
+			}
+		}
 
-		// Sleep in 1-second increments to check quit flag
-		uint32_t total_wait_ms = tx_ms + (interval * 1000);
+		// Sleep beacon interval in 1-second increments to check quit flag
+		uint32_t total_wait_ms = interval * 1000;
 		uint32_t waited_ms = 0;
 
 		while (waited_ms < total_wait_ms && !g_quit_requested) {
