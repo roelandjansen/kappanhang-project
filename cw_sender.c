@@ -276,10 +276,18 @@ int cw_run_oneshot(void) {
 
 	if (!cw_validate_message(msg, len)) return -1;
 
+	// Ensure radio is in CW mode
+	int rc = civ_control_ensure_cw_mode();
+	if (rc != 0) {
+		log_error("cw: failed to switch to CW mode");
+		return rc;
+	}
+	usleep(200000);  // Let mode switch settle
+
 	uint8_t speed = (uint8_t)args_cw_speed;
 
 	// Set keying speed
-	int rc = cw_send_speed(speed);
+	rc = cw_send_speed(speed);
 	if (rc != 0) {
 		log_error("cw: failed to set speed");
 		return rc;
@@ -318,10 +326,18 @@ int cw_run_beacon(void) {
 
 	if (!cw_validate_message(msg, len)) return -1;
 
+	// Ensure radio is in CW mode
+	int rc = civ_control_ensure_cw_mode();
+	if (rc != 0) {
+		log_error("cw: failed to switch to CW mode");
+		return rc;
+	}
+	usleep(200000);
+
 	uint8_t speed = (uint8_t)args_cw_speed;
 
 	// Set keying speed once
-	int rc = cw_send_speed(speed);
+	rc = cw_send_speed(speed);
 	if (rc != 0) {
 		log_error("cw: failed to set speed");
 		return rc;

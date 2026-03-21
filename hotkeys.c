@@ -75,7 +75,8 @@ static void print_hotkey_help(void) {
 	       "  N R/B           Noise reduction/blanker (NR toggle, NR+/-, NB toggle, NB+/-)\n"
 	       "  F <freq> Enter  Set frequency (e.g. F 14.200). A/M=main, S/B=sub\n"
 	       "  F Enter         Show current frequency/mode/filter\n"
-	       "  cw <text> Enter Send CW message (max 30 chars, break-in must be ON)\n"
+	       "  cw <text> Enter Send CW message (max 30 chars, auto-switches to CW mode)\n"
+	       "  bk off/semi/full Set break-in mode (auto-completes after first letter)\n"
 	       "\n");
 }
 
@@ -1038,6 +1039,14 @@ static void cw_cmd_handle(char key) {
 			return;
 		}
 
+		// Ensure radio is in CW mode
+		if (civ_control_ensure_cw_mode() != 0) {
+			log_error("cw: failed to switch to CW mode");
+			cw_cmd_reset();
+			return;
+		}
+		usleep(200000);  // Let mode switch settle
+
 		// Send in chunks of CW_MAX_MSG_LEN
 		int offset = 0;
 		while (offset < cw_len) {
@@ -1079,6 +1088,167 @@ static void cw_cmd_handle(char key) {
 	}
 
 	// Silently ignore invalid characters
+}
+
+
+//
+// Break-in command mode
+//
+// Triggered by typing 'b' then 'k' in sequence.
+// Once active, user types a break-in setting:
+//   bk off        → Break-in off
+//   bk semi       → Semi break-in
+//   bk full       → Full break-in
+//
+// Auto-completes after the first unique character:
+//   bk o  → auto-fills "ff", executes break-in off
+//   bk s  → auto-fills "emi", executes semi break-in
+//   bk f  → auto-fills "ull", executes full break-in
+//
+// Enter confirms, ESC cancels.
+//
+
+static bool bk_mode     = false;  // BK command mode active?
+static bool bk_prefix_b = false;  // Saw 'b', waiting for 'k'
+
+//
+// Break-in option table
+//
+
+typedef struct {
+	const char *name;       // Display name
+	int         value;      // CI-V value (0=off, 1=semi, 2=full)
+} bk_option_t;
+
+static const bk_option_t bk_options[] = {
+	{"off",  0},
+	{"semi", 1},
+	{"full", 2},
+};
+#define BK_OPTIONS_COUNT (sizeof(bk_options)/sizeof(bk_options[0]))
+
+static char bk_buf[8] = {0};    // Input buffer
+static int  bk_len    = 0;      // Current buffer length
+
+//
+// Reset break-in command mode
+//
+
+static void bk_cmd_reset(void) {
+	bk_mode     = false;
+	bk_prefix_b = false;
+	bk_len      = 0;
+	memset(bk_buf, 0, sizeof(bk_buf));
+}
+
+//
+// Count prefix matches in bk_options, return first match
+//
+
+static int bk_count_matches(const bk_option_t **match_out) {
+	int count = 0;
+	if (match_out) *match_out = NULL;
+	for (int i = 0; i < (int)BK_OPTIONS_COUNT; i++) {
+		if (strncasecmp(bk_options[i].name, bk_buf, (size_t)bk_len) == 0) {
+			if (count == 0 && match_out)
+				*match_out = &bk_options[i];
+			count++;
+		}
+	}
+	return count;
+}
+
+//
+// Handle keypress in break-in command mode
+//
+
+static void bk_cmd_handle(char key) {
+	// ESC cancels
+	if (key == '\x1b') {
+		printf("\n");
+		bk_cmd_reset();
+		return;
+	}
+
+	// Enter confirms
+	if (key == '\n' || key == '\r') {
+		printf("\n");
+		if (bk_len == 0) {
+			bk_cmd_reset();
+			return;
+		}
+		if (!g_control_stream.common.connected) {
+			log_print("not connected");
+			bk_cmd_reset();
+			return;
+		}
+		const bk_option_t *match;
+		int matches = bk_count_matches(&match);
+		if (matches == 1 && match) {
+			log_print("break-in: %s", match->name);
+			if (civ_control_set_breakin(match->value) != 0)
+				log_error("can't set break-in");
+		} else if (matches == 0) {
+			log_print("unknown break-in mode: %s (use off, semi, full)", bk_buf);
+		} else {
+			log_print("ambiguous: %s (use off, semi, full)", bk_buf);
+		}
+		bk_cmd_reset();
+		return;
+	}
+
+	// Backspace
+	if ((key == 0x7F || key == 0x08) && bk_len > 0) {
+		bk_len--;
+		bk_buf[bk_len] = '\0';
+		printf("\b \b");
+		fflush(stdout);
+		return;
+	}
+
+	// Accept letters
+	if ((key >= 'a' && key <= 'z') || (key >= 'A' && key <= 'Z')) {
+		if (bk_len >= (int)sizeof(bk_buf) - 1) return;
+
+		char lower = (key >= 'A' && key <= 'Z') ? key + 32 : key;
+		bk_buf[bk_len++] = lower;
+		bk_buf[bk_len]   = '\0';
+		putchar(lower);
+		fflush(stdout);
+
+		// Check for unique match → auto-complete and execute
+		const bk_option_t *match;
+		int matches = bk_count_matches(&match);
+		if (matches == 1 && match) {
+			// Print remaining suffix
+			size_t name_len = strlen(match->name);
+			if ((size_t)bk_len < name_len) {
+				printf("%s", match->name + bk_len);
+				fflush(stdout);
+			}
+			printf("\n");
+
+			if (!g_control_stream.common.connected) {
+				log_print("not connected");
+			} else {
+				log_print("break-in: %s", match->name);
+				if (civ_control_set_breakin(match->value) != 0)
+					log_error("can't set break-in");
+			}
+			bk_cmd_reset();
+			return;
+		} else if (matches == 0) {
+			// No match — reject character
+			bk_len--;
+			bk_buf[bk_len] = '\0';
+			printf("\b \b");
+			fflush(stdout);
+		}
+		// Multiple matches: keep accumulating
+		return;
+	}
+
+	// All other keys ignored
 }
 
 
@@ -1144,6 +1314,24 @@ void handle_hotkey(char key) {
 			return;
 		}
 		// Not 'w' — cancel silently and re-process the key
+		// (fall through to normal handling below)
+	}
+
+	if (bk_mode) {
+		bk_cmd_handle(key);
+		return;
+	}
+
+	// 'b' prefix: waiting for 'k' to enter break-in command mode
+	if (bk_prefix_b) {
+		bk_prefix_b = false;
+		if (key == 'k' || key == 'K') {
+			bk_mode = true;
+			printf("k ");
+			fflush(stdout);
+			return;
+		}
+		// Not 'k' — cancel silently and re-process the key
 		// (fall through to normal handling below)
 	}
 
@@ -1304,6 +1492,13 @@ void handle_hotkey(char key) {
 	case 'c':
 		cw_prefix_c = true;
 		printf("c");
+		fflush(stdout);
+		break;
+
+	// Break-in command mode (two-key: b then k)
+	case 'b':
+		bk_prefix_b = true;
+		printf("b");
 		fflush(stdout);
 		break;
 

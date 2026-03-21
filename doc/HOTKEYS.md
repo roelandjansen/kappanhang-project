@@ -73,11 +73,21 @@ Tuning steps (ICOM standard, selectable with `{`/`}`):
 
 | Key | Action |
 |-----|--------|
-| `cw` _text_ Enter | Send CW message. Type `c`, then `w`, then the message text, then Enter. |
+| `cw` _text_ Enter | Send CW message. Type `c`, then `w`, then the message text, then Enter. Auto-switches to CW mode if not already in CW/CW-R. |
 
 Valid characters: `A`–`Z`, `0`–`9`, space, `/ ? . - , : ' ( ) = + " @ ^`.
 Maximum 30 characters per radio buffer; longer messages are automatically chunked.
-The radio must be in CW mode with break-in (semi or full) enabled.
+
+## Break-in
+
+| Key | Action |
+|-----|--------|
+| `bk` `o` | Break-in off (auto-completes "ff") |
+| `bk` `s` | Semi break-in (auto-completes "emi") |
+| `bk` `f` | Full break-in (auto-completes "ull") |
+
+Type `b`, then `k`, then the first letter of the setting. The command
+auto-completes and executes immediately on unique match. Press Escape to cancel.
 
 ## TX Power
 
@@ -165,6 +175,7 @@ kappanhang uses command modes for grouped functionality. Press the command key, 
 | `G` | RF Gain: `G +` or `G -` → adjust RF gain |
 | `N` | Noise control: `N R` (toggle NR), `N R +` (NR on), `N R -` (NR off), `N B` (toggle NB), `N B +` (NB on), `N B -` (NB off) |
 | `V` | VFO/Receiver: `V A/B/M/S` (select), `V D` (dualwatch), `V T` (tracking), `V X` (exchange), `V =` (set equal), `V E` (equalize), `V P` (split) |
-| `cw` | CW sending: `cw PA3MET 5NN N4` Enter → send CW message. Max 30 chars per buffer; longer messages are chunked. Break-in must be ON. |
+| `cw` | CW sending: `cw PA3MET 5NN N4` Enter → send CW message. Max 30 chars per buffer; longer messages are chunked. Auto-switches to CW mode. |
+| `bk` | Break-in: `bk o` → off, `bk s` → semi, `bk f` → full. Auto-completes on first unique letter. |
 
 All command modes can be cancelled with `ESC`.

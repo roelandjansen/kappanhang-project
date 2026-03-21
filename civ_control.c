@@ -340,6 +340,7 @@ static civ_cmd_t cmd_set_mode, cmd_set_data_mode, cmd_set_preamp, cmd_set_agc;
 static civ_cmd_t cmd_set_nb_enabled, cmd_set_nr_enabled, cmd_set_ts, cmd_set_vfo, cmd_set_split, cmd_query_split;
 static civ_cmd_t cmd_set_power;
 static civ_cmd_t cmd_cw_speed, cmd_cw_message, cmd_cw_stop;
+static civ_cmd_t cmd_set_breakin;
 // Each query type gets its own static so concurrent send_cmd calls don't
 // overwrite each other's packet data before serial_stream_send reads it.
 static civ_cmd_t cmd_query_freq, cmd_query_mode, cmd_query_ptt;
@@ -2162,6 +2163,38 @@ int civ_control_send_cw_stop(void) {
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x17, 0xFF, 0xFD};
 	init_cmd(&cmd_cw_stop, "stopCW", packet, sizeof(packet));
 	return send_cmd(&cmd_cw_stop);
+}
+
+//
+// Break-in control (CI-V command 0x16 0x47)
+//
+// 0 = off, 1 = semi break-in, 2 = full break-in
+//
+
+int civ_control_set_breakin(int mode) {
+	if (mode < 0 || mode > 2) return -1;
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x47, (uint8_t)mode, 0xFD};
+	init_cmd(&cmd_set_breakin, "setBreakIn", packet, sizeof(packet));
+	return send_cmd(&cmd_set_breakin);
+}
+
+//
+// CW mode helpers
+//
+
+bool civ_control_is_cw_mode(void) {
+	civ_control_t* civ = &g_civ_control;
+	if (civ->operating_mode_idx < 0 ||
+	    civ->operating_mode_idx >= (int)CIV_OPERATING_MODES_COUNT)
+		return false;
+	uint8_t code = civ_operating_modes[civ->operating_mode_idx].code;
+	return (code == 0x03 || code == 0x07);  // CW=0x03, CW-R=0x07
+}
+
+int civ_control_ensure_cw_mode(void) {
+	if (civ_control_is_cw_mode()) return 0;
+	log_print("switching to CW mode");
+	return civ_control_set_operating_mode_by_name("CW");
 }
 
 void civ_control_set_device_model(const char* device_name) {

@@ -5,10 +5,27 @@ built-in keyer via the CI-V protocol (command `0x17`).
 
 ## Prerequisites
 
-The radio must be in CW or CW-R mode with the internal keyer enabled and
-break-in (semi or full) set to ON. The radio's keyer generates the Morse
-code at the configured speed — kappanhang sends the text, the radio does
-the keying.
+The radio's internal keyer generates the Morse code at the configured
+speed — kappanhang sends the text, the radio does the keying.
+
+kappanhang automatically switches the radio to CW mode if it is not
+already in CW or CW-R. Break-in (semi or full) should be enabled for
+the radio to automatically key the transmitter. Break-in can be set
+interactively with the `bk` command.
+
+## Break-in Control
+
+The `bk` hotkey sets the CW break-in mode:
+
+```
+bk off       break-in off
+bk semi      semi break-in (TX on keying, RX after delay)
+bk full      full break-in (QSK — instant RX between elements)
+```
+
+Auto-completes after the first unique character: `bk o` → off,
+`bk s` → semi, `bk f` → full. The corresponding CI-V command is
+`0x16 0x47` with values 0, 1, or 2.
 
 ## Command-Line Usage
 
@@ -95,6 +112,8 @@ command entry cancels before sending.
 | Send CW | `0x17` + ASCII data | Max 30 bytes of message data |
 | Stop CW | `0x17 0xFF` | Stops keying immediately |
 | Set speed | `0x14 0x0C` + BCD value | `0x0000` = 6 WPM, `0x0255` = 48 WPM |
+| Set break-in | `0x16 0x47` + value | `0x00` = off, `0x01` = semi, `0x02` = full |
+| Set mode | `0x06` + mode + filter | CW = `0x03`, CW-R = `0x07` |
 
 The speed register uses ICOM's standard BCD encoding where the decimal
 value 0–255 is linearly mapped to 6–48 WPM.

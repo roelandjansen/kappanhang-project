@@ -365,6 +365,19 @@ int civ_control_send_cw_message(const uint8_t *msg, size_t len); // Send CW mess
 int civ_control_send_cw_stop(void);                            // Stop CW transmission (0xFF)
 
 //
+// Break-in (CI-V command 0x16 0x47)
+//
+
+int civ_control_set_breakin(int mode);                         // Set break-in (0=off, 1=semi, 2=full)
+
+//
+// CW mode helpers
+//
+
+bool civ_control_is_cw_mode(void);                             // True if current mode is CW or CW-R
+int  civ_control_ensure_cw_mode(void);                         // Switch to CW if not already CW/CW-R
+
+//
 // Radio model
 //
 
