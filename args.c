@@ -96,8 +96,9 @@ void print_usage(const char* program_name) {
 	printf("      --silent                Start with audio monitor off (toggle with 'l')\n");
 	printf("      --cw TEXT               Send CW message, then exit\n");
 	printf("                              Use with --power-on to wake radio first\n");
+	printf("                              Quoting optional: --cw \"cq de pa3met\" or --cw cq de pa3met\n");
 	printf("                              Max 30 chars per buffer; longer messages are chunked\n");
-	printf("                              Valid: A-Z 0-9 space / ? . - , : ' ( ) = + \" @ ^\n");
+	printf("                              Valid: A-Z 0-9 space / ? . - , : ' ( ) = + @ ^\n");
 	printf("      --speed WPM             CW keying speed in WPM (default: 30, range: 6-48)\n");
 	printf("      --beacon INTERVAL       Repeat CW message at interval (requires --cw)\n");
 	printf("                              Plain number=seconds, suffix m=minutes, h=hours\n");
@@ -330,6 +331,48 @@ int parse_args(int argc, char** argv) {
 			print_usage(argv[0]);
 			return 1;
 		}
+	}
+
+	//
+	// Append remaining arguments to --cw message
+	//
+	// Allows unquoted usage:  --cw cq test pa3met
+	// Same result as:         --cw "cq test pa3met"
+	//
+
+	if (args_cw_message && optind < argc) {
+		// Calculate total length: existing + space + each trailing arg
+		size_t total = strlen(args_cw_message);
+		for (int i = optind; i < argc; i++)
+			total += 1 + strlen(argv[i]);  // space + arg
+
+		char *joined = malloc(total + 1);
+		if (!joined) {
+			fprintf(stderr, "Error: out of memory\n");
+			return 1;
+		}
+
+		size_t pos = 0;
+		size_t existing = strlen(args_cw_message);
+		memcpy(joined, args_cw_message, existing);
+		pos = existing;
+
+		for (int i = optind; i < argc; i++) {
+			joined[pos++] = ' ';
+			size_t arglen = strlen(argv[i]);
+			memcpy(joined + pos, argv[i], arglen);
+			pos += arglen;
+		}
+		joined[pos] = '\0';
+
+		free(args_cw_message);
+		args_cw_message = joined;
+	} else if (optind < argc) {
+		fprintf(stderr, "Error: unexpected arguments:");
+		for (int i = optind; i < argc; i++)
+			fprintf(stderr, " %s", argv[i]);
+		fprintf(stderr, "\n");
+		return 1;
 	}
 
 	//
