@@ -1,6 +1,7 @@
 #include "args.h"
 #include "log.h"
 #include "utils.h"
+#include "freq_validation.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,6 +50,8 @@ int      args_radio_model = 0;                  // Radio model override (-m, 0 =
 bool     args_power_on = false;                 // Connect, power on, exit (--power-on)
 bool     args_power_off = false;                // Connect, power off, exit (--power-off)
 bool     args_exit = false;                     // Exit after power command (--exit)
+uint32_t args_freq = 0;                        // Target frequency in Hz (--freq, 0=none)
+bool     args_tune = false;                    // Run antenna tuner (--tune)
 bool     args_stereo = false;                   // Request stereo audio (--stereo, L=Main R=Sub)
 bool     args_rtaudio = false;                  // Use RtAudio backend (--rtaudio)
 bool     args_silent = false;                   // Start with audio monitor off (--silent)
@@ -91,6 +94,9 @@ void print_usage(const char* program_name) {
 	printf("                              Without --exit: stays connected (press P to wake, q to quit)\n");
 	printf("                              With --exit: disconnects and exits after sending command\n");
 	printf("      --exit                  Exit after --power-on / --power-off command\n");
+	printf("      --freq FREQ             Set frequency before other actions\n");
+	printf("                              Same notation as F command: 14.007.003, 14.007, 14007003\n");
+	printf("      --tune                  Run antenna tuner cycle after setting frequency\n");
 	printf("      --stereo                Request stereo audio (L=Main, R=Sub; requires Dual Watch)\n");
 	printf("      --rtaudio               Use RtAudio backend (lower latency, fixes jitter)\n");
 	printf("      --silent                Start with audio monitor off (toggle with 'l')\n");
@@ -146,6 +152,8 @@ int parse_args(int argc, char** argv) {
 		{"cw",                   required_argument, 0,  7 },
 		{"speed",                required_argument, 0,  8 },
 		{"beacon",               required_argument, 0,  9 },
+		{"freq",                 required_argument, 0, 10 },
+		{"tune",                 no_argument,       0, 11 },
 		{0, 0, 0, 0}
 	};
 
@@ -327,6 +335,21 @@ int parse_args(int argc, char** argv) {
 			break;
 		}
 
+		case 10: {  // --freq FREQ
+			uint32_t freq = freq_parse(optarg);
+			if (freq == 0) {
+				fprintf(stderr, "Error: invalid frequency: %s\n", optarg);
+				fprintf(stderr, "Examples: 14.007.003, 14.007, 14., 14007003\n");
+				return 1;
+			}
+			args_freq = freq;
+			break;
+		}
+
+		case 11:  // --tune
+			args_tune = true;
+			break;
+
 		case '?': return 1;  // getopt_long already printed error
 		default:
 			print_usage(argv[0]);
@@ -414,6 +437,11 @@ int parse_args(int argc, char** argv) {
 
 	if (args_cw_beacon_interval > 0 && !args_cw_message) {
 		fprintf(stderr, "Error: --beacon requires --cw\n");
+		return 1;
+	}
+
+	if (args_tune && args_freq == 0) {
+		fprintf(stderr, "Error: --tune requires --freq\n");
 		return 1;
 	}
 

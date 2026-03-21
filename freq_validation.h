@@ -78,6 +78,21 @@ typedef enum {
 } radio_model_t;
 
 //
+// Parse frequency string (dot notation or plain Hz)
+//
+// Supports:
+//   "14200000"     → 14200000 Hz
+//   "14.200.000"   → 14200000 Hz
+//   "14.200"       → 14200000 Hz  (right-padded)
+//   "14."          → 14000000 Hz  (missing groups filled)
+//   "3.630"        → 3630000 Hz
+//
+// Returns frequency in Hz, or 0 on parse error.
+//
+
+uint32_t freq_parse(const char *s);
+
+//
 // Validate frequency for specific radio model
 //
 // Returns:

@@ -38,6 +38,13 @@ extern bool     args_power_off;                     // Send power-off/standby co
 extern bool     args_exit;                          // Exit after power command (--exit)
 
 //
+// Frequency / tune (one-shot: set freq, tune, then proceed or exit)
+//
+
+extern uint32_t args_freq;                          // Target frequency in Hz (--freq, 0=none)
+extern bool     args_tune;                          // Run antenna tuner after freq set (--tune)
+
+//
 // Serial port
 //
 

@@ -20,6 +20,7 @@
 #include "common.h"
 #include "cw_sender.h"
 #include "civ_control.h"
+#include "freq_validation.h"
 
 //
 // kappanhang - ICOM RS-BA1 remote control client
@@ -168,6 +169,89 @@ void report_error(const char* error_msg, bool need_wait) {
 	pthread_mutex_unlock(&error_mutex);
 }
 
+//
+// Run one-shot command sequence: freq → tune → cw
+//
+// Called after connect (and optional power-on) when the radio is ready.
+// Returns 0 on success, -1 on error (caller should set g_quit_requested).
+//
+
+#define ONESHOT_RETRY_COUNT   5
+#define ONESHOT_RETRY_BASE_MS 150
+
+static int run_oneshot_commands(void) {
+	//
+	// Step 1: Set frequency (if requested)
+	//
+
+	if (args_freq > 0) {
+		// Validate against radio model
+		if (freq_validate((uint64_t)args_freq,
+		                  (radio_model_t)g_civ_control.radio_model) != 0) {
+			log_error("frequency %u Hz out of range for this radio", args_freq);
+			return -1;
+		}
+
+		int rc = -1;
+		for (int attempt = 0; attempt < ONESHOT_RETRY_COUNT && rc != 0; attempt++) {
+			rc = civ_control_set_main_vfo_freq(args_freq);
+			if (rc != 0) usleep(ONESHOT_RETRY_BASE_MS * (uint32_t)(attempt + 1) * 1000);
+		}
+		if (rc != 0) {
+			log_error("failed to set frequency %u Hz", args_freq);
+			return -1;
+		}
+		log_print("frequency set to %u Hz", args_freq);
+		usleep(300000);  // Let freq change settle
+	}
+
+	//
+	// Step 2: Tune (if requested, requires freq to have been set)
+	//
+
+	if (args_tune) {
+		log_print("starting antenna tuner cycle...");
+		int rc = -1;
+		for (int attempt = 0; attempt < ONESHOT_RETRY_COUNT && rc != 0; attempt++) {
+			rc = civ_control_start_tune_cycle();
+			if (rc != 0) usleep(ONESHOT_RETRY_BASE_MS * (uint32_t)(attempt + 1) * 1000);
+		}
+		if (rc != 0) {
+			log_error("failed to start antenna tuner");
+			return -1;
+		}
+
+		// Wait for tuner to finish (up to 30 seconds)
+		log_print("waiting for tuner to complete...");
+		for (int i = 0; i < 300 && !g_quit_requested; i++) {
+			usleep(100000);  // 100ms
+			if (!g_civ_control.tune && !g_civ_control.tune_cycling)
+				break;
+		}
+		if (g_civ_control.tune || g_civ_control.tune_cycling) {
+			log_print("tuner still running, proceeding anyway");
+		} else {
+			log_print("tuner complete");
+		}
+		usleep(500000);  // Settle after tune
+	}
+
+	//
+	// Step 3: CW (if requested)
+	//
+
+	if (args_cw_message) {
+		if (args_cw_beacon_interval > 0) {
+			cw_run_beacon();
+		} else {
+			int rc = cw_run_oneshot();
+			if (rc != 0) return rc;
+		}
+	}
+
+	return 0;
+}
+
 static control_stream_result_t run_control_stream(void) {
 	control_stream_result_t result = {false, false, 0};
 
@@ -202,18 +286,14 @@ static control_stream_result_t run_control_stream(void) {
 		pthread_cond_timedwait(&error_cond, &error_mutex, &ts);
 
 		if (g_civ_control.power_cmd_sent) {
-			if (args_cw_message) {
-				// CW mode: after power-on, wait for radio to be ready
-				// then send CW message
+			// One-shot commands after power-on
+			if (args_freq > 0 || args_cw_message) {
 				pthread_mutex_unlock(&error_mutex);
-				log_print("power command sent, preparing CW...");
+				log_print("power command sent, preparing commands...");
 				usleep(3000000);  // 3s for radio to fully wake up
 
-				if (args_cw_beacon_interval > 0) {
-					cw_run_beacon();  // Runs until quit
-				} else {
-					cw_run_oneshot();
-				}
+				if (run_oneshot_commands() != 0)
+					log_error("one-shot command sequence failed");
 
 				g_quit_requested = 1;
 				goto done;
@@ -232,18 +312,16 @@ static control_stream_result_t run_control_stream(void) {
 			g_civ_control.power_cmd_sent = false;
 		}
 
-		// CW mode without power command: once connected and freq known
-		if (args_cw_message && !g_civ_control.power_on_pending &&
+		// One-shot commands without power command: once connected and freq known
+		if ((args_freq > 0 || args_cw_message) &&
+		    !g_civ_control.power_on_pending &&
 		    g_civ_control.freq > 0 && !g_cw_sender.active) {
 			pthread_mutex_unlock(&error_mutex);
-			log_print("connected, starting CW...");
+			log_print("connected, running commands...");
 			usleep(500000);  // 0.5s settle
 
-			if (args_cw_beacon_interval > 0) {
-				cw_run_beacon();
-			} else {
-				cw_run_oneshot();
-			}
+			if (run_oneshot_commands() != 0)
+				log_error("one-shot command sequence failed");
 
 			g_quit_requested = 1;
 			goto done;

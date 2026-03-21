@@ -1,6 +1,90 @@
 #include "freq_validation.h"
 #include "log.h"
 #include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+//
+// Parse frequency string (dot notation or plain Hz)
+//
+// Rules for dot notation:
+//   Each dot separates a 3-digit group (MHz.kHz.Hz).
+//   The last typed group is right-padded to 3 digits with zeros.
+//   Missing trailing groups are filled with 000.
+//
+//   Examples:
+//     "14200000"     → 14200000
+//     "14.200.000"   → 14200000
+//     "14."          → 14000000
+//     "14.2"         → 14200000
+//     "3.630"        → 3630000
+//     "3.63"         → 3630000
+//     "1.298.375.000"→ 1298375000  (IC-9700 23cm)
+//
+// Returns 0 on parse error.
+//
+
+uint32_t freq_parse(const char *s) {
+	if (!s || !s[0]) return 0;
+
+	// No dots: plain integer
+	if (!strchr(s, '.'))
+		return (uint32_t)atol(s);
+
+	// Split on dots — max 4 fields (GHz.MHz.kHz.Hz for IC-9700 23cm)
+	char tmp[24];
+	strncpy(tmp, s, sizeof(tmp) - 1);
+	tmp[sizeof(tmp) - 1] = '\0';
+
+	char  *fields[5] = {0};
+	int    nfields    = 0;
+	char  *p          = tmp;
+	char  *tok;
+
+	while ((tok = strsep(&p, ".")) != NULL && nfields < 5)
+		fields[nfields++] = tok;
+
+	if (nfields < 2 || nfields > 4) return 0;
+
+	// Build result: first field as-is, remaining fields right-padded to 3 digits
+	char result[24] = {0};
+	int  rlen       = 0;
+
+	for (int i = 0; i < nfields; i++) {
+		char *f    = fields[i];
+		int   flen = (int)strlen(f);
+
+		if (i == 0) {
+			// Leading group: 1-3 digits
+			if (flen == 0 || flen > 3) return 0;
+			for (int j = 0; j < flen; j++) {
+				if (f[j] < '0' || f[j] > '9') return 0;
+				result[rlen++] = f[j];
+			}
+		} else {
+			// Subsequent groups: right-pad to 3 digits
+			if (flen > 3) return 0;
+			for (int j = 0; j < flen; j++) {
+				if (f[j] < '0' || f[j] > '9') return 0;
+				result[rlen++] = f[j];
+			}
+			for (int j = flen; j < 3; j++)
+				result[rlen++] = '0';
+		}
+	}
+
+	// Pad missing trailing groups
+	int min_groups = (nfields == 4) ? 3 : 2;
+	int missing    = min_groups - (nfields - 1);
+	for (int i = 0; i < missing; i++) {
+		result[rlen++] = '0';
+		result[rlen++] = '0';
+		result[rlen++] = '0';
+	}
+
+	result[rlen] = '\0';
+	return (uint32_t)atol(result);
+}
 
 //
 // Validate frequency for IC-7610/7851/7760 (HF transceivers)
