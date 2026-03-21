@@ -171,7 +171,7 @@ int cw_send_message(const char *msg, size_t len) {
 		upper[i] = (msg[i] >= 'a' && msg[i] <= 'z') ? msg[i] - 32 : msg[i];
 	}
 
-	log_print("cw: sending \"%.*s\" (%zu chars)", (int)len, upper, len);
+	log_debug("cw: sending \"%.*s\" (%zu chars)", (int)len, upper, len);
 	return civ_control_send_cw_message((const uint8_t *)upper, len);
 }
 
@@ -254,8 +254,21 @@ static int cw_send_full_message(const char *msg, size_t len, uint8_t wpm) {
 		if (chunk_len > CW_MAX_MSG_LEN)
 			chunk_len = CW_MAX_MSG_LEN;
 
-		int rc = cw_send_message(msg + offset, chunk_len);
+		// Retry each chunk to ride out rate limiter
+		int rc = -1;
+		for (int attempt = 0; attempt < CW_RETRY_COUNT && rc != 0; attempt++) {
+			rc = cw_send_message(msg + offset, chunk_len);
+			if (rc != 0) usleep(CW_RETRY_BASE_MS * (uint32_t)(attempt + 1) * 1000);
+		}
 		if (rc != 0) return rc;
+
+		// Convert chunk to uppercase for log display
+		char display[CW_MAX_MSG_LEN + 1];
+		for (size_t i = 0; i < chunk_len; i++)
+			display[i] = (msg[offset + i] >= 'a' && msg[offset + i] <= 'z')
+			             ? msg[offset + i] - 32 : msg[offset + i];
+		display[chunk_len] = '\0';
+		log_print("cw: sent \"%s\" (%zu chars)", display, chunk_len);
 
 		offset += chunk_len;
 

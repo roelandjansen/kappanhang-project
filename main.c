@@ -117,9 +117,7 @@ const char* get_about_str(void) {
 	return "kappanhang in C - ICOM RS-BA1 remote control client\n"
 	       "Based on kappanhang (go version) by Norbert Varga HA2NON and Akos Marton ES1AKOS https://github.com/nonoo/kappanhang\n"
 	       "The ideas, analyzing ICOM protocols: Elliott H. Liggett, W6EL and Phil E. Taylor, M0VSE.\n"
-	       "Converted to C by uncle Claude (Anthropic) and Roeland Jansen, PA3MET\n\n"
-	       "additional features not in the original kappanhang added by both above too";
-
+	       "Converted to C by uncle Claude (Anthropic) and Roeland Jansen, PA3MET";
 }
 
 //
@@ -223,15 +221,21 @@ static int run_oneshot_commands(void) {
 			return -1;
 		}
 
-		// Wait for tuner to finish (up to 30 seconds)
+		// Wait for tune cycle to finish (up to 30 seconds)
+		// Note: g_civ_control.tune stays true when the tuner is enabled
+		// (normal after a successful tune). Only tune_cycling and
+		// tune_cycle_pending indicate an active tuning process.
+		// The tune cycle is two-step: enable → schedule cycle packet →
+		// cycle running → cycle complete. We must wait for all stages.
 		log_print("waiting for tuner to complete...");
+		usleep(500000);  // 500ms — let the cycle packet get scheduled
 		for (int i = 0; i < 300 && !g_quit_requested; i++) {
 			usleep(100000);  // 100ms
-			if (!g_civ_control.tune && !g_civ_control.tune_cycling)
+			if (!g_civ_control.tune_cycling && !g_civ_control.tune_cycle_pending)
 				break;
 		}
-		if (g_civ_control.tune || g_civ_control.tune_cycling) {
-			log_print("tuner still running, proceeding anyway");
+		if (g_civ_control.tune_cycling || g_civ_control.tune_cycle_pending) {
+			log_print("tuner still running after 30s, proceeding anyway");
 		} else {
 			log_print("tuner complete");
 		}

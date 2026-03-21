@@ -412,6 +412,24 @@ int parse_args(int argc, char** argv) {
 	}
 
 	//
+	// Strip trailing whitespace and newlines from CW message
+	//
+
+	if (args_cw_message) {
+		size_t len = strlen(args_cw_message);
+		while (len > 0 && (args_cw_message[len - 1] == '\n' ||
+		                    args_cw_message[len - 1] == '\r' ||
+		                    args_cw_message[len - 1] == ' '  ||
+		                    args_cw_message[len - 1] == '\t')) {
+			args_cw_message[--len] = '\0';
+		}
+		if (len == 0) {
+			fprintf(stderr, "Error: --cw message is empty\n");
+			return 1;
+		}
+	}
+
+	//
 	// Validate required arguments and conflicting options
 	//
 
