@@ -305,7 +305,7 @@ static int control_stream_init_audio(control_stream_t* s, const char* dev_name) 
 	// rigctld is optional — log warning if it fails (e.g., port in use)
 	if (rigctld_init_if_needed() != 0)
 		log_error("rigctld unavailable (port %d in use?)", args_rigctld_port);
-	log_print("ready — press P to power on, X to power off, q to quit, ? for help");
+	log_print("connected — press ? for help");
 	return 0;
 }
 
