@@ -13,6 +13,8 @@
 #include <unistd.h>
 #include <errno.h>
 #include <arpa/inet.h>
+#include <netdb.h>
+#include <sys/socket.h>
 
 extern void report_error(const char* error_msg, bool need_wait);
 
@@ -25,13 +27,37 @@ time_t g_last_auth_timeout = 0;
 #define TX_SEQ_BUF_LENGTH_MS 100
 
 //
-// Controlling client info — parsed from 0x60 login response.
+// Reverse-lookup an IPv4 address to a hostname.
+// Returns true and fills host_buf on success, false on failure.
+//
+
+static bool reverse_lookup_ip(const uint8_t* ip, char* host_buf, size_t host_len) {
+	struct sockaddr_in sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sin_family = AF_INET;
+	sa.sin_addr.s_addr = ((uint32_t)ip[0])       |
+	                      ((uint32_t)ip[1] << 8)  |
+	                      ((uint32_t)ip[2] << 16) |
+	                      ((uint32_t)ip[3] << 24);
+
+	if (getnameinfo((struct sockaddr*)&sa, sizeof(sa),
+	                host_buf, host_len,
+	                NULL, 0, NI_NAMEREQD) == 0) {
+		return true;
+	}
+	return false;
+}
+
+//
+// Controlling client info — parsed from 0x90 session packet.
 // Offset 0x64: client name (16 bytes, null-padded)
 // Offset 0x84: client IP  (4 bytes in 16-byte field)
 // Both zero = no client currently controlling.
+// If the IP has a PTR record, the resolved hostname is shown.
 //
 
-static void log_controlling_client(const uint8_t* response, size_t len) {
+static void log_controlling_client(const uint8_t* response, size_t len,
+                                   const char* prefix) {
 	if (len < 0x88) return;
 
 	const char* name = (const char*)&response[0x64];
@@ -41,23 +67,33 @@ static void log_controlling_client(const uint8_t* response, size_t len) {
 	bool has_ip   = (ip[0] || ip[1] || ip[2] || ip[3]);
 
 	if (!has_name && !has_ip) {
-		log_print("controlling client: none");
+		log_print("%s: none", prefix);
 		return;
 	}
 
-	char ip_str[32] = {0};
-	if (has_ip)
-		snprintf(ip_str, sizeof(ip_str), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+	char ip_str[INET_ADDRSTRLEN] = {0};
+	char host_str[256] = {0};
+	bool has_ptr = false;
+
+	if (has_ip) {
+		snprintf(ip_str, sizeof(ip_str), "%u.%u.%u.%u",
+		         ip[0], ip[1], ip[2], ip[3]);
+		has_ptr = reverse_lookup_ip(ip, host_str, sizeof(host_str));
+	}
 
 	char name_buf[17] = {0};
 	strncpy(name_buf, name, 16);
 
-	if (has_name && has_ip)
-		log_print("controlling client: %s (%s)", name_buf, ip_str);
+	if (has_name && has_ip && has_ptr)
+		log_print("%s: %s (%s / %s)", prefix, name_buf, host_str, ip_str);
+	else if (has_name && has_ip)
+		log_print("%s: %s (%s)", prefix, name_buf, ip_str);
 	else if (has_name)
-		log_print("controlling client: %s", name_buf);
+		log_print("%s: %s", prefix, name_buf);
+	else if (has_ptr)
+		log_print("%s: %s (%s)", prefix, host_str, ip_str);
 	else
-		log_print("controlling client: %s", ip_str);
+		log_print("%s: %s", prefix, ip_str);
 }
 
 //
@@ -331,8 +367,10 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
 					control_stream_send_144_reply(s, data);
 
 				} else if (data[96] == 0 && s->serial_and_audio_stream_opened) {
-					// Session revoked by admin — we've been kicked
-					log_print("session revoked by server (kicked by admin)");
+					// Session revoked by admin — we've been kicked.
+					// The 0x90 packet carries the new client's info.
+					log_print("session revoked by server (kicked)");
+					log_controlling_client(data, 144, "new controlling client");
 					return ERR_NETWORK;
 
 				} else if (data[96] == 1 && !s->serial_and_audio_stream_opened) {
@@ -341,7 +379,7 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
 					strncpy(s->device_name, (const char*)&data[64], sizeof(s->device_name) - 1);
 					sanitize_device_name(s->device_name);
 					log_print("got serial and audio request success, device name: %s", s->device_name);
-					log_controlling_client(data, 144);
+					log_controlling_client(data, 144, "controlling client");
 					// Notify CI-V control of device model for band table selection
 					civ_control_set_device_model(s->device_name);
 					int err = control_stream_init_audio(s, s->device_name);
