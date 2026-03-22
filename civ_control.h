@@ -191,6 +191,15 @@ typedef struct civ_control {
 	int              agc;                   // AGC setting
 
 	//
+	// MOD source (for TX audio)
+	//
+
+	int              mod_source;            // Current DATA MOD input (0=MIC,1=ACC,2=MIC+ACC,3=USB,4=LAN)
+	int              mod_source_saved;      // Original MOD source (restore on exit)
+	bool             mod_source_known;      // Have we queried the MOD source?
+	bool             mod_source_changed;    // Did we change it? (need to restore)
+
+	//
 	// Receive timestamps (used by status_log)
 	//
 
@@ -253,6 +262,15 @@ void civ_control_print_freqmode(void);                 // Print current frequenc
 int civ_control_power_on(void);                        // Send power-on command
 int civ_control_power_off(void);                       // Send power-off command
 int civ_control_try_recovery(void);                    // Try to recover connection
+
+//
+// MOD source (TX audio input)
+//
+
+int civ_control_query_mod_source(void);                // Query current MOD source
+int civ_control_set_mod_source(int source);            // Set MOD source (0=MIC,1=ACC,2=MIC+ACC,3=USB,4=LAN)
+int civ_control_set_mod_source_lan(void);              // Set MOD source to LAN, save original
+int civ_control_restore_mod_source(void);              // Restore original MOD source
 
 //
 // PTT / tune

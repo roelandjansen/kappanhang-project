@@ -658,6 +658,14 @@ static void civ_control_query_state(void) {
 	init_cmd(&cmd_query_data, "queryDataMode", q_data, sizeof(q_data));
 	send_cmd(&cmd_query_data);
 
+	usleep(110000);  // 110ms delay to avoid rate limiting
+
+	// Query DATA MOD input source
+	uint8_t q_mod[] = {0xFE, 0xFE, addr, 0xE0, 0x1A, 0x05, 0x00, 0x68, 0xFD};
+	static civ_cmd_t cmd_query_mod;
+	init_cmd(&cmd_query_mod, "queryModSource", q_mod, sizeof(q_mod));
+	send_cmd(&cmd_query_mod);
+
 	uint8_t q_ts[] = {0xFE, 0xFE, addr, 0xE0, 0x10, 0xFD};
 	init_cmd(&cmd_query_ts, "queryTS", q_ts, sizeof(q_ts));
 	send_cmd(&cmd_query_ts);
@@ -798,6 +806,79 @@ int civ_control_try_recovery(void) {
 	uint8_t q[] = {0xFE, 0xFE, 0x00, 0xE0, 0x19, 0x00, 0xFD};
 	serial_stream_send(&g_serial_stream, q, sizeof(q));
 	return 0;
+}
+
+//
+// MOD source (TX audio input)
+//
+// CI-V command: 0x1A 0x05 <sub1> <sub2> [value]
+// Sub-address varies by radio model. For IC-7851/7610/9700:
+//   DATA MOD: 0x1A 0x05 0x00 0x68
+// Values: 00=MIC, 01=ACC, 02=MIC+ACC, 03=USB, 04=LAN
+//
+
+static const char* mod_source_name(int source) {
+	switch (source) {
+		case 0: return "MIC";
+		case 1: return "ACC";
+		case 2: return "MIC+ACC";
+		case 3: return "USB";
+		case 4: return "LAN";
+		default: return "unknown";
+	}
+}
+
+int civ_control_query_mod_source(void) {
+	// Query DATA MOD input: 0x1A 0x05 0x00 0x68
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1A, 0x05, 0x00, 0x68, 0xFD};
+	static civ_cmd_t cmd_query_mod;
+	init_cmd(&cmd_query_mod, "queryModSource", packet, sizeof(packet));
+	return send_cmd(&cmd_query_mod);
+}
+
+int civ_control_set_mod_source(int source) {
+	if (source < 0 || source > 4) return -1;
+	
+	civ_control_t* civ = &g_civ_control;
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1A, 0x05, 0x00, 0x68, (uint8_t)source, 0xFD};
+	static civ_cmd_t cmd_set_mod;
+	init_cmd(&cmd_set_mod, "setModSource", packet, sizeof(packet));
+	int result = send_cmd(&cmd_set_mod);
+	if (result == 0) {
+		log_print("MOD source: %s -> %s", mod_source_name(civ->mod_source), mod_source_name(source));
+		civ->mod_source = source;
+	}
+	return result;
+}
+
+int civ_control_set_mod_source_lan(void) {
+	civ_control_t* civ = &g_civ_control;
+	
+	// Save current setting if we haven't already
+	if (!civ->mod_source_changed && civ->mod_source_known) {
+		civ->mod_source_saved = civ->mod_source;
+	}
+	
+	int result = civ_control_set_mod_source(4);  // 4 = LAN
+	if (result == 0) {
+		civ->mod_source_changed = true;
+	}
+	return result;
+}
+
+int civ_control_restore_mod_source(void) {
+	civ_control_t* civ = &g_civ_control;
+	
+	if (!civ->mod_source_changed) {
+		return 0;  // Nothing to restore
+	}
+	
+	log_print("restoring MOD source to %s", mod_source_name(civ->mod_source_saved));
+	int result = civ_control_set_mod_source(civ->mod_source_saved);
+	if (result == 0) {
+		civ->mod_source_changed = false;
+	}
+	return result;
 }
 
 //
@@ -1807,6 +1888,23 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 					// All three replies received — log the settled state.
 					log_freqmode(civ);
 				}
+			} else if (payload_len >= 4 && payload[0] == 0x05 && 
+			           payload[1] == 0x00 && payload[2] == 0x68) {
+				// DATA MOD input source response: 0x1A 0x05 0x00 0x68 <value>
+				int new_mod_source = payload[3];
+				if (!civ->mod_source_known) {
+					civ->mod_source = new_mod_source;
+					civ->mod_source_saved = new_mod_source;
+					civ->mod_source_known = true;
+					log_print("MOD source: %s", 
+					          new_mod_source == 0 ? "MIC" :
+					          new_mod_source == 1 ? "ACC" :
+					          new_mod_source == 2 ? "MIC+ACC" :
+					          new_mod_source == 3 ? "USB" :
+					          new_mod_source == 4 ? "LAN" : "unknown");
+				} else {
+					civ->mod_source = new_mod_source;
+				}
 			} else {
 				log_debug("civ: 0x1A subcode=0x%02x payload_len=%zu bytes=%02x %02x %02x %02x",
 					payload[0], payload_len,
@@ -2137,6 +2235,13 @@ static void* civ_control_loop(void* arg) {
 					civ->recovery_attempts = 0;
 				}
 			}
+		}
+
+		// Set MOD source to LAN once we know the current setting
+		// This enables TX audio over the network
+		if (civ->mod_source_known && !civ->mod_source_changed && 
+		    civ->mod_source != 4 && !civ->standby_wait) {
+			civ_control_set_mod_source_lan();
 		}
 
 		flush_freqmode_log(civ);

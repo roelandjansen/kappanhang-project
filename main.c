@@ -348,6 +348,12 @@ done:
 
 static void do_cleanup(void) {
 	log_print("shutting down...");
+	
+	// Restore MOD source if we changed it
+	log_debug("cleanup: mod_source");
+	civ_control_restore_mod_source();
+	usleep(200000);  // Let CI-V command complete
+	
 	log_debug("cleanup: keyboard");
 	keyboard_deinit();
 	log_debug("cleanup: status_log");
