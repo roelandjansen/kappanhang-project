@@ -783,10 +783,18 @@ void audio_stream_toggle_recording(void) {
 				.rate     = AUDIO_SAMPLE_RATE,
 				.channels = AUDIO_CHANNELS
 			};
+			// Request low-latency capture: 20ms fragments (960 samples * 2 bytes)
+			pa_buffer_attr ba = {
+				.maxlength = (uint32_t)-1,           // default max buffer
+				.tlength   = (uint32_t)-1,           // not used for recording
+				.prebuf    = (uint32_t)-1,           // not used for recording
+				.minreq    = (uint32_t)-1,           // not used for recording
+				.fragsize  = 960 * sizeof(int16_t)   // 20ms fragments
+			};
 			int error;
 			s->capture_stream = pa_simple_new(
 				NULL, "kappanhang", PA_STREAM_RECORD,
-				NULL, "Radio TX", &ss, NULL, NULL, &error);
+				NULL, "Radio TX", &ss, NULL, &ba, &error);
 			if (!s->capture_stream) {
 				log_error("PulseAudio capture init failed: %s", pa_strerror(error));
 				log_print("TX: failed to start mic capture (PulseAudio)");
