@@ -198,6 +198,7 @@ typedef struct civ_control {
 	int              mod_source_saved;      // Original MOD source (restore on exit)
 	bool             mod_source_known;      // Have we queried the MOD source?
 	bool             mod_source_changed;    // Did we change it? (need to restore)
+	bool             mod_source_user_set;   // User explicitly set via hotkey? (skip restore)
 
 	//
 	// Receive timestamps (used by status_log)
@@ -271,6 +272,8 @@ int civ_control_query_mod_source(void);                // Query current MOD sour
 int civ_control_set_mod_source(int source);            // Set MOD source (0=MIC,1=ACC,2=MIC+ACC,3=USB,4=LAN)
 int civ_control_set_mod_source_lan(void);              // Set MOD source to LAN, save original
 int civ_control_restore_mod_source(void);              // Restore original MOD source
+int civ_control_match_mod_source_prefix(const char *prefix, const char **full_name_out);  // Count mod source prefix matches
+int civ_control_set_mod_source_by_name(const char *prefix);  // Set MOD source by name prefix (user-sticky)
 
 //
 // PTT / tune

@@ -55,6 +55,7 @@ static void print_hotkey_help(void) {
 	       "  M <name> Enter  Set mode by name prefix (LSB USB AM CW CW-R RTTY RTTY-R FM WFM DV)\n"
 	       "  f               Cycle filter (FIL1/FIL2/FIL3)\n"
 	       "  d               Cycle data mode (off/D1/D2/D3)\n"
+	       "  I <n> Enter  Set MOD input by name prefix (MIC ACC MIC+ACC USB LAN) — sticky\n"
 	       "  → / ←           Frequency +/- (by tuning step)\n"
 	       "  ↑ / ↓           Band next / prev\n"
 	       "  } / {           Tuning step next / prev\n"
@@ -462,6 +463,171 @@ static void mode_cmd_handle(char key) {
 				// No match — reject the character
 				mode_len--;
 				mode_buf[mode_len] = '\0';
+				printf("\b \b");
+				fflush(stdout);
+			}
+		}
+		return;
+	}
+
+	// All other keys silently ignored
+}
+
+//
+// MOD input command mode
+//
+// 'I' enters MOD input command mode where the user types a source name prefix.
+// Input is matched case-insensitively against the mod source table:
+//   MIC, ACC, MIC+ACC, USB, LAN
+//
+// Examples:
+//   I L          → LAN  (unique prefix, auto-confirmed)
+//   I M Enter    → MIC  (ambiguous: MIC vs MIC+ACC, Enter selects first)
+//   I M + Enter  → MIC+ACC ('+' disambiguates)
+//   I U          → USB  (unique prefix, auto-confirmed)
+//   I A          → ACC  (unique prefix, auto-confirmed)
+//   I ESC        → cancel
+//
+// When set via this command, the MOD source is "user-sticky":
+// it will NOT be restored to the original value on shutdown.
+//
+
+static char modin_buf[16] = {0};     // MOD input name buffer
+static int  modin_len     = 0;       // Current buffer length
+static bool modin_mode    = false;   // MOD input command mode active?
+static int  modin_hint_len = 0;      // Length of dimmed hint on screen
+
+//
+// Reset MOD input command mode
+//
+
+static void modin_cmd_reset(void) {
+	modin_len      = 0;
+	modin_mode     = false;
+	modin_hint_len = 0;
+	memset(modin_buf, 0, sizeof(modin_buf));
+}
+
+//
+// Count prefix matches via civ_control and return first match name
+//
+
+static int modin_cmd_count_matches(const char **first_name_out) {
+	return civ_control_match_mod_source_prefix(modin_buf, first_name_out);
+}
+
+//
+// Handle keypress in MOD input command mode
+//
+
+static void modin_cmd_handle(char key) {
+	// ESC cancels
+	if (key == '\x1b') {
+		if (modin_hint_len > 0) {
+			for (int i = 0; i < modin_hint_len; i++)
+				printf("\b \b");
+			modin_hint_len = 0;
+		}
+		printf("\n");
+		modin_cmd_reset();
+		return;
+	}
+
+	// Enter executes command
+	if (key == '\n' || key == '\r') {
+		if (modin_hint_len > 0) {
+			for (int i = 0; i < modin_hint_len; i++)
+				printf("\b \b");
+			modin_hint_len = 0;
+		}
+		printf("\n");
+		fflush(stdout);
+		if (!g_control_stream.common.connected) {
+			// Not ready — discard silently
+		} else if (modin_len == 0) {
+			// Bare "I Enter" — show current MOD source
+			civ_control_query_mod_source();
+		} else {
+			const char *first_name;
+			int matches = modin_cmd_count_matches(&first_name);
+			if (matches == 0) {
+				log_print("unknown MOD input: %s", modin_buf);
+			} else {
+				if (civ_control_set_mod_source_by_name(modin_buf) != 0)
+					log_error("can't set MOD input");
+			}
+		}
+		modin_cmd_reset();
+		return;
+	}
+
+	// Backspace removes last character
+	if ((key == 0x7F || key == 0x08) && modin_len > 0) {
+		if (modin_hint_len > 0) {
+			for (int i = 0; i < modin_hint_len; i++)
+				printf("\b \b");
+			modin_hint_len = 0;
+		}
+		modin_len--;
+		modin_buf[modin_len] = '\0';
+		printf("\b \b");
+		fflush(stdout);
+		return;
+	}
+
+	// Accept alphanumeric and '+' (for MIC+ACC)
+	if ((key >= 'A' && key <= 'Z') || (key >= 'a' && key <= 'z') || key == '+') {
+		if (modin_len < (int)sizeof(modin_buf) - 1) {
+			char upper = (key >= 'a' && key <= 'z') ? key - 32 : key;
+
+			// Accept hinted text into buffer if hint is showing
+			if (modin_hint_len > 0) {
+				const char *full;
+				modin_cmd_count_matches(&full);
+				if (full) {
+					size_t hint_start = (size_t)modin_len;
+					size_t full_len   = strlen(full);
+					for (size_t i = hint_start; i < full_len && modin_len < (int)sizeof(modin_buf) - 1; i++)
+						modin_buf[modin_len++] = full[i];
+					modin_buf[modin_len] = '\0';
+				}
+				modin_hint_len = 0;
+			}
+
+			modin_buf[modin_len++] = upper;
+			modin_buf[modin_len]   = '\0';
+			putchar(upper);
+			fflush(stdout);
+
+			// Auto-confirm or show hint
+			const char *full;
+			int matches = modin_cmd_count_matches(&full);
+			if (matches >= 1) {
+				size_t full_len = strlen(full);
+				if (matches == 1 && (size_t)modin_len == full_len) {
+					// Unique exact match — auto-confirm
+					printf("\n");
+					if (civ_control_set_mod_source_by_name(modin_buf) != 0)
+						log_error("can't set MOD input");
+					modin_cmd_reset();
+					return;
+				}
+				if ((size_t)modin_len < full_len) {
+					size_t hint_chars = full_len - (size_t)modin_len;
+					printf("\x1b[2m%s\x1b[0m", full + modin_len);
+					if (matches == 1) {
+						for (size_t i = 0; i < hint_chars; i++)
+							putchar('\b');
+						modin_hint_len = 0;
+					} else {
+						modin_hint_len = (int)hint_chars;
+					}
+					fflush(stdout);
+				}
+			} else {
+				// No match — reject the character
+				modin_len--;
+				modin_buf[modin_len] = '\0';
 				printf("\b \b");
 				fflush(stdout);
 			}
@@ -1212,6 +1378,11 @@ void handle_hotkey(char key) {
 		return;
 	}
 
+	if (modin_mode) {
+		modin_cmd_handle(key);
+		return;
+	}
+
 	if (freq_mode) {
 		freq_cmd_handle(key);
 		return;
@@ -1410,6 +1581,11 @@ void handle_hotkey(char key) {
 		break;
 	case 'f':  HOTKEY_CMD(civ_control_inc_filter(),            "can't change filter");      break;
 	case 'd':  HOTKEY_CMD(civ_control_toggle_data_mode(),      "can't change datamode");    break;
+	case 'I':
+		modin_mode = true;
+		printf("I ");
+		fflush(stdout);
+		break;
 
 	// Band control (arrow keys only - see escape sequence handler)
 

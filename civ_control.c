@@ -872,11 +872,89 @@ int civ_control_restore_mod_source(void) {
 	if (!civ->mod_source_changed) {
 		return 0;  // Nothing to restore
 	}
+
+	if (civ->mod_source_user_set) {
+		log_print("MOD source set by user (%s) — not restoring",
+		          mod_source_name(civ->mod_source));
+		return 0;
+	}
 	
 	log_print("restoring MOD source to %s", mod_source_name(civ->mod_source_saved));
 	int result = civ_control_set_mod_source(civ->mod_source_saved);
 	if (result == 0) {
 		civ->mod_source_changed = false;
+	}
+	return result;
+}
+
+//
+// MOD source name table for prefix matching
+//
+// Order matters: first prefix match wins, same as mode table.
+// "MIC" precedes "MIC+ACC" so that "M" hints "MIC" (the common case).
+// Typing '+' after accepting the MIC hint extends to "MIC+" which
+// uniquely matches "MIC+ACC".
+//
+// The table uses display names for matching. The '+' in "MIC+ACC"
+// is accepted as a valid input character in the hotkey handler.
+//
+
+typedef struct {
+	const char* name;
+	int         value;
+} mod_source_entry_t;
+
+static const mod_source_entry_t mod_source_table[] = {
+	{"MIC",     0},
+	{"MIC+ACC", 2},
+	{"ACC",     1},
+	{"USB",     3},
+	{"LAN",     4},
+};
+
+#define MOD_SOURCE_TABLE_COUNT (sizeof(mod_source_table) / sizeof(mod_source_table[0]))
+
+//
+// Count mod source names matching a prefix (case-insensitive).
+// Returns match count; fills *full_name_out with first match name.
+//
+
+int civ_control_match_mod_source_prefix(const char *prefix, const char **full_name_out) {
+	int count = 0;
+	if (full_name_out) *full_name_out = NULL;
+	size_t plen = strlen(prefix);
+	for (int i = 0; i < (int)MOD_SOURCE_TABLE_COUNT; i++) {
+		if (strncasecmp(mod_source_table[i].name, prefix, plen) == 0) {
+			if (count == 0 && full_name_out)
+				*full_name_out = mod_source_table[i].name;
+			count++;
+		}
+	}
+	return count;
+}
+
+//
+// Set MOD source by name prefix (user-initiated, sticky).
+// Marks mod_source_user_set so the value persists through shutdown.
+//
+
+int civ_control_set_mod_source_by_name(const char *prefix) {
+	int match_idx = -1;
+	size_t plen = strlen(prefix);
+	for (int i = 0; i < (int)MOD_SOURCE_TABLE_COUNT; i++) {
+		if (strncasecmp(mod_source_table[i].name, prefix, plen) == 0) {
+			match_idx = i;
+			break;
+		}
+	}
+	if (match_idx < 0)
+		return -1;
+
+	civ_control_t* civ = &g_civ_control;
+	int result = civ_control_set_mod_source(mod_source_table[match_idx].value);
+	if (result == 0) {
+		civ->mod_source_user_set = true;
+		civ->mod_source_changed  = true;
 	}
 	return result;
 }

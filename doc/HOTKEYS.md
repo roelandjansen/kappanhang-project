@@ -62,6 +62,30 @@ Tuning steps (ICOM standard, selectable with `{`/`}`):
 | `f` | Cycle filter (FIL1 / FIL2 / FIL3) |
 | `d` | Cycle data mode (off / D1 / D2 / D3) |
 
+## MOD Input
+
+| Key | Action |
+|-----|--------|
+| `I` _name_ Enter | Set MOD input source by name prefix. Matches against: `MIC` `ACC` `MIC+ACC` `USB` `LAN`. Same prefix-match and auto-complete behaviour as mode selection. Press Esc to cancel. |
+| `I` Enter | Query and display current MOD input source |
+
+Examples:
+
+| Input | Result |
+|-------|--------|
+| `I L` Enter | LAN (unique prefix, hint auto-fills `AN`) |
+| `I U` Enter | USB (unique prefix, hint auto-fills `SB`) |
+| `I A` Enter | ACC (unique prefix, hint auto-fills `CC`) |
+| `I M` Enter | MIC (first match; Enter confirms) |
+| `I M` `+` Enter | MIC+ACC (`+` after MIC hint extends to MIC+ACC) |
+
+**Sticky behaviour**: MOD input set via this hotkey is *not* restored on
+shutdown. kappanhang normally switches to LAN on connect and restores the
+original setting on a clean exit. When the user explicitly sets a value
+with `I`, that choice persists — even through a clean shutdown. This is
+useful after a crash has left the radio on LAN: reconnect, press `I M`
+Enter (or whichever source was originally in use), and it will stay set.
+
 ## Audio
 
 | Key | Action |
@@ -174,6 +198,7 @@ kappanhang uses command modes for grouped functionality. Press the command key, 
 |---------|---------|
 | `F` | Frequency entry: `F 14.200` Enter → set MAIN frequency, `F S 14.201` Enter → set SUB frequency. `A`/`M` = MAIN, `S`/`B` = SUB. |
 | `M` | Mode selection: `M USB` Enter → set mode |
+| `I` | MOD input: `I LAN` Enter → set MOD source. `I M` Enter → MIC, `I M +` Enter → MIC+ACC. Sticky (survives shutdown). |
 | `S` | Squelch: `S +` or `S -` → adjust squelch |
 | `G` | RF Gain: `G +` or `G -` → adjust RF gain |
 | `N` | Noise control: `N R` (toggle NR), `N R +` (NR on), `N R -` (NR off), `N B` (toggle NB), `N B +` (NB on), `N B -` (NB off) |
