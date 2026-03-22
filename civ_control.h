@@ -107,6 +107,15 @@ typedef struct civ_control {
 	//
 
 	uint8_t          radio_address;         // CI-V address (0x00 = auto-detect)
+	uint8_t          last_known_address;    // Last known CI-V address (for recovery)
+
+	//
+	// Recovery state
+	//
+
+	bool             recovery_pending;      // Recovery attempt in progress?
+	time_t           recovery_started_at;   // When recovery attempt started
+	int              recovery_attempts;     // Number of recovery attempts made
 
 	//
 	// Radio capabilities (from model)
@@ -243,6 +252,7 @@ void civ_control_print_freqmode(void);                 // Print current frequenc
 
 int civ_control_power_on(void);                        // Send power-on command
 int civ_control_power_off(void);                       // Send power-off command
+int civ_control_try_recovery(void);                    // Try to recover connection
 
 //
 // PTT / tune

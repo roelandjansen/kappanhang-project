@@ -1332,12 +1332,13 @@ void handle_hotkey(char key) {
 
 	if (g_civ_control.standby_wait) {
 		switch (key) {
+		case 'R':  HOTKEY_CMD(civ_control_try_recovery(), "can't start recovery"); return;
 		case 'P':  HOTKEY_CMD(civ_control_power_on(), "can't send power-on"); return;
 		case 'q':
 		case 'Q':  g_quit_requested = 1; return;
 		case '?':  print_hotkey_help(); return;
 		default:
-			log_print("radio not powered on - only P (power on), q (quit) available");
+			log_print("radio not responding — R (reconnect), P (power on), q (quit)");
 			return;
 		}
 	}

@@ -155,13 +155,16 @@ All VFO and dual receiver functions are under the `V` command mode:
 
 ## Standby Mode
 
-When the radio is in standby, only these keys are active:
+When the radio is in standby (or audio has timed out), only these keys are active:
 
 | Key | Action |
 |-----|--------|
-| `P` | Power on |
+| `R` | Reconnect (try last known CI-V address) |
+| `P` | Power on (send power-on command) |
 | `q` / `Q` | Quit |
 | `?` | Show help |
+
+Use `R` first if the radio may still be on but stopped streaming audio (e.g. after idle timeout). Use `P` if the radio is actually powered off.
 
 ## Command Mode Summary
 

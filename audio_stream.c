@@ -322,7 +322,9 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
     uint16_t seq = (data[18] << 8) | data[19];
     
     pthread_mutex_lock(&s->mutex);
-    s->timeout_at = time(NULL) + (AUDIO_TIMEOUT_DURATION_MS / 1000);
+    time_t now = time(NULL);
+    s->timeout_at = now + (AUDIO_TIMEOUT_DURATION_MS / 1000);
+    s->last_audio_at = now;
     
     // Gap detection and retransmit request (rate limited)
     static time_t last_retransmit_sec = 0;
@@ -493,7 +495,10 @@ static void* audio_stream_loop(void* arg) {
                 log_print("audio stream stopped after power-off (expected)");
                 g_civ_control.power_off_sent = false;
                 g_civ_control.standby_wait = true;
-                g_civ_control.radio_address = 0;  // reset so auto-detect fires on wake
+                // Save last known address for recovery, then reset for re-probe
+                if (g_civ_control.radio_address != 0)
+                    g_civ_control.last_known_address = g_civ_control.radio_address;
+                g_civ_control.radio_address = 0;
                 log_print("press P to power on, q to quit");
                 // Don't break — keep session alive so P can wake the rig
             } else {
@@ -502,6 +507,7 @@ static void* audio_stream_loop(void* arg) {
                 // 1. Radio actually powered off
                 // 2. Auth timeout caused control stream issues
                 // 3. Network problem causing sustained packet loss
+                // 4. Radio idle timeout (audio stopped but radio still on)
                 
                 // Check if we recently had auth timeout (within last 60 seconds)
                 extern time_t g_last_auth_timeout;  // Set by control_stream.c
@@ -509,14 +515,21 @@ static void* audio_stream_loop(void* arg) {
                 bool recent_auth_timeout = (g_last_auth_timeout > 0 && 
                                            (now - g_last_auth_timeout) < 60);
                 
+                // Calculate how long since last audio
+                time_t silence_duration = (s->last_audio_at > 0) ? (now - s->last_audio_at) : 0;
+                
                 if (recent_auth_timeout) {
                     log_print("audio stream stopped (likely due to auth timeout / network issue)");
                     log_print("kappanhang will automatically retry connection");
                 } else {
                     g_civ_control.standby_wait = true;
-                    g_civ_control.radio_address = 0;  // reset so auto-detect fires on wake
-                    log_print("radio available but not powered on");
-                    log_print("press P to power on, q to quit");
+                    // Save last known address for recovery — don't assume radio is off
+                    if (g_civ_control.radio_address != 0)
+                        g_civ_control.last_known_address = g_civ_control.radio_address;
+                    g_civ_control.radio_address = 0;
+                    log_print("audio timeout: no RX packets for %ld seconds (timeout=%dms)",
+                              silence_duration, AUDIO_TIMEOUT_DURATION_MS);
+                    log_print("press R to reconnect, P to power on, q to quit");
                 }
                 // timeout_at already cleared above — loop continues normally
             }

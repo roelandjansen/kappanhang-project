@@ -36,6 +36,7 @@ typedef struct audio_stream {
 
 	time_t          timeout_at;             // Audio timeout timestamp
 	bool            received_audio;         // Received any audio yet?
+	time_t          last_audio_at;          // When we last received audio (for diagnostics)
 	uint16_t        last_received_seq;      // Last received sequence number
 	time_t          server_audio_time;      // Server audio timestamp
 

@@ -759,6 +759,48 @@ int civ_control_power_off(void) {
 }
 
 //
+// Recovery - try to reconnect using last known address
+//
+
+int civ_control_try_recovery(void) {
+	civ_control_t* civ = &g_civ_control;
+	const char* name = g_control_stream.device_name[0] ? g_control_stream.device_name : "rig";
+
+	// If we have a last known address, try using it directly
+	if (civ->last_known_address != 0) {
+		log_print("CI-V: attempting recovery using last known address 0x%02x", 
+		          civ->last_known_address);
+		
+		// Restore the address and try a frequency query
+		civ->radio_address = civ->last_known_address;
+		civ->standby_wait = false;
+		civ->recovery_pending = true;
+		civ->recovery_started_at = time(NULL);
+		civ->recovery_attempts++;
+		
+		// Query frequency to check if radio responds
+		civ->waiting_freq = true;
+		uint8_t packet[] = {0xFE, 0xFE, civ->radio_address, 0xE0, 0x03, 0xFD};
+		serial_stream_send(&g_serial_stream, packet, sizeof(packet));
+		
+		log_print("CI-V: sent frequency query to %s (0x%02x) — waiting for response",
+		          name, civ->radio_address);
+		return 0;
+	}
+	
+	// No last known address - fall back to probe
+	log_print("CI-V: no last known address, sending broadcast probe");
+	civ->power_cmd = 0;  // Not a power command, just recovery
+	civ->recovery_pending = true;
+	civ->recovery_started_at = time(NULL);
+	civ->recovery_attempts++;
+	
+	uint8_t q[] = {0xFE, 0xFE, 0x00, 0xE0, 0x19, 0x00, 0xFD};
+	serial_stream_send(&g_serial_stream, q, sizeof(q));
+	return 0;
+}
+
+//
 // PTT / tune
 //
 
@@ -1558,6 +1600,19 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				civ->last_vfo_freq_received_at = time(NULL);
 				if (cmd == 0x03 || cmd == 0x00)
 					civ->waiting_freq = false;
+				
+				// Recovery success: we got a frequency response
+				if (civ->recovery_pending && new_freq > 0) {
+					civ->recovery_pending = false;
+					civ->standby_wait = false;
+					log_print("CI-V: recovery successful — radio responding at 0x%02x",
+					          civ->radio_address);
+					// Query full state now that we're reconnected
+					pthread_mutex_unlock(&civ->mutex);
+					civ_control_query_state();
+					pthread_mutex_lock(&civ->mutex);
+				}
+				
 				if (new_freq > 0 && new_freq != civ->freq) {
 					// Apply tracking before updating freq so we can compute delta
 					if (civ->has_sub_rx && civ->tracking && civ->sub_freq > 0) {
@@ -2060,6 +2115,28 @@ static void* civ_control_loop(void* arg) {
 			}
 		} else if (civ->power_on_pending && civ->freq > 0) {
 			civ->power_on_pending = false;
+		}
+
+		// Recovery timeout handling
+		if (civ->recovery_pending) {
+			time_t elapsed = now - civ->recovery_started_at;
+			if (elapsed >= 3) {
+				// Recovery attempt timed out
+				civ->recovery_pending = false;
+				if (civ->recovery_attempts < 3) {
+					log_print("CI-V: no response — retrying recovery (attempt %d/3)",
+					          civ->recovery_attempts + 1);
+					// Reset address and try probe instead
+					civ->radio_address = 0;
+					civ_control_try_recovery();
+				} else {
+					log_print("CI-V: recovery failed after 3 attempts");
+					log_print("radio may be powered off — press P to power on, q to quit");
+					civ->standby_wait = true;
+					civ->radio_address = 0;
+					civ->recovery_attempts = 0;
+				}
+			}
 		}
 
 		flush_freqmode_log(civ);
