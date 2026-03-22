@@ -660,8 +660,8 @@ static void civ_control_query_state(void) {
 
 	usleep(110000);  // 110ms delay to avoid rate limiting
 
-	// Query DATA MOD input source
-	uint8_t q_mod[] = {0xFE, 0xFE, addr, 0xE0, 0x1A, 0x05, 0x00, 0x68, 0xFD};
+	// Query DATA OFF MOD input source (IC-7851: 0x1A 0x05 0x00 0x63)
+	uint8_t q_mod[] = {0xFE, 0xFE, addr, 0xE0, 0x1A, 0x05, 0x00, 0x63, 0xFD};
 	static civ_cmd_t cmd_query_mod;
 	init_cmd(&cmd_query_mod, "queryModSource", q_mod, sizeof(q_mod));
 	send_cmd(&cmd_query_mod);
@@ -812,35 +812,42 @@ int civ_control_try_recovery(void) {
 // MOD source (TX audio input)
 //
 // CI-V command: 0x1A 0x05 <sub1> <sub2> [value]
-// Sub-address varies by radio model. For IC-7851/7610/9700:
-//   DATA MOD: 0x1A 0x05 0x00 0x68
-// Values: 00=MIC, 01=ACC, 02=MIC+ACC, 03=USB, 04=LAN
+// IC-7851 sub-address: 0x00 0x63 (DATA OFF MOD input)
+// IC-7851 values:
+//   00=MIC, 01=ACC-A, 02=ACC-B, 03=MIC/ACC-A, 04=MIC/ACC-B,
+//   05=ACC-A/ACC-B, 06=MIC/ACC-A/ACC-B, 07=S/P DIF, 08=USB, 09=LAN, 10=MIC/USB
 //
 
 static const char* mod_source_name(int source) {
 	switch (source) {
-		case 0: return "MIC";
-		case 1: return "ACC";
-		case 2: return "MIC+ACC";
-		case 3: return "USB";
-		case 4: return "LAN";
+		case 0:  return "MIC";
+		case 1:  return "ACC-A";
+		case 2:  return "ACC-B";
+		case 3:  return "MIC/ACC-A";
+		case 4:  return "MIC/ACC-B";
+		case 5:  return "ACC-A/ACC-B";
+		case 6:  return "MIC/ACC-A/ACC-B";
+		case 7:  return "S/P DIF";
+		case 8:  return "USB";
+		case 9:  return "LAN";
+		case 10: return "MIC/USB";
 		default: return "unknown";
 	}
 }
 
 int civ_control_query_mod_source(void) {
-	// Query DATA MOD input: 0x1A 0x05 0x00 0x68
-	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1A, 0x05, 0x00, 0x68, 0xFD};
+	// Query DATA OFF MOD input: 0x1A 0x05 0x00 0x63 (IC-7851)
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1A, 0x05, 0x00, 0x63, 0xFD};
 	static civ_cmd_t cmd_query_mod;
 	init_cmd(&cmd_query_mod, "queryModSource", packet, sizeof(packet));
 	return send_cmd(&cmd_query_mod);
 }
 
 int civ_control_set_mod_source(int source) {
-	if (source < 0 || source > 4) return -1;
+	if (source < 0 || source > 10) return -1;
 	
 	civ_control_t* civ = &g_civ_control;
-	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1A, 0x05, 0x00, 0x68, (uint8_t)source, 0xFD};
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1A, 0x05, 0x00, 0x63, (uint8_t)source, 0xFD};
 	static civ_cmd_t cmd_set_mod;
 	init_cmd(&cmd_set_mod, "setModSource", packet, sizeof(packet));
 	int result = send_cmd(&cmd_set_mod);
@@ -859,7 +866,7 @@ int civ_control_set_mod_source_lan(void) {
 		civ->mod_source_saved = civ->mod_source;
 	}
 	
-	int result = civ_control_set_mod_source(4);  // 4 = LAN
+	int result = civ_control_set_mod_source(9);  // 9 = LAN (IC-7851)
 	if (result == 0) {
 		civ->mod_source_changed = true;
 	}
@@ -895,8 +902,10 @@ int civ_control_restore_mod_source(void) {
 // Typing '+' after accepting the MIC hint extends to "MIC+" which
 // uniquely matches "MIC+ACC".
 //
-// The table uses display names for matching. The '+' in "MIC+ACC"
-// is accepted as a valid input character in the hotkey handler.
+// The table uses display names for matching. The '+' and '/' characters
+// are accepted as valid input characters in the hotkey handler.
+// IC-7851 values: 0=MIC, 1=ACC-A, 2=ACC-B, 3=MIC/ACC-A, 4=MIC/ACC-B,
+//   5=ACC-A/ACC-B, 6=MIC/ACC-A/ACC-B, 7=S/P DIF, 8=USB, 9=LAN, 10=MIC/USB
 //
 
 typedef struct {
@@ -905,11 +914,17 @@ typedef struct {
 } mod_source_entry_t;
 
 static const mod_source_entry_t mod_source_table[] = {
-	{"MIC",     0},
-	{"MIC+ACC", 2},
-	{"ACC",     1},
-	{"USB",     3},
-	{"LAN",     4},
+	{"MIC",              0},
+	{"MIC/ACC-A",        3},
+	{"MIC/ACC-B",        4},
+	{"MIC/ACC-A/ACC-B",  6},
+	{"MIC/USB",         10},
+	{"ACC-A",            1},
+	{"ACC-A/ACC-B",      5},
+	{"ACC-B",            2},
+	{"S/P DIF",          7},
+	{"USB",              8},
+	{"LAN",              9},
 };
 
 #define MOD_SOURCE_TABLE_COUNT (sizeof(mod_source_table) / sizeof(mod_source_table[0]))
@@ -1967,19 +1982,14 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 					log_freqmode(civ);
 				}
 			} else if (payload_len >= 4 && payload[0] == 0x05 && 
-			           payload[1] == 0x00 && payload[2] == 0x68) {
-				// DATA MOD input source response: 0x1A 0x05 0x00 0x68 <value>
+			           payload[1] == 0x00 && payload[2] == 0x63) {
+				// DATA OFF MOD input source response: 0x1A 0x05 0x00 0x63 <value> (IC-7851)
 				int new_mod_source = payload[3];
 				if (!civ->mod_source_known) {
 					civ->mod_source = new_mod_source;
 					civ->mod_source_saved = new_mod_source;
 					civ->mod_source_known = true;
-					log_print("MOD source: %s", 
-					          new_mod_source == 0 ? "MIC" :
-					          new_mod_source == 1 ? "ACC" :
-					          new_mod_source == 2 ? "MIC+ACC" :
-					          new_mod_source == 3 ? "USB" :
-					          new_mod_source == 4 ? "LAN" : "unknown");
+					log_print("MOD source: %s", mod_source_name(new_mod_source));
 				} else {
 					civ->mod_source = new_mod_source;
 				}
