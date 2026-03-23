@@ -359,6 +359,30 @@ audio_queue_play called: len=XXX, backend=PulseAudio
 
 ---
 
+## TX Speaker Mute (MONI)
+
+By default, kappanhang silences the local speaker when PTT is active.
+This prevents feedback loops and mirrors how most remote-operation
+software behaves. When PTT is released, the speaker is automatically
+restored to its previous state (on or off).
+
+To keep the local speaker active during transmit — useful for
+confirming TX audio is reaching the radio — use `--moni`:
+
+```bash
+# Default: speaker muted during TX
+./kappanhang -a radio
+
+# MONI enabled: speaker stays active during TX
+./kappanhang -a radio --moni
+```
+
+The MONI feature works identically with both PulseAudio and RtAudio
+backends. It is independent of `--silent` (which controls the initial
+playback state at startup).
+
+---
+
 ## FAQ
 
 **Q: Can I use JACK instead of PulseAudio/RtAudio?**

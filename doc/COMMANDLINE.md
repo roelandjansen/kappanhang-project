@@ -181,3 +181,4 @@ These options affect the interactive session (no auto-exit):
 | `--stereo` | Stereo audio (L=Main, R=Sub) |
 | `--rtaudio` | RtAudio backend |
 | `--silent` | Start with audio monitor off |
+| `--moni` | Keep local speaker active during TX (monitor) |

@@ -10,6 +10,7 @@ C port of the original Go implementation by **nonoo** (github.com/nonoo/kappanha
 - ✅ **Dual audio backend support** - PulseAudio or RtAudio (runtime selection)
 - ✅ Real-time CI-V control with auto-address detection
 - ✅ **Stereo audio** for Dual Watch (L=Main RX, R=Sub RX)
+- ✅ **TX speaker mute** with optional MONI (keep local speaker active during TX)
 - ✅ Interactive hotkeys for frequency, mode, VFO control
 - ✅ Rigctld compatibility (Hamlib integration)
 - ✅ Virtual serial port for CAT control

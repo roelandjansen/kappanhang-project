@@ -762,11 +762,24 @@ void audio_stream_toggle_playback(void) {
 // Toggle PTT and TX audio capture
 //
 
+// Track whether playback was active before TX muted it.
+// Used to restore playback state when PTT is released.
+static bool playback_was_on_before_tx = false;
+
 void audio_stream_toggle_recording(void) {
 	bool new_state = !g_civ_control.ptt;
 	audio_stream_t *s = &g_audio_stream;
 
 	if (new_state) {
+		// Starting TX — mute local speaker unless --moni is set
+		if (!args_moni) {
+			playback_was_on_before_tx = s->playback_enabled;
+			if (s->playback_enabled) {
+				audio_stream_toggle_playback();
+				log_print("TX: local speaker muted (use --moni to keep active)");
+			}
+		}
+
 		// Starting TX — open mic capture on the active backend
 #ifdef USE_RTAUDIO
 		if (args_rtaudio) {
@@ -837,6 +850,12 @@ void audio_stream_toggle_recording(void) {
 					s->capture_stream = NULL;
 				}
 			}
+			// Restore speaker if we muted it
+			if (!args_moni && playback_was_on_before_tx) {
+				if (!s->playback_enabled)
+					audio_stream_toggle_playback();
+				playback_was_on_before_tx = false;
+			}
 		}
 	} else {
 		// Ending TX — stop capture first, then release PTT
@@ -860,5 +879,14 @@ void audio_stream_toggle_recording(void) {
 			log_print("PulseAudio capture stopped");
 		}
 		log_print("TX: PTT OFF");
+
+		// Restore local speaker if it was muted by TX
+		if (!args_moni && playback_was_on_before_tx) {
+			if (!s->playback_enabled) {
+				audio_stream_toggle_playback();
+				log_print("TX: local speaker restored");
+			}
+			playback_was_on_before_tx = false;
+		}
 	}
 }

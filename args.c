@@ -55,6 +55,7 @@ bool     args_tune = false;                    // Run antenna tuner (--tune)
 bool     args_stereo = false;                   // Request stereo audio (--stereo, L=Main R=Sub)
 bool     args_rtaudio = false;                  // Use RtAudio backend (--rtaudio)
 bool     args_silent = false;                   // Start with audio monitor off (--silent)
+bool     args_moni = false;                     // Keep local speaker active during TX (--moni)
 char*    args_cw_message = NULL;               // CW message text (--cw "text")
 int      args_cw_speed = 30;                   // CW speed in WPM (--speed, default: 30)
 uint32_t args_cw_beacon_interval = 0;          // Beacon interval in sec (--beacon, 0=off)
@@ -100,6 +101,8 @@ void print_usage(const char* program_name) {
 	printf("      --stereo                Request stereo audio (L=Main, R=Sub; requires Dual Watch)\n");
 	printf("      --rtaudio               Use RtAudio backend (lower latency, fixes jitter)\n");
 	printf("      --silent                Start with audio monitor off (toggle with 'l')\n");
+	printf("      --moni                  Keep local speaker active during TX (monitor)\n");
+	printf("                              Default: speaker is silenced during transmit\n");
 	printf("      --cw TEXT               Send CW message, then exit\n");
 	printf("                              Use with --power-on to wake radio first\n");
 	printf("                              Quoting optional: --cw \"cq de pa3met\" or --cw cq de pa3met\n");
@@ -148,6 +151,7 @@ int parse_args(int argc, char** argv) {
 		{"stereo",               no_argument,       0,  3 },
 		{"rtaudio",              no_argument,       0,  4 },
 		{"silent",               no_argument,       0,  5 },
+		{"moni",                 no_argument,       0, 12 },
 		{"exit",                 no_argument,       0,  6 },
 		{"cw",                   required_argument, 0,  7 },
 		{"speed",                required_argument, 0,  8 },
@@ -290,6 +294,7 @@ int parse_args(int argc, char** argv) {
 		case  3 : args_stereo    = true; break;  // --stereo
 		case  4 : args_rtaudio   = true; break;  // --rtaudio
 		case  5 : args_silent    = true; break;  // --silent
+		case 12 : args_moni      = true; break;  // --moni
 		case  6 : args_exit      = true; break;  // --exit
 
 		case  7 :  // --cw TEXT

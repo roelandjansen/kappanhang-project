@@ -93,6 +93,24 @@ Enter (or whichever source was originally in use), and it will stay set.
 | `l` | Toggle audio monitor (listen on/off) |
 | Space | Toggle TX/RX (PTT) |
 
+### TX Speaker Mute (MONI)
+
+By default, the local speaker is **silenced during transmit** to prevent
+feedback and reduce distraction during remote operation. When PTT is
+released, the speaker is automatically restored to its previous state.
+
+To keep the local speaker active during TX (monitor your own
+transmission), start kappanhang with `--moni`:
+
+```bash
+./kappanhang -a radio --moni
+```
+
+This is equivalent to the MONI (monitor) function found on physical
+ICOM transceivers. Useful for confirming that TX audio is reaching
+the radio, or when operating with headphones where feedback is not a
+concern.
+
 ## CW Sending
 
 | Key | Action |

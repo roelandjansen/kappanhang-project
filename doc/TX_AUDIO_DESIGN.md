@@ -181,7 +181,7 @@ If RtAudio input doesn't work well, add PulseAudio capture as fallback.
 
 1. **Mic device selection**: Use same device as output, or separate `--mic-device` arg?
 2. **VOX**: Implement voice-activated TX? (probably not for v1)
-3. **TX monitor**: Play captured audio locally during TX? (sidetone)
+3. ~~**TX monitor**: Play captured audio locally during TX? (sidetone)~~ **Resolved**: `--moni` flag controls this. Default: speaker muted during TX. With `--moni`: speaker stays active (MONI mode).
 4. **Gain control**: Add `--tx-gain` argument for mic level?
 
 ## Testing
