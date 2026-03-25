@@ -180,5 +180,6 @@ These options affect the interactive session (no auto-exit):
 | `-m`, `--model` | Radio model override |
 | `--stereo` | Stereo audio (L=Main, R=Sub) |
 | `--rtaudio` | RtAudio backend |
+| `--buffer FRAMES` | RtAudio playback buffer size in frames (default: 2048, range: 256–8192) |
 | `--silent` | Start with audio monitor off |
 | `--moni` | Keep local speaker active during TX (monitor) |

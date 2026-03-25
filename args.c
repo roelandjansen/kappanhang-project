@@ -54,6 +54,7 @@ uint32_t args_freq = 0;                        // Target frequency in Hz (--freq
 bool     args_tune = false;                    // Run antenna tuner (--tune)
 bool     args_stereo = false;                   // Request stereo audio (--stereo, L=Main R=Sub)
 bool     args_rtaudio = false;                  // Use RtAudio backend (--rtaudio)
+uint32_t args_rtaudio_buffer = 2048;            // RtAudio playback buffer frames (--buffer)
 bool     args_silent = false;                   // Start with audio monitor off (--silent)
 bool     args_moni = false;                     // Keep local speaker active during TX (--moni)
 char*    args_cw_message = NULL;               // CW message text (--cw "text")
@@ -100,6 +101,9 @@ void print_usage(const char* program_name) {
 	printf("      --tune                  Run antenna tuner cycle after setting frequency\n");
 	printf("      --stereo                Request stereo audio (L=Main, R=Sub; requires Dual Watch)\n");
 	printf("      --rtaudio               Use RtAudio backend (lower latency, fixes jitter)\n");
+	printf("      --buffer FRAMES         RtAudio playback buffer size (default: 2048)\n");
+	printf("                              Range: 256-8192.  Lower=less latency, higher=more\n");
+	printf("                              jitter tolerance.  See AUDIO_BACKENDS.md for tuning.\n");
 	printf("      --silent                Start with audio monitor off (toggle with 'l')\n");
 	printf("      --moni                  Keep local speaker active during TX (monitor)\n");
 	printf("                              Default: speaker is silenced during transmit\n");
@@ -150,6 +154,7 @@ int parse_args(int argc, char** argv) {
 		{"power-off",            no_argument,       0,  2 },
 		{"stereo",               no_argument,       0,  3 },
 		{"rtaudio",              no_argument,       0,  4 },
+		{"buffer",               required_argument, 0, 13 },
 		{"silent",               no_argument,       0,  5 },
 		{"moni",                 no_argument,       0, 12 },
 		{"exit",                 no_argument,       0,  6 },
@@ -293,6 +298,18 @@ int parse_args(int argc, char** argv) {
 		case  2 : args_power_off = true; break;  // --power-off
 		case  3 : args_stereo    = true; break;  // --stereo
 		case  4 : args_rtaudio   = true; break;  // --rtaudio
+
+		case 13 : {  // --buffer FRAMES
+			char* endptr;
+			long val = strtol(optarg, &endptr, 10);
+			if (*endptr != '\0' || val < 256 || val > 8192) {
+				fprintf(stderr, "Error: invalid buffer size: %s (range: 256-8192 frames)\n", optarg);
+				return 1;
+			}
+			args_rtaudio_buffer = (uint32_t)val;
+			break;
+		}
+
 		case  5 : args_silent    = true; break;  // --silent
 		case 12 : args_moni      = true; break;  // --moni
 		case  6 : args_exit      = true; break;  // --exit
@@ -466,6 +483,10 @@ int parse_args(int argc, char** argv) {
 	if (args_tune && args_freq == 0) {
 		fprintf(stderr, "Error: --tune requires --freq\n");
 		return 1;
+	}
+
+	if (args_rtaudio_buffer != 2048 && !args_rtaudio) {
+		fprintf(stderr, "Warning: --buffer has no effect without --rtaudio\n");
 	}
 
 	//

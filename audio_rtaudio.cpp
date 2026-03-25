@@ -291,9 +291,9 @@ int audio_rtaudio_init(audio_rtaudio_t* audio, const char* device_name, int chan
 	options.numberOfBuffers = 8;  // Increased from 4
 	options.streamName = "kappanhang";
 	
-	// Buffer size: 2048 frames = ~43ms at 48kHz
+	// Buffer size: configurable via --buffer (default: 2048 frames = ~43ms at 48kHz)
 	// Tuned to absorb network jitter (packets arrive in bursts with 15-29ms gaps)
-	unsigned int bufferFrames = 2048;
+	unsigned int bufferFrames = (unsigned int)args_rtaudio_buffer;
 	
 	try {
 		dac->openStream(&params, NULL, RTAUDIO_SINT16, AUDIO_SAMPLE_RATE,

@@ -59,6 +59,7 @@ extern uint16_t args_rigctld_port;                  // TCP port for rigctld (def
 
 extern bool     args_stereo;                        // Request stereo audio (L=Main, R=Sub)
 extern bool     args_rtaudio;                       // Use RtAudio backend (default: PulseAudio)
+extern uint32_t args_rtaudio_buffer;                // RtAudio playback buffer in frames (--buffer)
 extern bool     args_silent;                        // Start with audio monitor off (--silent)
 extern bool     args_moni;                          // Keep local speaker active during TX (--moni)
 

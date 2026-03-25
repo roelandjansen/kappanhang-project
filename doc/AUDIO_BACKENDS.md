@@ -91,24 +91,36 @@ make clean && make
 ### Buffer Size Tuning
 
 The buffer size determines latency vs jitter tolerance tradeoff.
+Use `--buffer FRAMES` to adjust at runtime (no recompilation needed).
 
 **Default: 2048 frames (~43ms @ 48kHz)**
 
-Edit `audio_rtaudio.cpp` line ~148:
-```cpp
-unsigned int bufferFrames = 2048;  // Current setting
+```bash
+# Lower latency (good network)
+./kappanhang -a radio --rtaudio --buffer 1024
+
+# Default
+./kappanhang -a radio --rtaudio
+
+# Higher jitter tolerance (poor network)
+./kappanhang -a radio --rtaudio --buffer 4096
 ```
 
 **Tuning recommendations:**
 
 | Buffer | Latency | Use Case |
 |--------|---------|----------|
+| 256 | 5ms | Extremely low latency, rock-solid LAN only |
 | 512 | 11ms | Excellent network, low latency critical |
 | 1024 | 21ms | Good network, moderate latency |
 | 1536 | 32ms | Average network with some jitter |
 | **2048** | **43ms** | **Default - handles 15-29ms jitter** |
 | 3072 | 64ms | Poor network, frequent dropouts |
 | 4096 | 85ms | Very poor network conditions |
+| 8192 | 170ms | Maximum buffer (extreme jitter) |
+
+Valid range: 256–8192 frames. Using `--buffer` without `--rtaudio`
+prints a warning (PulseAudio manages its own buffers internally).
 
 **Signs you need a larger buffer:**
 - Crackling or popping in audio
@@ -120,17 +132,12 @@ unsigned int bufferFrames = 2048;  // Current setting
 - Network is very stable (local LAN, wired)
 - Lower latency is desired for real-time operation
 
-**How to change:**
+**Example: testing different buffer sizes:**
 ```bash
-# Edit audio_rtaudio.cpp
-nano audio_rtaudio.cpp
-# Change line ~148: unsigned int bufferFrames = 3072;
-
-# Rebuild
-make clean && make
-
-# Test
-./kappanhang -a radio --rtaudio --stereo -v
+# Start conservative, work down
+./kappanhang -a radio --rtaudio --buffer 3072 --stereo -v
+./kappanhang -a radio --rtaudio --buffer 2048 --stereo -v
+./kappanhang -a radio --rtaudio --buffer 1024 --stereo -v
 ```
 
 ---
@@ -217,7 +224,11 @@ Enable Dual Watch on radio (IC-7851/IC-7610/IC-7300):
 ./kappanhang -a radio --stereo --rtaudio
 ```
 
-If still crackling, increase buffer size to 3072 frames (see Buffer Size Tuning above).
+If still crackling, increase buffer size to 3072 frames:
+
+```bash
+./kappanhang -a radio --stereo --rtaudio --buffer 3072
+```
 
 ### Audio Cutting Out
 
@@ -233,8 +244,8 @@ If still crackling, increase buffer size to 3072 frames (see Buffer Size Tuning 
 # 1. Enable verbose logging to diagnose
 ./kappanhang -a radio --rtaudio -v 2>&1 | grep -i "underrun\|jitter"
 
-# 2. Increase buffer size (edit audio_rtaudio.cpp)
-unsigned int bufferFrames = 3072;  # or 4096
+# 2. Increase buffer size
+./kappanhang -a radio --rtaudio --buffer 3072
 
 # 3. Check network with ping
 ping -c 100 <radio-ip>
