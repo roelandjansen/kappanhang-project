@@ -14,7 +14,10 @@ set -euo pipefail
 
 readonly VERSION="1.1.0"
 
+#
+#
 # NOAA SWPC JSON endpoints
+
 readonly URL_KP="https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"
 readonly URL_KP_FORECAST="https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json"
 readonly URL_SCALES="https://services.swpc.noaa.gov/products/noaa-scales.json"
@@ -23,14 +26,23 @@ readonly URL_PLASMA="https://services.swpc.noaa.gov/products/solar-wind/plasma-2
 readonly URL_MAG="https://services.swpc.noaa.gov/products/solar-wind/mag-2-hour.json"
 readonly URL_SUNSPOT="https://services.swpc.noaa.gov/json/sunspot_report.json"
 
+#
 # N0NBH XML — HF band conditions
+#
+
 readonly URL_N0NBH="https://www.hamqsl.com/solarxml.php"
 
+#
 # GIRO DIDBase FastChar — Dourbes ionosonde (DB049)
+#
+
 readonly URL_GIRO_BASE="https://lgdc.uml.edu/common/DIDBGetValues"
 readonly GIRO_STATION="DB049"
 
+#
 # Dourbes ionogram image (informational link only)
+#
+
 readonly URL_IONOGRAM="https://digisonde.oma.be/ionogif/latest.html"
 
 readonly CURL_OPTS="--silent --fail --max-time 10"
@@ -171,8 +183,11 @@ show_scales() {
 		return
 	fi
 
+	#
 	# Helper: isolate a top-level block from the JSON by key.
 	# Uses brace counting to find the matching closing brace.
+	#
+
 	get_block() {
 		local JSON="$1" BKEY="$2"
 		printf "%s" "$JSON" | awk -v key="\"${BKEY}\": {" '{
@@ -191,7 +206,10 @@ show_scales() {
 		}'
 	}
 
+	#
 	# Helper: from an isolated block, extract "TYPE": {..."FIELD": "value"...}
+	#
+
 	get_field() {
 		local BLOCK="$1" TYPE="$2" FIELD="$3"
 		printf "%s" "$BLOCK" | sed -n \
@@ -199,7 +217,10 @@ show_scales() {
 			| head -1
 	}
 
+	#
 	# Format a scale value for display
+	#
+
 	format_scale() {
 		local PREFIX="$1" SCALE="$2" TEXT="$3"
 		if [ -z "$SCALE" ] || [ "$SCALE" = "0" ]; then
@@ -211,7 +232,10 @@ show_scales() {
 		fi
 	}
 
+	#
 	# --- Current observed (block "0") ---
+	#
+
 	local B0
 	B0=$(get_block "$DATA" "0")
 
@@ -227,7 +251,10 @@ show_scales() {
 	field "Solar radiation (S)" "$(format_scale S "$S_SCALE" "$S_TEXT")"
 	field "Geomagnetic (G)" "$(format_scale G "$G_SCALE" "$G_TEXT")"
 
+	#
 	# --- Forecast (blocks "1", "2", "3") ---
+	#
+
 	local FC_PARTS=""
 	local BLOCK_KEY DAY_LABEL FC_BLOCK FC_G FC_G_TEXT FC_R_PROB FC_ITEMS
 	for BLOCK_KEY in 1 2 3; do
@@ -270,7 +297,10 @@ show_scales() {
 		field "Forecast" "${DIM}quiet${RESET}"
 	fi
 
+	#
 	# --- Yesterday (block "-1") ---
+	#
+	
 	local BM1 Y_R Y_G Y_R_TEXT Y_G_TEXT Y_ITEMS=""
 	BM1=$(get_block "$DATA" "-1")
 	Y_R=$(get_field "$BM1" "R" "Scale")
@@ -311,9 +341,12 @@ show_sfi() {
 		printf "  ${RED}Failed to fetch SFI data${RESET}\n"
 		return
 	fi
-
+	
+	#
 	# Last flux value — flux is an unquoted number (possibly scientific notation)
 	# Format: {"time_tag":"2026-...","frequency":2800,"flux":1.23e+002,...}
+	#
+
 	local SFI SFI_TIME
 	SFI=$(printf "%s" "$DATA" | awk -v RS=',' '
 		/"flux":/ { gsub(/.*"flux":/, ""); gsub(/[^0-9eE.+-]/, ""); v=$0 }
@@ -324,7 +357,10 @@ show_sfi() {
 	field "Solar Flux (SFI)" "${SFI} sfu"
 	field "SFI date" "$SFI_TIME"
 
+	#
 	# Sunspot number
+	#
+	
 	local SSDATA SSN
 	SSDATA=$(fetch "$URL_SUNSPOT")
 	if [ -n "$SSDATA" ]; then
@@ -347,7 +383,10 @@ show_sfi() {
 show_solar_wind() {
 	section "Solar Wind"
 
+	#
 	# --- Plasma: speed (field 3), density (field 2) ---
+	#
+	
 	local PLASMA LAST_P SPEED DENSITY
 	PLASMA=$(fetch "$URL_PLASMA")
 	if [ -n "$PLASMA" ]; then
@@ -360,7 +399,10 @@ show_solar_wind() {
 		printf "  ${RED}Failed to fetch solar wind plasma${RESET}\n"
 	fi
 
+	#
 	# --- Mag: bz_gsm (field 4), bt (field 7) ---
+	#
+	
 	local MAG LAST_M BZ BT
 	MAG=$(fetch "$URL_MAG")
 	if [ -n "$MAG" ]; then
@@ -407,8 +449,11 @@ show_n0nbh_bands() {
 		return
 	fi
 
+	#
 	# Extract <band name="..." time="...">Good|Fair|Poor</band> entries
 	# N0NBH XML uses gawk-compatible match(); try simple sed fallback too
+	#
+	
 	local BANDS
 	BANDS=$(printf "%s" "$XML" | awk '
 		/<band / {
@@ -429,8 +474,11 @@ show_n0nbh_bands() {
 		show_band_estimate
 		return
 	fi
-
+	
+	#
 	# Extract raw indices from N0NBH if available
+	#
+	
 	local N0NBH_SFI N0NBH_A N0NBH_K N0NBH_SN N0NBH_XRAY
 	N0NBH_SFI=$(printf "%s" "$XML" | sed -n 's/.*<solarflux>\([^<]*\)<\/solarflux>.*/\1/p')
 	N0NBH_A=$(printf "%s" "$XML" | sed -n 's/.*<aindex>\([^<]*\)<\/aindex>.*/\1/p')
@@ -443,8 +491,11 @@ show_n0nbh_bands() {
 			"$N0NBH_SFI" "$N0NBH_A" "$N0NBH_K" "$N0NBH_SN" "$N0NBH_XRAY"
 	fi
 
+	#
 	# Collect day/night per band into associative-like output
 	# Sort so bands appear in order, then print table
+	#
+	
 	printf "  ${BOLD}%-14s %-10s %-10s${RESET}\n" "Band" "Day" "Night"
 	printf "  %-14s %-10s %-10s\n" "--------------" "----------" "----------"
 
@@ -500,58 +551,88 @@ show_band_estimate() {
 	printf "  ${BOLD}%-14s %-12s${RESET}\n" "Band" "Estimate"
 	printf "  %-14s %-12s\n" "--------------" "------------"
 
+	#
 	# High bands need high SFI, all bands hurt by high Kp
+	#
+	
 	local C
 
+	#
 	# 10m
+	#
+	
 	if [ "$SFI_INT" -ge 150 ] && [ "$KP_INT" -le 3 ]; then C="Good"
 	elif [ "$SFI_INT" -ge 120 ] && [ "$KP_INT" -le 5 ]; then C="Fair"
 	else C="Poor"; fi
 	printf "  %-14s %-12b\n" "10m" "$(color_band "$C")"
 
+	#
 	# 12m
+	#
+	
 	if [ "$SFI_INT" -ge 140 ] && [ "$KP_INT" -le 3 ]; then C="Good"
 	elif [ "$SFI_INT" -ge 110 ] && [ "$KP_INT" -le 5 ]; then C="Fair"
 	else C="Poor"; fi
 	printf "  %-14s %-12b\n" "12m" "$(color_band "$C")"
 
+	#
 	# 15m
+	#
+	
 	if [ "$SFI_INT" -ge 120 ] && [ "$KP_INT" -le 3 ]; then C="Good"
 	elif [ "$SFI_INT" -ge 100 ] && [ "$KP_INT" -le 5 ]; then C="Fair"
 	else C="Poor"; fi
 	printf "  %-14s %-12b\n" "15m" "$(color_band "$C")"
 
+	#
 	# 17m
+	#
+
 	if [ "$SFI_INT" -ge 100 ] && [ "$KP_INT" -le 3 ]; then C="Good"
 	elif [ "$SFI_INT" -ge 90 ] && [ "$KP_INT" -le 5 ]; then C="Fair"
 	else C="Poor"; fi
 	printf "  %-14s %-12b\n" "17m" "$(color_band "$C")"
 
+	#
 	# 20m
+	#
+	
 	if [ "$SFI_INT" -ge 90 ] && [ "$KP_INT" -le 3 ]; then C="Good"
 	elif [ "$SFI_INT" -ge 80 ] && [ "$KP_INT" -le 5 ]; then C="Fair"
 	else C="Poor"; fi
 	printf "  %-14s %-12b\n" "20m" "$(color_band "$C")"
 
+	#
 	# 30m
+	#
+	
 	if [ "$KP_INT" -le 2 ]; then C="Good"
 	elif [ "$KP_INT" -le 4 ]; then C="Fair"
 	else C="Poor"; fi
 	printf "  %-14s %-12b\n" "30m" "$(color_band "$C")"
 
+	#
 	# 40m
+	#
+	
 	if [ "$KP_INT" -le 2 ]; then C="Good"
 	elif [ "$KP_INT" -le 4 ]; then C="Fair"
 	else C="Poor"; fi
 	printf "  %-14s %-12b\n" "40m" "$(color_band "$C")"
 
+	#
 	# 80m
+	#
+	
 	if [ "$KP_INT" -le 2 ]; then C="Good"
 	elif [ "$KP_INT" -le 4 ]; then C="Fair"
 	else C="Poor"; fi
 	printf "  %-14s %-12b\n" "80m" "$(color_band "$C")"
 
+	#
 	# 160m
+	#
+	
 	if [ "$KP_INT" -le 1 ]; then C="Good"
 	elif [ "$KP_INT" -le 3 ]; then C="Fair"
 	else C="Poor"; fi
@@ -583,8 +664,11 @@ show_ionosonde() {
 		return
 	fi
 
+	#
 	# FastChar returns a fixed-width text table with comment/header lines
 	# Data lines start with a 4-digit year
+	#
+	
 	local LAST_LINE
 	LAST_LINE=$(printf "%s" "$DATA" | grep -E '^[0-9]{4}' | tail -1)
 
@@ -599,7 +683,10 @@ show_ionosonde() {
 	FOF2=$(printf "%s" "$LAST_LINE" | awk '{print $3}')
 	MUFD=$(printf "%s" "$LAST_LINE" | awk '{print $5}')
 
+	#
 	# Missing data is marked with --- or //
+	#
+	
 	if printf "%s" "$FOF2" | grep -qF -- '---'; then
 		FOF2="n/a (night/no reflection)"
 	else
