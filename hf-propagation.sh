@@ -19,7 +19,6 @@ readonly VERSION="1.1.0"
 # NOAA SWPC JSON endpoints
 
 readonly URL_KP="https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"
-readonly URL_KP_FORECAST="https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json"
 readonly URL_SCALES="https://services.swpc.noaa.gov/products/noaa-scales.json"
 readonly URL_FLUX="https://services.swpc.noaa.gov/json/f107_cm_flux.json"
 readonly URL_PLASMA="https://services.swpc.noaa.gov/products/solar-wind/plasma-2-hour.json"
@@ -59,7 +58,7 @@ readonly RESET=$'\033[0m'
 #
 
 section() {
-	printf "\n${BOLD}${CYAN}=== %s ===${RESET}\n" "$1"
+	printf '\n%s%s=== %s ===%s\n' "$BOLD" "$CYAN" "$1" "$RESET"
 }
 
 #
@@ -67,7 +66,7 @@ section() {
 #
 
 field() {
-	printf "  ${BOLD}%-22s${RESET} %s\n" "$1:" "$2"
+	printf '  %s%-22s%s %s\n' "$BOLD" "$1:" "$RESET" "$2"
 }
 
 #
@@ -108,11 +107,11 @@ color_kp() {
 	local KP_INT
 	KP_INT=$(printf "%.0f" "$KP" 2>/dev/null || printf "0")
 	if [ "$KP_INT" -le 3 ]; then
-		printf "${GREEN}%s${RESET}" "$KP"
+		printf '%s%s%s' "$GREEN" "$KP" "$RESET"
 	elif [ "$KP_INT" -le 5 ]; then
-		printf "${YELLOW}%s${RESET}" "$KP"
+		printf '%s%s%s' "$YELLOW" "$KP" "$RESET"
 	else
-		printf "${RED}%s${RESET}" "$KP"
+		printf '%s%s%s' "$RED" "$KP" "$RESET"
 	fi
 }
 
@@ -122,10 +121,10 @@ color_kp() {
 
 color_band() {
 	case "$1" in
-		Good)	printf "${GREEN}%s${RESET}" "$1" ;;
-		Fair)	printf "${YELLOW}%s${RESET}" "$1" ;;
-		Poor)	printf "${RED}%s${RESET}" "$1" ;;
-		*)	printf "%s" "$1" ;;
+		Good)	printf '%s%s%s' "$GREEN" "$1" "$RESET" ;;
+		Fair)	printf '%s%s%s' "$YELLOW" "$1" "$RESET" ;;
+		Poor)	printf '%s%s%s' "$RED" "$1" "$RESET" ;;
+		*)	printf '%s' "$1" ;;
 	esac
 }
 
@@ -149,7 +148,7 @@ show_kp() {
 	local DATA
 	DATA=$(fetch "$URL_KP")
 	if [ -z "$DATA" ]; then
-		printf "  ${RED}Failed to fetch Kp data${RESET}\n"
+		printf '  %sFailed to fetch Kp data%s\n' "$RED" "$RESET"
 		return
 	fi
 
@@ -179,7 +178,7 @@ show_scales() {
 	local DATA
 	DATA=$(fetch "$URL_SCALES")
 	if [ -z "$DATA" ]; then
-		printf "  ${RED}Failed to fetch NOAA scales${RESET}\n"
+		printf '  %sFailed to fetch NOAA scales%s\n' "$RED" "$RESET"
 		return
 	fi
 
@@ -224,11 +223,11 @@ show_scales() {
 	format_scale() {
 		local PREFIX="$1" SCALE="$2" TEXT="$3"
 		if [ -z "$SCALE" ] || [ "$SCALE" = "0" ]; then
-			printf "${GREEN}%s0 — none${RESET}" "$PREFIX"
+			printf '%s%s0 — none%s' "$GREEN" "$PREFIX" "$RESET"
 		elif [ "$SCALE" -le 2 ] 2>/dev/null; then
-			printf "${YELLOW}%s%s — %s${RESET}" "$PREFIX" "$SCALE" "$TEXT"
+			printf '%s%s%s — %s%s' "$YELLOW" "$PREFIX" "$SCALE" "$TEXT" "$RESET"
 		else
-			printf "${RED}%s%s — %s${RESET}" "$PREFIX" "$SCALE" "$TEXT"
+			printf '%s%s%s — %s%s' "$RED" "$PREFIX" "$SCALE" "$TEXT" "$RESET"
 		fi
 	}
 
@@ -338,7 +337,7 @@ show_sfi() {
 	local DATA
 	DATA=$(fetch "$URL_FLUX")
 	if [ -z "$DATA" ]; then
-		printf "  ${RED}Failed to fetch SFI data${RESET}\n"
+		printf '  %sFailed to fetch SFI data%s\n' "$RED" "$RESET"
 		return
 	fi
 	
@@ -396,7 +395,7 @@ show_solar_wind() {
 		field "Speed" "${SPEED} km/s"
 		field "Density" "${DENSITY} p/cm³"
 	else
-		printf "  ${RED}Failed to fetch solar wind plasma${RESET}\n"
+		printf '  %sFailed to fetch solar wind plasma%s\n' "$RED" "$RESET"
 	fi
 
 	#
@@ -424,7 +423,7 @@ show_solar_wind() {
 		field "Bt (total)" "${BT} nT"
 		field "Bz (north-south)" "$BZ_COLOR"
 	else
-		printf "  ${RED}Failed to fetch solar wind mag${RESET}\n"
+		printf '  %sFailed to fetch solar wind mag%s\n' "$RED" "$RESET"
 	fi
 }
 
@@ -444,7 +443,7 @@ show_n0nbh_bands() {
 		"$URL_N0NBH" 2>/dev/null || printf "")
 
 	if [ -z "$XML" ] || printf "%s" "$XML" | grep -qi "redirect\|javascript"; then
-		printf "  ${DIM}N0NBH feed unavailable (JS redirect); showing estimate from NOAA data.${RESET}\n"
+		printf '  %sN0NBH feed unavailable (JS redirect); showing estimate from NOAA data.%s\n' "$DIM" "$RESET"
 		show_band_estimate
 		return
 	fi
@@ -470,7 +469,7 @@ show_n0nbh_bands() {
 	fi
 
 	if [ -z "$BANDS" ]; then
-		printf "  ${DIM}Could not parse N0NBH band data; showing estimate.${RESET}\n"
+		printf '  %sCould not parse N0NBH band data; showing estimate.%s\n' "$DIM" "$RESET"
 		show_band_estimate
 		return
 	fi
@@ -487,8 +486,8 @@ show_n0nbh_bands() {
 	N0NBH_XRAY=$(printf "%s" "$XML" | sed -n 's/.*<xray>\([^<]*\)<\/xray>.*/\1/p')
 
 	if [ -n "$N0NBH_SFI" ]; then
-		printf "\n  ${DIM}N0NBH indices: SFI=%s  A=%s  K=%s  SN=%s  X-ray=%s${RESET}\n\n" \
-			"$N0NBH_SFI" "$N0NBH_A" "$N0NBH_K" "$N0NBH_SN" "$N0NBH_XRAY"
+		printf '\n  %sN0NBH indices: SFI=%s  A=%s  K=%s  SN=%s  X-ray=%s%s\n\n' \
+			"$DIM" "$N0NBH_SFI" "$N0NBH_A" "$N0NBH_K" "$N0NBH_SN" "$N0NBH_XRAY" "$RESET"
 	fi
 
 	#
@@ -496,7 +495,7 @@ show_n0nbh_bands() {
 	# Sort so bands appear in order, then print table
 	#
 	
-	printf "  ${BOLD}%-14s %-10s %-10s${RESET}\n" "Band" "Day" "Night"
+	printf '  %s%-14s %-10s %-10s%s\n' "$BOLD" "Band" "Day" "Night" "$RESET"
 	printf "  %-14s %-10s %-10s\n" "--------------" "----------" "----------"
 
 	printf "%s\n" "$BANDS" | sort | awk -F'|' '
@@ -539,7 +538,7 @@ show_band_estimate() {
 	')
 
 	if [ -z "$KP_VAL" ] || [ -z "$SFI_VAL" ]; then
-		printf "  ${RED}Insufficient data for band estimate${RESET}\n"
+		printf '  %sInsufficient data for band estimate%s\n' "$RED" "$RESET"
 		return
 	fi
 
@@ -547,8 +546,8 @@ show_band_estimate() {
 	KP_INT=$(printf "%.0f" "$KP_VAL")
 	SFI_INT=$(printf "%.0f" "$SFI_VAL")
 
-	printf "\n  ${DIM}Rough estimate based on SFI=%s, Kp=%s${RESET}\n\n" "$SFI_INT" "$KP_VAL"
-	printf "  ${BOLD}%-14s %-12s${RESET}\n" "Band" "Estimate"
+	printf '\n  %sRough estimate based on SFI=%s, Kp=%s%s\n\n' "$DIM" "$SFI_INT" "$KP_VAL" "$RESET"
+	printf '  %s%-14s %-12s%s\n' "$BOLD" "Band" "Estimate" "$RESET"
 	printf "  %-14s %-12s\n" "--------------" "------------"
 
 	#
@@ -659,7 +658,7 @@ show_ionosonde() {
 	DATA=$(curl ${CURL_OPTS} "$GIRO_URL" 2>/dev/null || printf "")
 
 	if [ -z "$DATA" ]; then
-		printf "  ${DIM}GIRO data unavailable${RESET}\n"
+		printf '  %sGIRO data unavailable%s\n' "$DIM" "$RESET"
 		printf "  Ionogram: %s\n" "$URL_IONOGRAM"
 		return
 	fi
@@ -673,7 +672,7 @@ show_ionosonde() {
 	LAST_LINE=$(printf "%s" "$DATA" | grep -E '^[0-9]{4}' | tail -1)
 
 	if [ -z "$LAST_LINE" ]; then
-		printf "  ${DIM}No recent Dourbes data available${RESET}\n"
+		printf '  %sNo recent Dourbes data available%s\n' "$DIM" "$RESET"
 		printf "  Ionogram: %s\n" "$URL_IONOGRAM"
 		return
 	fi
@@ -730,7 +729,7 @@ show_assessment() {
 	')
 
 	if [ -z "$KP_VAL" ] || [ -z "$SFI_VAL" ]; then
-		printf "  ${DIM}Insufficient data for assessment${RESET}\n"
+		printf '  %sInsufficient data for assessment%s\n' "$DIM" "$RESET"
 		return
 	fi
 
@@ -741,27 +740,27 @@ show_assessment() {
 	printf "\n"
 
 	if [ "$KP_INT" -ge 7 ]; then
-		printf "  ${RED}Severe geomagnetic storm — HF propagation severely degraded${RESET}\n"
-		printf "  ${RED}Expect blackout on many bands, polar paths unusable${RESET}\n"
+		printf '  %sSevere geomagnetic storm — HF propagation severely degraded%s\n' "$RED" "$RESET"
+		printf '  %sExpect blackout on many bands, polar paths unusable%s\n' "$RED" "$RESET"
 	elif [ "$KP_INT" -ge 5 ]; then
-		printf "  ${YELLOW}Geomagnetic storm — HF propagation degraded${RESET}\n"
-		printf "  ${YELLOW}High-latitude and polar paths likely affected${RESET}\n"
-		printf "  ${YELLOW}Lower bands (40-80m) may still work for shorter paths${RESET}\n"
+		printf '  %sGeomagnetic storm — HF propagation degraded%s\n' "$YELLOW" "$RESET"
+		printf '  %sHigh-latitude and polar paths likely affected%s\n' "$YELLOW" "$RESET"
+		printf '  %sLower bands (40-80m) may still work for shorter paths%s\n' "$YELLOW" "$RESET"
 	elif [ "$KP_INT" -ge 4 ]; then
-		printf "  ${YELLOW}Unsettled conditions — some degradation possible${RESET}\n"
+		printf '  %sUnsettled conditions — some degradation possible%s\n' "$YELLOW" "$RESET"
 		if [ "$SFI_INT" -ge 120 ]; then
 			printf "  Good SFI (%s) — higher bands should still open\n" "$SFI_INT"
 		fi
 	else
 		if [ "$SFI_INT" -ge 150 ]; then
-			printf "  ${GREEN}Excellent conditions — high SFI (%s) and quiet geomagnetic (Kp %s)${RESET}\n" "$SFI_INT" "$KP_VAL"
-			printf "  ${GREEN}All bands potentially open, expect good DX on 10-20m${RESET}\n"
+			printf '  %sExcellent conditions — high SFI (%s) and quiet geomagnetic (Kp %s)%s\n' "$GREEN" "$SFI_INT" "$KP_VAL" "$RESET"
+			printf '  %sAll bands potentially open, expect good DX on 10-20m%s\n' "$GREEN" "$RESET"
 		elif [ "$SFI_INT" -ge 100 ]; then
-			printf "  ${GREEN}Good conditions — decent SFI (%s), quiet geomagnetic (Kp %s)${RESET}\n" "$SFI_INT" "$KP_VAL"
-			printf "  ${GREEN}20m reliable, 15-17m likely open daytime, 10m possible${RESET}\n"
+			printf '  %sGood conditions — decent SFI (%s), quiet geomagnetic (Kp %s)%s\n' "$GREEN" "$SFI_INT" "$KP_VAL" "$RESET"
+			printf '  %s20m reliable, 15-17m likely open daytime, 10m possible%s\n' "$GREEN" "$RESET"
 		else
-			printf "  ${YELLOW}Quiet conditions — low SFI (%s), quiet geomagnetic (Kp %s)${RESET}\n" "$SFI_INT" "$KP_VAL"
-			printf "  ${YELLOW}Stick to 20-40m for best results, higher bands unlikely${RESET}\n"
+			printf '  %sQuiet conditions — low SFI (%s), quiet geomagnetic (Kp %s)%s\n' "$YELLOW" "$SFI_INT" "$KP_VAL" "$RESET"
+			printf '  %sStick to 20-40m for best results, higher bands unlikely%s\n' "$YELLOW" "$RESET"
 		fi
 	fi
 
@@ -773,8 +772,8 @@ show_assessment() {
 #
 
 main() {
-	printf "${BOLD}HF Propagation & Solar Weather${RESET}  v%s\n" "$VERSION"
-	printf "${DIM}Data: NOAA SWPC, N0NBH, GIRO/Dourbes${RESET}\n"
+	printf '%sHF Propagation & Solar Weather%s  v%s\n' "$BOLD" "$RESET" "$VERSION"
+	printf '%sData: NOAA SWPC, N0NBH, GIRO/Dourbes%s\n' "$DIM" "$RESET"
 
 	show_time
 	show_kp
@@ -785,8 +784,8 @@ main() {
 	show_ionosonde
 	show_assessment
 
-	printf "${DIM}---${RESET}\n"
-	printf "${DIM}Sources: services.swpc.noaa.gov | hamqsl.com | lgdc.uml.edu | digisonde.oma.be${RESET}\n"
+	printf '%s---%s\n' "$DIM" "$RESET"
+	printf '%sSources: services.swpc.noaa.gov | hamqsl.com | lgdc.uml.edu | digisonde.oma.be%s\n' "$DIM" "$RESET"
 }
 
 main "$@"
