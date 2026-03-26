@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 //
 // Hotkey dispatcher - keyboard command interface for radio control
@@ -29,6 +30,38 @@
 
 extern volatile sig_atomic_t g_quit_requested;
 extern control_stream_t g_control_stream;
+
+//
+// Path to HF propagation script (installed alongside kappanhang binary)
+//
+
+#ifndef HF_PROPAGATION_SCRIPT
+#define HF_PROPAGATION_SCRIPT "/usr/local/bin/hf-propagation.sh"
+#endif
+
+//
+// Run the HF propagation script safely (no shell, no user input)
+//
+
+static void run_propagation(void) {
+	pid_t pid = fork();
+	if (pid < 0) {
+		log_error("can't fork for propagation script");
+		return;
+	}
+	if (pid == 0) {
+		// Child: exec the script directly, no shell involved
+		execl(HF_PROPAGATION_SCRIPT, "hf-propagation.sh", (char *)NULL);
+		// If execl returns, the script is missing
+		_exit(127);
+	}
+	// Parent: wait for child to finish
+	int status;
+	waitpid(pid, &status, 0);
+	if (WIFEXITED(status) && WEXITSTATUS(status) == 127) {
+		log_error("propagation script not found: %s", HF_PROPAGATION_SCRIPT);
+	}
+}
 
 //
 // Helper macro for hotkey commands with error logging
@@ -78,6 +111,7 @@ static void print_hotkey_help(void) {
 	       "  F Enter         Show current frequency/mode/filter\n"
 	       "  cw <text> Enter Send CW message (max 30 chars, auto-switches to CW mode)\n"
 	       "  bk off/semi/full Set break-in mode (auto-completes after first letter)\n"
+	       "  W               HF propagation & solar weather report\n"
 	       "\n");
 }
 
@@ -1616,6 +1650,9 @@ void handle_hotkey(char key) {
 		printf("b");
 		fflush(stdout);
 		break;
+
+	// HF propagation & solar weather report
+	case 'W':  run_propagation();                                                            break;
 
 	default:
 		break;

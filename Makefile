@@ -1,7 +1,8 @@
 CC      = gcc
 CXX     = g++
 CFLAGS  = -Wall -Wextra -Wformat=2 -Wmissing-prototypes -Wunused-variable \
-          -std=c11 -pthread -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -g -O2
+          -std=c11 -pthread -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -g -O2 \
+          -DHF_PROPAGATION_SCRIPT='"$(INSTALL_DIR)/hf-propagation.sh"'
 CXXFLAGS = -Wall -Wextra -Wformat=2 -Wunused-variable \
            -std=c++11 -pthread -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -g -O2
 
@@ -59,6 +60,8 @@ TARGET  = kappanhang
 PREFIX      = /usr/local
 INSTALL_DIR = $(PREFIX)/bin
 
+SCRIPTS = hf-propagation.sh
+
 TARBALL = kappanhang-project.tar.gz
 .PHONY: all clean install uninstall dist help
 
@@ -87,11 +90,19 @@ $(TARGET): $(OBJECTS)
 #
 
 install: all
-	sudo install -m 755 $(TARGET) $(INSTALL_DIR)/$(TARGET)
+	install -m 755 $(TARGET) $(INSTALL_DIR)/$(TARGET)
+	@for s in $(SCRIPTS); do \
+		install -m 755 $$s $(INSTALL_DIR)/$$s; \
+		echo "Installed $$s to $(INSTALL_DIR)/$$s"; \
+	done
 	@echo "Installed $(TARGET) to $(INSTALL_DIR)/$(TARGET)"
 
 uninstall:
-	sudo rm -f $(INSTALL_DIR)/$(TARGET)
+	rm -f $(INSTALL_DIR)/$(TARGET)
+	@for s in $(SCRIPTS); do \
+		rm -f $(INSTALL_DIR)/$$s; \
+		echo "Removed $(INSTALL_DIR)/$$s"; \
+	done
 	@echo "Removed $(INSTALL_DIR)/$(TARGET)"
 
 #
@@ -102,7 +113,7 @@ dist:
 	tar zcvf $(TARBALL) \
 		--exclude='*.o' --exclude='*.d' --exclude='$(TARGET)' \
 		--exclude='*.backup' --exclude='*.orig' --exclude='$(TARBALL)' \
-		*.c *.cpp *.h LICENSE Makefile doc/ 2>/dev/null || true
+		*.c *.cpp *.h *.sh LICENSE Makefile doc/ 2>/dev/null || true
 	@echo "Created $(TARBALL)"
 
 #
@@ -125,8 +136,8 @@ help:
 	@echo ""
 	@echo "Targets:"
 	@echo "  make             - Build with both backends"
-	@echo "  make install     - Install to $(INSTALL_DIR) (uses sudo)"
-	@echo "  make uninstall   - Remove from $(INSTALL_DIR) (uses sudo)"
+	@echo "  make install     - Install to $(INSTALL_DIR) (binary + scripts)"
+	@echo "  make uninstall   - Remove from $(INSTALL_DIR)"
 	@echo "  make dist        - Create distribution tarball"
 	@echo "  make clean       - Remove build artifacts"
 	@echo "  make help        - Show this help"

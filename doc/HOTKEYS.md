@@ -195,6 +195,18 @@ All VFO and dual receiver functions are under the `V` command mode:
 | `t` | Toggle antenna tuner on/off |
 | `T` | Enable tuner and start tune cycle |
 
+## HF Propagation
+
+| Key | Action |
+|-----|--------|
+| `W` | Show HF propagation & solar weather report |
+
+Runs `hf-propagation.sh` (installed alongside kappanhang) and displays
+current solar indices, geomagnetic conditions, HF band conditions, solar
+wind data, and Dourbes ionosonde readings. Requires `curl` and `awk`.
+
+Data sources: NOAA SWPC, N0NBH (hamqsl.com), GIRO DIDBase (Dourbes DB049).
+
 ## Standby Mode
 
 When the radio is in standby (or audio has timed out), only these keys are active:
@@ -223,5 +235,6 @@ kappanhang uses command modes for grouped functionality. Press the command key, 
 | `V` | VFO/Receiver: `V A/B/M/S` (select), `V D` (dualwatch), `V T` (tracking), `V X` (exchange), `V =` (set equal), `V E` (equalize), `V P` (split) |
 | `cw` | CW sending: `cw PA3MET 5NN N4` Enter → send CW message. Max 30 chars per buffer; longer messages are chunked. Auto-switches to CW mode. |
 | `bk` | Break-in: `bk o` → off, `bk s` → semi, `bk f` → full. Auto-completes on first unique letter. |
+| `W` | HF propagation & solar weather report (runs `hf-propagation.sh`) |
 
 All command modes can be cancelled with `ESC`.
