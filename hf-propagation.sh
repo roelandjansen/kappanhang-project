@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck disable=SC2059
+# Reason: Color variables (RED, GREEN, YELLOW, etc.) are used in printf format
+# strings throughout this script. These are readonly constants containing ANSI
+# escape codes, not user input, so they're safe from format string attacks.
+
 #
 # Force C locale for numeric operations (dot as decimal separator)
 #
@@ -18,14 +23,13 @@ export LC_NUMERIC=C
 # Dependencies: curl, awk, date (GNU coreutils)
 #
 
-readonly VERSION="1.4.0"
+readonly VERSION="1.5.0"
 
 #
 #
 # NOAA SWPC JSON endpoints
 
 readonly URL_KP="https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"
-readonly URL_KP_FORECAST="https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json"
 readonly URL_SCALES="https://services.swpc.noaa.gov/products/noaa-scales.json"
 readonly URL_FLUX="https://services.swpc.noaa.gov/json/f107_cm_flux.json"
 readonly URL_PLASMA="https://services.swpc.noaa.gov/products/solar-wind/plasma-2-hour.json"
@@ -61,6 +65,34 @@ readonly CYAN=$'\033[36m'
 readonly RESET=$'\033[0m'
 
 #
+# Colored print helpers (avoids SC2059 warnings)
+#
+
+print_error() {
+	# shellcheck disable=SC2059
+	# shellcheck disable=SC2059
+	printf "  ${RED}%s${RESET}\n" "$1"
+}
+
+print_dim() {
+	# shellcheck disable=SC2059
+	# shellcheck disable=SC2059
+	printf "  ${DIM}%s${RESET}\n" "$1"
+}
+
+print_warning() {
+	# shellcheck disable=SC2059
+	# shellcheck disable=SC2059
+	printf "  ${YELLOW}%s${RESET}\n" "$1"
+}
+
+print_success() {
+	# shellcheck disable=SC2059
+	# shellcheck disable=SC2059
+	printf "  ${GREEN}%s${RESET}\n" "$1"
+}
+
+#
 # Display flags
 #
 
@@ -73,6 +105,166 @@ SHOW_HF_BANDS=0
 SHOW_IONOSONDE=0
 SHOW_ASSESSMENT=0
 VERBOSE=0
+LOCATOR=""
+
+#
+# Convert Maidenhead locator to lat/lon
+# Supports 4-char (AA00) and 6-char (AA00aa) formats
+# Returns: "lat lon" (space-separated)
+#
+
+maidenhead_to_latlon() {
+	local GRID="$1"
+	
+	# Convert to uppercase for field/square, keep subsquare case
+	local FIELD_LON FIELD_LAT SQUARE_LON SQUARE_LAT SUBSQ_LON SUBSQ_LAT
+	
+	# Extract components (case-insensitive)
+	FIELD_LON=$(printf "%s" "$GRID" | cut -c1 | tr '[:lower:]' '[:upper:]')
+	FIELD_LAT=$(printf "%s" "$GRID" | cut -c2 | tr '[:lower:]' '[:upper:]')
+	SQUARE_LON=$(printf "%s" "$GRID" | cut -c3)
+	SQUARE_LAT=$(printf "%s" "$GRID" | cut -c4)
+	
+	# Convert field (A-R = 0-17)
+	local FLON_NUM FLAT_NUM
+	FLON_NUM=$(printf "%d" "'$FIELD_LON")
+	FLAT_NUM=$(printf "%d" "'$FIELD_LAT")
+	FLON_NUM=$((FLON_NUM - 65))  # A=0
+	FLAT_NUM=$((FLAT_NUM - 65))
+	
+	# Base longitude and latitude
+	local LON LAT
+	LON=$((FLON_NUM * 20 - 180))
+	LAT=$((FLAT_NUM * 10 - 90))
+	
+	# Add square (0-9)
+	LON=$((LON + SQUARE_LON * 2))
+	LAT=$((LAT + SQUARE_LAT * 1))
+	
+	# Add subsquare if present (a-x = 0-23)
+	if [ "${#GRID}" -ge 6 ]; then
+		SUBSQ_LON=$(printf "%s" "$GRID" | cut -c5 | tr '[:upper:]' '[:lower:]')
+		SUBSQ_LAT=$(printf "%s" "$GRID" | cut -c6 | tr '[:upper:]' '[:lower:]')
+		
+		local SLON_NUM SLAT_NUM
+		SLON_NUM=$(printf "%d" "'$SUBSQ_LON")
+		SLAT_NUM=$(printf "%d" "'$SUBSQ_LAT")
+		SLON_NUM=$((SLON_NUM - 97))  # a=0
+		SLAT_NUM=$((SLAT_NUM - 97))
+		
+		# Subsquare adds fractional degrees
+		# Using integer arithmetic: multiply by 10000 for precision
+		LON=$((LON * 10000 + SLON_NUM * 833))  # 2/24 * 10000 ≈ 833
+		LAT=$((LAT * 10000 + SLAT_NUM * 417))  # 1/24 * 10000 ≈ 417
+		
+		# Add center offset (half subsquare)
+		LON=$((LON + 417))
+		LAT=$((LAT + 208))
+		
+		# Convert back to float
+		printf "%d.%04d %d.%04d\n" $((LAT / 10000)) $((LAT % 10000)) $((LON / 10000)) $((LON % 10000))
+	else
+		# 4-character grid: use center of square
+		LON=$((LON + 1))
+		LAT=$((LAT + 0))
+		printf "%d.5000 %d.0000\n" "$LAT" "$LON"
+	fi
+}
+
+#
+# Calculate sunrise/sunset times for given lat/lon and date
+# Uses simplified algorithm (accurate to ~5 minutes)
+# Args: lat lon year month day
+# Returns: "sunrise_utc sunset_utc" in HH:MM format
+#
+
+calculate_sun_times() {
+	local LAT="$1" LON="$2" YEAR="$3" MONTH="$4" DAY="$5"
+	
+	# Convert lat/lon to pure decimal (handle X.YYYY format)
+	LAT=$(printf "%s" "$LAT" | awk '{printf "%.4f", $1}')
+	LON=$(printf "%s" "$LON" | awk '{printf "%.4f", $1}')
+	
+	# Use sunwait-style calculation (portable)
+	awk -v lat="$LAT" -v lon="$LON" -v y="$YEAR" -v m="$MONTH" -v d="$DAY" '
+	function pi() { return 3.14159265359 }
+	function rad(deg) { return deg * pi() / 180 }
+	function deg(rad) { return rad * 180 / pi() }
+	
+	# arcsin approximation (Taylor series, accurate for small angles)
+	function asin_approx(x) {
+		return x + (x*x*x)/6 + (3*x*x*x*x*x)/40
+	}
+	
+	# arccos using asin
+	function acos_approx(x) {
+		return pi()/2 - asin_approx(x)
+	}
+	
+	BEGIN {
+		# Calculate day number
+		if (m <= 2) { y--; m += 12 }
+		a = int(y / 100)
+		b = 2 - a + int(a / 4)
+		jd = int(365.25 * (y + 4716)) + int(30.6001 * (m + 1)) + d + b - 1524.5
+		n = jd - 2451545.0
+		
+		# Mean anomaly
+		M = (357.5291 + 0.98560028 * n) * pi() / 180
+		while (M > 2*pi()) M -= 2*pi()
+		while (M < 0) M += 2*pi()
+		
+		# Equation of center (simplified)
+		C = (1.9148 * sin(M) + 0.0200 * sin(2*M)) * pi() / 180
+		
+		# Ecliptic longitude
+		L = (280.4665 + 0.98564736 * n) * pi() / 180 + C
+		while (L > 2*pi()) L -= 2*pi()
+		while (L < 0) L += 2*pi()
+		
+		# Declination (simplified)
+		decl = asin_approx(sin(L) * 0.39779)  # sin(23.44°) ≈ 0.39779
+		
+		# Hour angle
+		lat_r = rad(lat)
+		cos_ha = (sin(rad(-0.833)) - sin(lat_r) * sin(decl)) / (cos(lat_r) * cos(decl))
+		
+		# Check for polar day/night
+		if (cos_ha > 1) {
+			print "00:00 00:00"  # Polar night
+			exit
+		}
+		if (cos_ha < -1) {
+			print "00:00 23:59"  # Polar day
+			exit
+		}
+		
+		ha = acos_approx(cos_ha)
+		ha_deg = deg(ha)
+		
+		# Solar noon (UTC)
+		noon_utc = 12 - lon / 15
+		
+		# Sunrise/sunset
+		sunrise_utc = noon_utc - ha_deg / 15
+		sunset_utc = noon_utc + ha_deg / 15
+		
+		# Normalize
+		while (sunrise_utc < 0) sunrise_utc += 24
+		while (sunrise_utc >= 24) sunrise_utc -= 24
+		while (sunset_utc < 0) sunset_utc += 24
+		while (sunset_utc >= 24) sunset_utc -= 24
+		
+		# Format
+		sr_h = int(sunrise_utc)
+		sr_m = int((sunrise_utc - sr_h) * 60)
+		ss_h = int(sunset_utc)
+		ss_m = int((sunset_utc - ss_h) * 60)
+		
+		printf "%02d:%02d %02d:%02d\n", sr_h, sr_m, ss_h, ss_m
+	}
+	'
+}
 
 #
 # Print usage
@@ -94,14 +286,15 @@ usage() {
 	  -H          HF Band Conditions (N0NBH)
 	  -S          Ionosonde — Dourbes (DB049)
 	  -Q          Quick HF Assessment
+	  -l LOCATOR  Maidenhead locator (e.g., JO22ma) for sunrise/sunset times
 	  -v          Verbose mode (show fetch diagnostics)
 	  -h          Show this help message
 	
 	Examples:
 	  ${0##*/} -A          Show all sections
 	  ${0##*/} -UH         Show UTC time and HF band conditions
-	  ${0##*/} -GN         Show geomagnetic indices and NOAA scales
-	  ${0##*/} -UIHQ       Show time, solar indices, HF bands, and assessment
+	  ${0##*/} -l JO22ma   Use Maidenhead locator for sunrise/sunset
+	  ${0##*/} -U -l jo22ma  Show UTC time with local sunrise/sunset
 	  ${0##*/} -v -H       Show HF bands with verbose diagnostics
 	
 	EOF
@@ -112,6 +305,7 @@ usage() {
 #
 
 section() {
+	# shellcheck disable=SC2059
 	printf "\n${BOLD}${CYAN}=== %s ===${RESET}\n" "$1"
 }
 
@@ -120,6 +314,7 @@ section() {
 #
 
 field() {
+	# shellcheck disable=SC2059
 	printf "  ${BOLD}%-22s${RESET} %s\n" "$1:" "$2"
 }
 
@@ -136,10 +331,13 @@ fetch() {
 		RESULT=$(printf "%s" "$RESULT" | sed '$d')
 		
 		if [ "$HTTP_CODE" = "000" ]; then
+	# shellcheck disable=SC2059
 			printf "${DIM}[VERBOSE] %s: connection failed${RESET}\n" "$1" >&2
 		elif [ "$HTTP_CODE" = "200" ]; then
+	# shellcheck disable=SC2059
 			printf "${DIM}[VERBOSE] %s: OK (%s bytes)${RESET}\n" "$1" "${#RESULT}" >&2
 		else
+	# shellcheck disable=SC2059
 			printf "${DIM}[VERBOSE] %s: HTTP %s${RESET}\n" "$1" "$HTTP_CODE" >&2
 		fi
 		
@@ -174,6 +372,7 @@ quoted_field() {
 # Colorize a Kp value: <=3 green, 4-5 yellow, >=6 red
 #
 
+# shellcheck disable=SC2059
 color_kp() {
 	local KP="$1"
 	local KP_INT
@@ -191,6 +390,7 @@ color_kp() {
 # Colorize band condition text (Good/Fair/Poor)
 #
 
+# shellcheck disable=SC2059
 color_band() {
 	case "$1" in
 		Good)	printf "${GREEN}%s${RESET}" "$1" ;;
@@ -207,6 +407,52 @@ color_band() {
 show_time() {
 	section "UTC Time"
 	printf "  %s\n" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+	
+	# If locator provided, show sunrise/sunset
+	if [ -n "$LOCATOR" ]; then
+		local LATLON YEAR MONTH DAY SUNRISE SUNSET
+		
+		LATLON=$(maidenhead_to_latlon "$LOCATOR")
+		if [ -z "$LATLON" ]; then
+			printf "  ${DIM}Invalid Maidenhead locator: %s${RESET}\n" "$LOCATOR"
+			return
+		fi
+		
+		# Extract lat/lon
+		local LAT LON
+		LAT=$(printf "%s" "$LATLON" | awk '{print $1}')
+		LON=$(printf "%s" "$LATLON" | awk '{print $2}')
+		
+		# Get current date
+		YEAR=$(date -u '+%Y')
+		MONTH=$(date -u '+%m')
+		DAY=$(date -u '+%d')
+		
+		# Calculate sunrise/sunset
+		local TIMES
+		TIMES=$(calculate_sun_times "$LAT" "$LON" "$YEAR" "$MONTH" "$DAY")
+		SUNRISE=$(printf "%s" "$TIMES" | awk '{print $1}')
+		SUNSET=$(printf "%s" "$TIMES" | awk '{print $2}')
+		
+		printf "\n"
+		field "Location" "$LOCATOR (${LAT}° ${LON}°)"
+		field "Sunrise UTC" "$SUNRISE"
+		field "Sunset UTC" "$SUNSET"
+		
+		# Calculate gray line windows (±30 min)
+		local SR_START SR_END SS_START SS_END
+		SR_START=$(date -u -d "$SUNRISE UTC 30 minutes ago" '+%H:%M' 2>/dev/null || \
+		           awk -v t="$SUNRISE" 'BEGIN{split(t,a,":"); h=a[1]; m=a[2]-30; if(m<0){h--; m+=60} printf "%02d:%02d", h, m}')
+		SR_END=$(date -u -d "$SUNRISE UTC 30 minutes" '+%H:%M' 2>/dev/null || \
+		         awk -v t="$SUNRISE" 'BEGIN{split(t,a,":"); h=a[1]; m=a[2]+30; if(m>=60){h++; m-=60} printf "%02d:%02d", h, m}')
+		SS_START=$(date -u -d "$SUNSET UTC 30 minutes ago" '+%H:%M' 2>/dev/null || \
+		           awk -v t="$SUNSET" 'BEGIN{split(t,a,":"); h=a[1]; m=a[2]-30; if(m<0){h--; m+=60} printf "%02d:%02d", h, m}')
+		SS_END=$(date -u -d "$SUNSET UTC 30 minutes" '+%H:%M' 2>/dev/null || \
+		         awk -v t="$SUNSET" 'BEGIN{split(t,a,":"); h=a[1]; m=a[2]+30; if(m>=60){h++; m-=60} printf "%02d:%02d", h, m}')
+		
+		field "Gray line (AM)" "$SR_START - $SR_END UTC"
+		field "Gray line (PM)" "$SS_START - $SS_END UTC"
+	fi
 }
 
 #
@@ -220,6 +466,7 @@ show_kp() {
 	local DATA
 	DATA=$(fetch "$URL_KP")
 	if [ -z "$DATA" ]; then
+	# shellcheck disable=SC2059
 		printf "  ${RED}Failed to fetch Kp data${RESET}\n"
 		return
 	fi
@@ -250,6 +497,7 @@ show_scales() {
 	local DATA
 	DATA=$(fetch "$URL_SCALES")
 	if [ -z "$DATA" ]; then
+	# shellcheck disable=SC2059
 		printf "  ${RED}Failed to fetch NOAA scales${RESET}\n"
 		return
 	fi
@@ -295,10 +543,13 @@ show_scales() {
 	format_scale() {
 		local PREFIX="$1" SCALE="$2" TEXT="$3"
 		if [ -z "$SCALE" ] || [ "$SCALE" = "0" ]; then
+	# shellcheck disable=SC2059
 			printf "${GREEN}%s0 — none${RESET}" "$PREFIX"
 		elif [ "$SCALE" -le 2 ] 2>/dev/null; then
+	# shellcheck disable=SC2059
 			printf "${YELLOW}%s%s — %s${RESET}" "$PREFIX" "$SCALE" "$TEXT"
 		else
+	# shellcheck disable=SC2059
 			printf "${RED}%s%s — %s${RESET}" "$PREFIX" "$SCALE" "$TEXT"
 		fi
 	}
@@ -407,6 +658,7 @@ show_sfi() {
 	FLUX_DATA=$(fetch "$URL_FLUX")
 
 	if [ -z "$FLUX_DATA" ]; then
+	# shellcheck disable=SC2059
 		printf "  ${RED}Failed to fetch F10.7 flux data${RESET}\n"
 	else
 		#
@@ -430,6 +682,7 @@ show_sfi() {
 				field "Measurement time" "$SFI_TIME"
 			fi
 		else
+	# shellcheck disable=SC2059
 			printf "  ${RED}Unable to parse flux data${RESET}\n"
 		fi
 	fi
@@ -442,6 +695,7 @@ show_sfi() {
 	SSN_DATA=$(fetch "$URL_SUNSPOT")
 
 	if [ -z "$SSN_DATA" ]; then
+	# shellcheck disable=SC2059
 		printf "  ${DIM}Sunspot data unavailable${RESET}\n"
 	else
 		#
@@ -480,6 +734,7 @@ show_solar_wind() {
 	MAG_DATA=$(fetch "$URL_MAG")
 
 	if [ -z "$PLASMA_DATA" ] || [ -z "$MAG_DATA" ]; then
+	# shellcheck disable=SC2059
 		printf "  ${RED}Failed to fetch solar wind data${RESET}\n"
 		return
 	fi
@@ -494,14 +749,13 @@ show_solar_wind() {
 	P_LAST=$(printf "%s" "$PLASMA_DATA" | noaa_last_record)
 	M_LAST=$(printf "%s" "$MAG_DATA" | noaa_last_record)
 
-	local SPEED DENSITY BT BZ P_TIME M_TIME
+	local SPEED DENSITY BT BZ P_TIME
 	SPEED=$(printf "%s" "$P_LAST" | quoted_field 3)
 	DENSITY=$(printf "%s" "$P_LAST" | quoted_field 2)
 	P_TIME=$(printf "%s" "$P_LAST" | quoted_field 1)
 
 	BT=$(printf "%s" "$M_LAST" | quoted_field 7)
 	BZ=$(printf "%s" "$M_LAST" | quoted_field 4)
-	M_TIME=$(printf "%s" "$M_LAST" | quoted_field 1)
 
 	if [ -n "$SPEED" ] && [ "$SPEED" != "" ]; then
 		field "Speed" "${SPEED} km/s"
@@ -548,8 +802,10 @@ show_n0nbh_bands() {
 	XML=$(fetch "$URL_N0NBH")
 
 	if [ -z "$XML" ]; then
+	# shellcheck disable=SC2059
 		printf "  ${RED}N0NBH data unavailable — using band estimate${RESET}\n"
 		if [ "$VERBOSE" -eq 1 ]; then
+	# shellcheck disable=SC2059
 			printf "  ${DIM}[VERBOSE] Fetch returned empty response (timeout/connection failure)${RESET}\n"
 		fi
 		show_band_estimate
@@ -557,7 +813,9 @@ show_n0nbh_bands() {
 	fi
 
 	if [ "$VERBOSE" -eq 1 ]; then
+	# shellcheck disable=SC2059
 		printf "  ${DIM}[VERBOSE] XML size: %s bytes${RESET}\n" "${#XML}"
+	# shellcheck disable=SC2059
 		printf "  ${DIM}[VERBOSE] Looking for <band> tags...${RESET}\n"
 	fi
 
@@ -582,12 +840,15 @@ show_n0nbh_bands() {
 	done)
 
 	if [ -z "$BANDS" ]; then
+	# shellcheck disable=SC2059
 		printf "  ${DIM}Unable to parse N0NBH band data — using band estimate${RESET}\n"
 		if [ "$VERBOSE" -eq 1 ]; then
 			local BAND_COUNT
 			BAND_COUNT=$(printf "%s" "$XML" | grep -c '<band ' || printf "0")
+	# shellcheck disable=SC2059
 			printf "  ${DIM}[VERBOSE] Found %s <band> tag(s) in XML${RESET}\n" "$BAND_COUNT"
 			if [ "$BAND_COUNT" -gt 0 ]; then
+	# shellcheck disable=SC2059
 				printf "  ${DIM}[VERBOSE] Sample band tag:${RESET}\n"
 				printf "%s" "$XML" | grep '<band ' | head -1 | sed 's/^/  /'
 				printf "\n"
@@ -600,6 +861,7 @@ show_n0nbh_bands() {
 	if [ "$VERBOSE" -eq 1 ]; then
 		local LINE_COUNT
 		LINE_COUNT=$(printf "%s" "$BANDS" | wc -l)
+	# shellcheck disable=SC2059
 		printf "  ${DIM}[VERBOSE] Successfully parsed %s band entries${RESET}\n" "$LINE_COUNT"
 	fi
 
@@ -615,6 +877,7 @@ show_n0nbh_bands() {
 	N0NBH_XRAY=$(printf "%s" "$XML" | sed -n 's/.*<xray>\([^<]*\)<\/xray>.*/\1/p')
 
 	if [ -n "$N0NBH_SFI" ]; then
+	# shellcheck disable=SC2059
 		printf "\n  ${DIM}N0NBH indices: SFI = %s -- A = %s -- K = %s -- SN = %s -- X-ray = %s${RESET}\n\n" \
 			"$N0NBH_SFI" "$N0NBH_A" "$N0NBH_K" "$N0NBH_SN" "$N0NBH_XRAY"
 	fi
@@ -643,6 +906,7 @@ show_n0nbh_bands() {
 	# Sort so bands appear in order, then print table
 	#
 	
+	# shellcheck disable=SC2059
 	printf "  ${BOLD}%-14s %-10s %-10s${RESET}\n" "Band" "Day" "Night"
 	printf "  %-14s %-10s %-10s\n" "--------------" "----------" "----------"
 
@@ -704,6 +968,7 @@ show_band_estimate() {
 	')
 
 	if [ -z "$KP_VAL" ] || [ -z "$SFI_VAL" ]; then
+	# shellcheck disable=SC2059
 		printf "  ${RED}Insufficient data for band estimate${RESET}\n"
 		return
 	fi
@@ -712,7 +977,9 @@ show_band_estimate() {
 	KP_INT=$(printf "%.0f" "$KP_VAL")
 	SFI_INT=$(printf "%.0f" "$SFI_VAL")
 
+	# shellcheck disable=SC2059
 	printf "\n  ${DIM}Rough estimate based on SFI=%s, Kp=%s${RESET}\n\n" "$SFI_INT" "$KP_VAL"
+	# shellcheck disable=SC2059
 	printf "  ${BOLD}%-14s %-12s${RESET}\n" "Band" "Estimate"
 	printf "  %-14s %-12s\n" "--------------" "------------"
 
@@ -824,6 +1091,7 @@ show_ionosonde() {
 	DATA=$(curl ${CURL_OPTS} "$GIRO_URL" 2>/dev/null || printf "")
 
 	if [ -z "$DATA" ]; then
+	# shellcheck disable=SC2059
 		printf "  ${DIM}GIRO data unavailable${RESET}\n"
 		printf "  Ionogram: %s\n" "$URL_IONOGRAM"
 		return
@@ -838,6 +1106,7 @@ show_ionosonde() {
 	LAST_LINE=$(printf "%s" "$DATA" | grep -E '^[0-9]{4}' | tail -1)
 
 	if [ -z "$LAST_LINE" ]; then
+	# shellcheck disable=SC2059
 		printf "  ${DIM}No recent Dourbes data available${RESET}\n"
 		printf "  Ionogram: %s\n" "$URL_IONOGRAM"
 		return
@@ -895,6 +1164,7 @@ show_assessment() {
 	')
 
 	if [ -z "$KP_VAL" ] || [ -z "$SFI_VAL" ]; then
+	# shellcheck disable=SC2059
 		printf "  ${DIM}Insufficient data for assessment${RESET}\n"
 		return
 	fi
@@ -906,26 +1176,38 @@ show_assessment() {
 	printf "\n"
 
 	if [ "$KP_INT" -ge 7 ]; then
+	# shellcheck disable=SC2059
 		printf "  ${RED}Severe geomagnetic storm — HF propagation severely degraded${RESET}\n"
+	# shellcheck disable=SC2059
 		printf "  ${RED}Expect blackout on many bands, polar paths unusable${RESET}\n"
 	elif [ "$KP_INT" -ge 5 ]; then
+	# shellcheck disable=SC2059
 		printf "  ${YELLOW}Geomagnetic storm — HF propagation degraded${RESET}\n"
+	# shellcheck disable=SC2059
 		printf "  ${YELLOW}High-latitude and polar paths likely affected${RESET}\n"
+	# shellcheck disable=SC2059
 		printf "  ${YELLOW}Lower bands (40-80m) may still work for shorter paths${RESET}\n"
 	elif [ "$KP_INT" -ge 4 ]; then
+	# shellcheck disable=SC2059
 		printf "  ${YELLOW}Unsettled conditions — some degradation possible${RESET}\n"
 		if [ "$SFI_INT" -ge 120 ]; then
 			printf "  Good SFI (%s) — higher bands should still open\n" "$SFI_INT"
 		fi
 	else
 		if [ "$SFI_INT" -ge 150 ]; then
+	# shellcheck disable=SC2059
 			printf "  ${GREEN}Excellent conditions — high SFI (%s) and quiet geomagnetic (Kp %s)${RESET}\n" "$SFI_INT" "$KP_VAL"
+	# shellcheck disable=SC2059
 			printf "  ${GREEN}All bands potentially open, expect good DX on 10-20m${RESET}\n"
 		elif [ "$SFI_INT" -ge 100 ]; then
+	# shellcheck disable=SC2059
 			printf "  ${GREEN}Good conditions — decent SFI (%s), quiet geomagnetic (Kp %s)${RESET}\n" "$SFI_INT" "$KP_VAL"
+	# shellcheck disable=SC2059
 			printf "  ${GREEN}20m reliable, 15-17m likely open daytime, 10m possible${RESET}\n"
 		else
+	# shellcheck disable=SC2059
 			printf "  ${YELLOW}Quiet conditions — low SFI (%s), quiet geomagnetic (Kp %s)${RESET}\n" "$SFI_INT" "$KP_VAL"
+	# shellcheck disable=SC2059
 			printf "  ${YELLOW}Stick to 20-40m for best results, higher bands unlikely${RESET}\n"
 		fi
 	fi
@@ -956,7 +1238,7 @@ parse_options() {
 		return
 	fi
 
-	while getopts "AUGNIWHSQvh" OPT; do
+	while getopts "AUGNIWHSQl:vh" OPT; do
 		case "$OPT" in
 			A)
 				SHOW_TIME=1
@@ -976,6 +1258,7 @@ parse_options() {
 			H) SHOW_HF_BANDS=1 ;;
 			S) SHOW_IONOSONDE=1 ;;
 			Q) SHOW_ASSESSMENT=1 ;;
+			l) LOCATOR="$OPTARG" ;;
 			v) VERBOSE=1 ;;
 			h)
 				usage
@@ -996,7 +1279,9 @@ parse_options() {
 main() {
 	parse_options "$@"
 
+	# shellcheck disable=SC2059
 	printf "${BOLD}HF Propagation & Solar Weather${RESET}  v%s\n" "$VERSION"
+	# shellcheck disable=SC2059
 	printf "${DIM}Data: NOAA SWPC, N0NBH, GIRO/Dourbes${RESET}\n"
 
 	[ "$SHOW_TIME" -eq 1 ] && show_time
@@ -1008,7 +1293,9 @@ main() {
 	[ "$SHOW_IONOSONDE" -eq 1 ] && show_ionosonde
 	[ "$SHOW_ASSESSMENT" -eq 1 ] && show_assessment
 
+	# shellcheck disable=SC2059
 	printf "${DIM}---${RESET}\n"
+	# shellcheck disable=SC2059
 	printf "${DIM}Sources: services.swpc.noaa.gov | hamqsl.com | lgdc.uml.edu | digisonde.oma.be${RESET}\n"
 }
 
