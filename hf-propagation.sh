@@ -23,7 +23,7 @@ export LC_NUMERIC=C
 # Dependencies: curl, awk, date (GNU coreutils)
 #
 
-readonly VERSION="1.5.0"
+readonly VERSION="1.5.1"
 
 #
 #
@@ -917,11 +917,12 @@ show_n0nbh_bands() {
 			gsub(/m/, "", b)
 			return b+0
 		}
-		function cb(c) {
-			if(c=="Good") return "\033[32m" c "\033[0m"
-			if(c=="Fair") return "\033[33m" c "\033[0m"
-			if(c=="Poor") return "\033[31m" c "\033[0m"
-			return c
+		function cb(c,    pad) {
+			pad = sprintf("%-10s", c)
+			if(c=="Good") return "\033[32m" pad "\033[0m"
+			if(c=="Fair") return "\033[33m" pad "\033[0m"
+			if(c=="Poor") return "\033[31m" pad "\033[0m"
+			return pad
 		}
 		{
 			band=$1; time=$2; cond=$3
@@ -944,7 +945,7 @@ show_n0nbh_bands() {
 			}
 			for(i=1; i<=n; i++) {
 				b=order[i]
-				printf "  %-14s %-10s %-10s\n", b, cb(day[b]), cb(night[b])
+				printf "  %-14s %s %s\n", b, cb(day[b]), cb(night[b])
 			}
 		}
 	'
