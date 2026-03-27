@@ -197,15 +197,68 @@ All VFO and dual receiver functions are under the `V` command mode:
 
 ## HF Propagation
 
+kappanhang can display current HF propagation conditions and solar weather data by running the `hf-propagation.sh` script.
+
+### Basic Usage
+
 | Key | Action |
 |-----|--------|
-| `W` | Show HF propagation & solar weather report |
+| `W` | Show all propagation data (default) |
+| `W ?` | Show help |
 
-Runs `hf-propagation.sh` (installed alongside kappanhang) and displays
-current solar indices, geomagnetic conditions, HF band conditions, solar
-wind data, and Dourbes ionosonde readings. Requires `curl` and `awk`.
+### Section Selection
 
-Data sources: NOAA SWPC, N0NBH (hamqsl.com), GIRO DIDBase (Dourbes DB049).
+After pressing `W`, you can select specific sections to display:
+
+| Second Key | Section |
+|------------|---------|
+| `U` | UTC Time |
+| `G` | Geomagnetic Indices (Kp/A) |
+| `N` | NOAA Space Weather Scales (R/S/G) |
+| `I` | Solar Indices (SFI, sunspots) |
+| `W` | Solar Wind (speed, density, Bt/Bz) |
+| `H` | HF Band Conditions (N0NBH) |
+| `S` | Ionosonde — Dourbes (DB049) |
+| `Q` | Quick HF Assessment |
+
+### Combining Sections
+
+Multiple sections can be combined by pressing multiple keys:
+
+| Input | Result |
+|-------|--------|
+| `W` Space/Enter | All sections (same as `-A`) |
+| `W U` Space/Enter | UTC time only |
+| `W U H` Space/Enter | UTC time + HF band conditions |
+| `W G N` Space/Enter | Geomagnetic indices + NOAA scales |
+| `W I H Q` Space/Enter | Solar indices + HF bands + assessment |
+
+Press **Space** or **Enter** to execute with the accumulated flags. Press **ESC** to cancel.
+
+### Examples
+
+```
+W          → Shows all propagation data (executes immediately or after timeout)
+W U        → Shows UTC time only
+W U H      → Shows UTC time and HF band conditions
+W G N I    → Shows geomag indices, NOAA scales, and solar indices
+W ?        → Shows help for hf-propagation.sh
+```
+
+### Data Sources
+
+- **NOAA SWPC** — Solar flux, Kp index, A index, solar wind, geomagnetic scales
+- **N0NBH (hamqsl.com)** — Real-time HF band conditions
+- **GIRO DIDBase** — Dourbes ionosonde (DB049) foF2 and MUF(3000)
+
+### Requirements
+
+The script requires:
+- `curl` for fetching data
+- `awk` for parsing
+- Network access to NOAA SWPC, hamqsl.com, and lgdc.uml.edu
+
+Script location: `/usr/local/bin/hf-propagation.sh` (installed alongside kappanhang)
 
 ## Standby Mode
 
@@ -235,6 +288,6 @@ kappanhang uses command modes for grouped functionality. Press the command key, 
 | `V` | VFO/Receiver: `V A/B/M/S` (select), `V D` (dualwatch), `V T` (tracking), `V X` (exchange), `V =` (set equal), `V E` (equalize), `V P` (split) |
 | `cw` | CW sending: `cw PA3MET 5NN N4` Enter → send CW message. Max 30 chars per buffer; longer messages are chunked. Auto-switches to CW mode. |
 | `bk` | Break-in: `bk o` → off, `bk s` → semi, `bk f` → full. Auto-completes on first unique letter. |
-| `W` | HF propagation & solar weather report (runs `hf-propagation.sh`) |
+| `W` | HF propagation: `W` → all sections, `W U` → time, `W H` → bands, `W G N` → geomag+NOAA, `W ?` → help. Space/Enter executes, ESC cancels. |
 
 All command modes can be cancelled with `ESC`.

@@ -40,10 +40,11 @@ extern control_stream_t g_control_stream;
 #endif
 
 //
-// Run the HF propagation script safely (no shell, no user input)
+// Run the HF propagation script with flags (no shell, no user input)
+// flags: string like "-UH" or "-A" or NULL for show all
 //
 
-static void run_propagation(void) {
+static void run_propagation(const char *flags) {
 	pid_t pid = fork();
 	if (pid < 0) {
 		log_error("can't fork for propagation script");
@@ -51,7 +52,11 @@ static void run_propagation(void) {
 	}
 	if (pid == 0) {
 		// Child: exec the script directly, no shell involved
-		execl(HF_PROPAGATION_SCRIPT, "hf-propagation.sh", (char *)NULL);
+		if (flags && flags[0]) {
+			execl(HF_PROPAGATION_SCRIPT, "hf-propagation.sh", flags, (char *)NULL);
+		} else {
+			execl(HF_PROPAGATION_SCRIPT, "hf-propagation.sh", "-A", (char *)NULL);
+		}
 		// If execl returns, the script is missing
 		_exit(127);
 	}
@@ -111,7 +116,7 @@ static void print_hotkey_help(void) {
 	       "  F Enter         Show current frequency/mode/filter\n"
 	       "  cw <text> Enter Send CW message (max 30 chars, auto-switches to CW mode)\n"
 	       "  bk off/semi/full Set break-in mode (auto-completes after first letter)\n"
-	       "  W               HF propagation & solar weather report\n"
+	       "  W <flags>       HF propagation (W=all, WU=time, WG=geomag, WH=bands, W?=help)\n"
 	       "\n");
 }
 
@@ -1389,6 +1394,116 @@ static void bk_cmd_handle(char key) {
 	// All other keys ignored
 }
 
+//
+// Weather mode — HF propagation display with selectable sections
+//
+// Triggered by typing 'W'.
+// Subsequent keys select sections:
+//   W         → Show all (or timeout after initial W)
+//   W U       → UTC Time
+//   W G       → Geomagnetic Indices
+//   W N       → NOAA Space Weather Scales
+//   W I       → Solar Indices
+//   W W       → Solar Wind
+//   W H       → HF Band Conditions
+//   W S       → Ionosonde
+//   W Q       → Quick HF Assessment
+//   W ?       → Help
+//
+// Flags can be combined:
+//   W U H     → UTC time + HF bands
+//   W G N I   → Geomag + NOAA + Solar indices
+//
+// Space or Enter executes with accumulated flags.
+// ESC cancels.
+//
+
+static bool weather_mode = false;  // Weather command mode active?
+static char weather_flags[16] = {0};  // Accumulated flags (-UGHNISWQ)
+static int  weather_len = 0;       // Length of accumulated flags
+
+//
+// Reset weather command mode
+//
+
+static void weather_cmd_reset(void) {
+	weather_mode = false;
+	weather_len = 0;
+	memset(weather_flags, 0, sizeof(weather_flags));
+}
+
+//
+// Handle keypress in weather command mode
+//
+
+static void weather_cmd_handle(char key) {
+	// ESC cancels
+	if (key == '\x1b') {
+		printf("\n");
+		weather_cmd_reset();
+		return;
+	}
+
+	// Space or Enter executes with accumulated flags
+	if (key == ' ' || key == '\n' || key == '\r') {
+		printf("\n");
+		// Build flag string: "-<flags>" or "-A" if none
+		char flagstr[18];
+		if (weather_len == 0) {
+			snprintf(flagstr, sizeof(flagstr), "-A");
+		} else {
+			flagstr[0] = '-';
+			memcpy(flagstr + 1, weather_flags, weather_len);
+			flagstr[weather_len + 1] = '\0';
+		}
+		run_propagation(flagstr);
+		weather_cmd_reset();
+		return;
+	}
+
+	// ? shows help
+	if (key == '?') {
+		printf("?\n");
+		run_propagation("-h");
+		weather_cmd_reset();
+		return;
+	}
+
+	// Valid flag letters: U G N I W H S Q
+	if (key == 'U' || key == 'u' ||
+	    key == 'G' || key == 'g' ||
+	    key == 'N' || key == 'n' ||
+	    key == 'I' || key == 'i' ||
+	    key == 'W' || key == 'w' ||
+	    key == 'H' || key == 'h' ||
+	    key == 'S' || key == 's' ||
+	    key == 'Q' || key == 'q') {
+		
+		if (weather_len >= (int)sizeof(weather_flags) - 1) {
+			// Buffer full — execute with current flags
+			printf("\n");
+			char flagstr[18];
+			flagstr[0] = '-';
+			memcpy(flagstr + 1, weather_flags, weather_len);
+			flagstr[weather_len + 1] = '\0';
+			run_propagation(flagstr);
+			weather_cmd_reset();
+			return;
+		}
+
+		// Uppercase the flag
+		char upper = (key >= 'a' && key <= 'z') ? key - 32 : key;
+		weather_flags[weather_len++] = upper;
+		printf("%c", upper);
+		fflush(stdout);
+		return;
+	}
+
+	// Any other key: cancel and exit weather mode
+	printf("\n");
+	weather_cmd_reset();
+}
+
 
 // Called for each keypress from keyboard input thread.
 // Handles three input modes:
@@ -1444,6 +1559,16 @@ void handle_hotkey(char key) {
 
 	if (cw_mode) {
 		cw_cmd_handle(key);
+		return;
+	}
+
+	if (bk_mode) {
+		bk_cmd_handle(key);
+		return;
+	}
+
+	if (weather_mode) {
+		weather_cmd_handle(key);
 		return;
 	}
 
@@ -1651,8 +1776,12 @@ void handle_hotkey(char key) {
 		fflush(stdout);
 		break;
 
-	// HF propagation & solar weather report
-	case 'W':  run_propagation();                                                            break;
+	// HF propagation & solar weather report (command mode)
+	case 'W':
+		weather_mode = true;
+		printf("W ");
+		fflush(stdout);
+		break;
 
 	default:
 		break;

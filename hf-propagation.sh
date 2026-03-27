@@ -2,6 +2,12 @@
 set -euo pipefail
 
 #
+# Force C locale for numeric operations (dot as decimal separator)
+#
+
+export LC_NUMERIC=C
+
+#
 # hf-propagation.sh — HF propagation & solar weather overview
 #
 # Data sources:
@@ -12,7 +18,7 @@ set -euo pipefail
 # Dependencies: curl, awk, date (GNU coreutils)
 #
 
-readonly VERSION="1.2.0"
+readonly VERSION="1.2.1"
 
 #
 #
@@ -560,7 +566,7 @@ show_n0nbh_bands() {
 	N0NBH_XRAY=$(printf "%s" "$XML" | sed -n 's/.*<xray>\([^<]*\)<\/xray>.*/\1/p')
 
 	if [ -n "$N0NBH_SFI" ]; then
-		printf "\n  ${DIM}N0NBH indices: SFI=%s  A=%s  K=%s  SN=%s  X-ray=%s${RESET}\n\n" \
+		printf "\n  ${DIM}N0NBH indices: SFI = %s -- A = %s -- K = %s -- SN = %s -- X-ray = %s${RESET}\n\n" \
 			"$N0NBH_SFI" "$N0NBH_A" "$N0NBH_K" "$N0NBH_SN" "$N0NBH_XRAY"
 	fi
 
