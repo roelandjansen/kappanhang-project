@@ -18,7 +18,7 @@ export LC_NUMERIC=C
 # Dependencies: curl, awk, date (GNU coreutils)
 #
 
-readonly VERSION="1.2.1"
+readonly VERSION="1.4.0"
 
 #
 #
@@ -72,6 +72,7 @@ SHOW_SOLAR_WIND=0
 SHOW_HF_BANDS=0
 SHOW_IONOSONDE=0
 SHOW_ASSESSMENT=0
+VERBOSE=0
 
 #
 # Print usage
@@ -93,6 +94,7 @@ usage() {
 	  -H          HF Band Conditions (N0NBH)
 	  -S          Ionosonde — Dourbes (DB049)
 	  -Q          Quick HF Assessment
+	  -v          Verbose mode (show fetch diagnostics)
 	  -h          Show this help message
 	
 	Examples:
@@ -100,6 +102,7 @@ usage() {
 	  ${0##*/} -UH         Show UTC time and HF band conditions
 	  ${0##*/} -GN         Show geomagnetic indices and NOAA scales
 	  ${0##*/} -UIHQ       Show time, solar indices, HF bands, and assessment
+	  ${0##*/} -v -H       Show HF bands with verbose diagnostics
 	
 	EOF
 }
@@ -125,8 +128,26 @@ field() {
 #
 
 fetch() {
-	# shellcheck disable=SC2086
-	curl ${CURL_OPTS} "$1" 2>/dev/null || printf ""
+	if [ "$VERBOSE" -eq 1 ]; then
+		local RESULT HTTP_CODE
+		# shellcheck disable=SC2086
+		RESULT=$(curl ${CURL_OPTS} -w "\n%{http_code}" "$1" 2>&1)
+		HTTP_CODE=$(printf "%s" "$RESULT" | tail -1)
+		RESULT=$(printf "%s" "$RESULT" | sed '$d')
+		
+		if [ "$HTTP_CODE" = "000" ]; then
+			printf "${DIM}[VERBOSE] %s: connection failed${RESET}\n" "$1" >&2
+		elif [ "$HTTP_CODE" = "200" ]; then
+			printf "${DIM}[VERBOSE] %s: OK (%s bytes)${RESET}\n" "$1" "${#RESULT}" >&2
+		else
+			printf "${DIM}[VERBOSE] %s: HTTP %s${RESET}\n" "$1" "$HTTP_CODE" >&2
+		fi
+		
+		printf "%s" "$RESULT"
+	else
+		# shellcheck disable=SC2086
+		curl ${CURL_OPTS} "$1" 2>/dev/null || printf ""
+	fi
 }
 
 #
@@ -528,30 +549,58 @@ show_n0nbh_bands() {
 
 	if [ -z "$XML" ]; then
 		printf "  ${RED}N0NBH data unavailable — using band estimate${RESET}\n"
+		if [ "$VERBOSE" -eq 1 ]; then
+			printf "  ${DIM}[VERBOSE] Fetch returned empty response (timeout/connection failure)${RESET}\n"
+		fi
 		show_band_estimate
 		return
 	fi
 
+	if [ "$VERBOSE" -eq 1 ]; then
+		printf "  ${DIM}[VERBOSE] XML size: %s bytes${RESET}\n" "${#XML}"
+		printf "  ${DIM}[VERBOSE] Looking for <band> tags...${RESET}\n"
+	fi
+
 	#
 	# Parse out all <band> tags with their time/name attributes
-	# XML looks like: <band time="day" name="80m-40m">Good</band>
+	# XML can have attributes in any order:
+	#   <band time="day" name="80m-40m">Good</band>
+	#   <band name="80m-40m" time="day">Good</band>
+	#
+	# Strategy: extract each attribute separately, then combine
 	#
 	
 	local BANDS=""
-	BANDS=$(printf "%s" "$XML" | awk '
-		/<band / {
-			time = ""; name = ""; cond = ""
-			if(match($0, /time="([^"]*)"/, a)) time = a[1]
-			if(match($0, /name="([^"]*)"/, a)) name = a[1]
-			if(match($0, />([^<]*)</, a)) cond = a[1]
-			if(time != "" && name != "" && cond != "")
-				print name "|" time "|" cond
-		}
-	')
+	BANDS=$(printf "%s" "$XML" | grep '<band ' | while IFS= read -r LINE; do
+		local NAME TIME COND
+		NAME=$(printf "%s" "$LINE" | sed -n 's/.*name="\([^"]*\)".*/\1/p')
+		TIME=$(printf "%s" "$LINE" | sed -n 's/.*time="\([^"]*\)".*/\1/p')
+		COND=$(printf "%s" "$LINE" | sed -n 's/.*>\([^<]*\)<.*/\1/p')
+		if [ -n "$NAME" ] && [ -n "$TIME" ] && [ -n "$COND" ]; then
+			printf "%s|%s|%s\n" "$NAME" "$TIME" "$COND"
+		fi
+	done)
 
 	if [ -z "$BANDS" ]; then
-		printf "  ${DIM}Unable to parse N0NBH band data${RESET}\n"
+		printf "  ${DIM}Unable to parse N0NBH band data — using band estimate${RESET}\n"
+		if [ "$VERBOSE" -eq 1 ]; then
+			local BAND_COUNT
+			BAND_COUNT=$(printf "%s" "$XML" | grep -c '<band ' || printf "0")
+			printf "  ${DIM}[VERBOSE] Found %s <band> tag(s) in XML${RESET}\n" "$BAND_COUNT"
+			if [ "$BAND_COUNT" -gt 0 ]; then
+				printf "  ${DIM}[VERBOSE] Sample band tag:${RESET}\n"
+				printf "%s" "$XML" | grep '<band ' | head -1 | sed 's/^/  /'
+				printf "\n"
+			fi
+		fi
+		show_band_estimate
 		return
+	fi
+
+	if [ "$VERBOSE" -eq 1 ]; then
+		local LINE_COUNT
+		LINE_COUNT=$(printf "%s" "$BANDS" | wc -l)
+		printf "  ${DIM}[VERBOSE] Successfully parsed %s band entries${RESET}\n" "$LINE_COUNT"
 	fi
 
 	#
@@ -571,6 +620,25 @@ show_n0nbh_bands() {
 	fi
 
 	#
+	# Expand grouped bands (e.g., "80m-40m" → "80m" and "40m")
+	# Keep condition for each individual band
+	#
+	
+	local EXPANDED_BANDS=""
+	EXPANDED_BANDS=$(printf "%s\n" "$BANDS" | while IFS='|' read -r BAND TIME COND; do
+		# Check if band contains a dash (grouped bands like "80m-40m")
+		if printf "%s" "$BAND" | grep -q -- '-'; then
+			# Split on dash and output each band separately
+			printf "%s\n" "$BAND" | tr '-' '\n' | while read -r SINGLE_BAND; do
+				[ -n "$SINGLE_BAND" ] && printf "%s|%s|%s\n" "$SINGLE_BAND" "$TIME" "$COND"
+			done
+		else
+			# Single band, output as-is
+			printf "%s|%s|%s\n" "$BAND" "$TIME" "$COND"
+		fi
+	done)
+
+	#
 	# Collect day/night per band into associative-like output
 	# Sort so bands appear in order, then print table
 	#
@@ -578,7 +646,13 @@ show_n0nbh_bands() {
 	printf "  ${BOLD}%-14s %-10s %-10s${RESET}\n" "Band" "Day" "Night"
 	printf "  %-14s %-10s %-10s\n" "--------------" "----------" "----------"
 
-	printf "%s\n" "$BANDS" | sort | awk -F'|' '
+	printf "%s\n" "$EXPANDED_BANDS" | awk -F'|' '
+		function band_sort_key(b) {
+			# Convert band to numeric value for sorting (lower number = higher frequency)
+			# 160m=160, 80m=80, 40m=40, 30m=30, 20m=20, 17m=17, 15m=15, 12m=12, 10m=10
+			gsub(/m/, "", b)
+			return b+0
+		}
 		function cb(c) {
 			if(c=="Good") return "\033[32m" c "\033[0m"
 			if(c=="Fair") return "\033[33m" c "\033[0m"
@@ -589,10 +663,22 @@ show_n0nbh_bands() {
 			band=$1; time=$2; cond=$3
 			if(time=="day") day[band]=cond
 			if(time=="night") night[band]=cond
-			if(!(band in seen)) { order[++n]=band; seen[band]=1 }
+			if(!(band in seen)) { 
+				order[++n]=band
+				sort_key[band]=band_sort_key(band)
+				seen[band]=1
+			}
 		}
 		END {
-			for(i=1;i<=n;i++) {
+			# Bubble sort by wavelength (descending: 160m first, 10m last)
+			for(i=1; i<=n; i++) {
+				for(j=i+1; j<=n; j++) {
+					if(sort_key[order[i]] < sort_key[order[j]]) {
+						tmp=order[i]; order[i]=order[j]; order[j]=tmp
+					}
+				}
+			}
+			for(i=1; i<=n; i++) {
 				b=order[i]
 				printf "  %-14s %-10s %-10s\n", b, cb(day[b]), cb(night[b])
 			}
@@ -870,7 +956,7 @@ parse_options() {
 		return
 	fi
 
-	while getopts "AUGNIWHSQh" OPT; do
+	while getopts "AUGNIWHSQvh" OPT; do
 		case "$OPT" in
 			A)
 				SHOW_TIME=1
@@ -890,6 +976,7 @@ parse_options() {
 			H) SHOW_HF_BANDS=1 ;;
 			S) SHOW_IONOSONDE=1 ;;
 			Q) SHOW_ASSESSMENT=1 ;;
+			v) VERBOSE=1 ;;
 			h)
 				usage
 				exit 0
