@@ -349,17 +349,27 @@ fetch() {
 }
 
 #
-# Extract the last record from a NOAA array-of-arrays JSON blob.
-# These arrive as a single line: [["hdr",...],["2026-...",...],...,["2026-...",...]]
-# We split on ],[ so each record becomes its own awk record, then grab the last.
+# Extract field from last JSON object in NOAA array.
+# NOAA changed Kp format from array-of-arrays to array-of-objects.
+# Usage: noaa_extract_field "field_name"
 #
 
-noaa_last_record() {
-	awk -v RS='\\],\\[' '{last=$0} END{print last}'
+noaa_extract_field() {
+	local FIELD="$1"
+	sed 's/.*\({[^}]*}\)$/\1/' | grep -o "\"${FIELD}\":[^,}]*" | tail -1 | sed "s/\"${FIELD}\"://" | sed 's/"//g'
 }
 
 #
-# Extract the Nth quoted field from a ],[ -split record.
+# Extract last array from array-of-arrays JSON (for solar wind data).
+# Solar wind APIs still use: [["hdr",...],["val",...],["val",...]]
+#
+
+noaa_last_record() {
+	sed 's/.*\[\([^]]*\)\]]/[\1]/'
+}
+
+#
+# Extract the Nth quoted field from an array.
 # Field 1 = first quoted value, field 2 = second, etc.
 #
 
@@ -471,13 +481,10 @@ show_kp() {
 		return
 	fi
 
-	local LAST
-	LAST=$(printf "%s" "$DATA" | noaa_last_record)
-
 	local KP_TIME KP_VAL A_VAL
-	KP_TIME=$(printf "%s" "$LAST" | quoted_field 1)
-	KP_VAL=$(printf "%s" "$LAST" | quoted_field 2)
-	A_VAL=$(printf "%s" "$LAST" | quoted_field 3)
+	KP_TIME=$(printf "%s" "$DATA" | noaa_extract_field "time_tag")
+	KP_VAL=$(printf "%s" "$DATA" | noaa_extract_field "Kp")
+	A_VAL=$(printf "%s" "$DATA" | noaa_extract_field "a_running")
 
 	field "Kp index" "$(color_kp "$KP_VAL")"
 	field "A index (running)" "$A_VAL"
@@ -960,7 +967,7 @@ show_band_estimate() {
 	local DATA KP_VAL SFI_VAL
 
 	DATA=$(fetch "$URL_KP")
-	KP_VAL=$(printf "%s" "$DATA" | noaa_last_record | quoted_field 2)
+	KP_VAL=$(printf "%s" "$DATA" | noaa_extract_field "Kp")
 
 	DATA=$(fetch "$URL_FLUX")
 	SFI_VAL=$(printf "%s" "$DATA" | awk -v RS=',' '
@@ -1155,7 +1162,7 @@ show_assessment() {
 
 	local DATA KP_VAL
 	DATA=$(fetch "$URL_KP")
-	KP_VAL=$(printf "%s" "$DATA" | noaa_last_record | quoted_field 2)
+	KP_VAL=$(printf "%s" "$DATA" | noaa_extract_field "Kp")
 
 	local FLUX_DATA SFI_VAL
 	FLUX_DATA=$(fetch "$URL_FLUX")
