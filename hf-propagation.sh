@@ -306,7 +306,7 @@ usage() {
 	  -h          Show this help message
 
 	TSV Export (machine-readable output):
-	  -w BAND     Export WSPR spots as TSV (band: 10, 12, 15, 17, 20, 30, 40, 80)
+	  -w BAND     Export WSPR spots as TSV (band: 10, 12, 15, 17, 20, 30, 40, 80, 160)
 	  -d          Export DXWatch spots as TSV
 	  -k          Export PSKReporter active receivers as TSV
 
@@ -1539,7 +1539,7 @@ show_spots() {
 	[ -n "$TX_FILTER" ] && printf ", TX: %s*" "$TX_FILTER"
 	printf ") ──${RESET}\n"
 
-	local BANDS="10 12 15 17 20 30 40 80"
+	local BANDS="10 12 15 17 20 30 40 80 160"
 	local BAND STATS COUNT AVG_SNR AVG_DIST COLOR
 
 	for BAND in $BANDS; do
@@ -1578,7 +1578,7 @@ show_spots() {
 	if [ -z "$PSK_RAW" ]; then
 		print_dim "PSKReporter data unavailable"
 	else
-		local FREQ_RANGES="10:28000000:29700000 12:24890000:24990000 15:21000000:21450000 17:18068000:18168000 20:14000000:14350000 30:10100000:10150000 40:7000000:7300000 80:3500000:4000000"
+		local FREQ_RANGES="10:28000000:29700000 12:24890000:24990000 15:21000000:21450000 17:18068000:18168000 20:14000000:14350000 30:10100000:10150000 40:7000000:7300000 80:3500000:4000000 160:1800000:2000000"
 
 		for RANGE in $FREQ_RANGES; do
 			BAND=$(printf "%s" "$RANGE" | cut -d: -f1)
@@ -1612,7 +1612,7 @@ show_spots() {
 	if [ -z "$DX_SPOTS" ]; then
 		print_dim "DXWatch data unavailable"
 	else
-		local BAND_CODES="10:42 12:37 15:32 17:27 20:22 30:17 40:12 80:7"
+		local BAND_CODES="10:42 12:37 15:32 17:27 20:22 30:17 40:12 80:7 160:2"
 
 		for BC in $BAND_CODES; do
 			BAND=$(printf "%s" "$BC" | cut -d: -f1)
