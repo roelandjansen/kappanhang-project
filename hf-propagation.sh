@@ -23,7 +23,7 @@ export LC_NUMERIC=C
 # Dependencies: curl, awk, date (GNU coreutils)
 #
 
-readonly VERSION="1.5.1"
+readonly VERSION="1.6.0"
 
 #
 #
@@ -54,6 +54,12 @@ readonly GIRO_STATION="DB049"
 #
 
 readonly URL_IONOGRAM="https://digisonde.oma.be/ionogif/latest.html"
+
+#
+# Real-time propagation spots
+#
+
+readonly URL_DXWATCH="https://dxwatch.com/dxsd1/s.php"
 
 readonly CURL_OPTS="--silent --fail --max-time 10"
 readonly BOLD=$'\033[1m'
@@ -104,8 +110,14 @@ SHOW_SOLAR_WIND=0
 SHOW_HF_BANDS=0
 SHOW_IONOSONDE=0
 SHOW_ASSESSMENT=0
+SHOW_SPOTS=0
 VERBOSE=0
 LOCATOR=""
+TX_PREFIX=""
+RX_PREFIX=""
+EXPORT_WSPR=""
+EXPORT_DXWATCH=0
+EXPORT_PSK=0
 
 #
 # Convert Maidenhead locator to lat/lon
@@ -273,9 +285,9 @@ calculate_sun_times() {
 usage() {
 	cat <<-EOF
 	Usage: ${0##*/} [OPTIONS]
-	
+
 	Display HF propagation & solar weather information.
-	
+
 	Options:
 	  -A          Show all sections (default if no options given)
 	  -U          UTC Time
@@ -285,18 +297,28 @@ usage() {
 	  -W          Solar Wind (speed, density, Bt/Bz)
 	  -H          HF Band Conditions (N0NBH)
 	  -S          Ionosonde — Dourbes (DB049)
+	  -P          Propagation Spots (WSPR, PSKReporter, DXWatch)
 	  -Q          Quick HF Assessment
 	  -l LOCATOR  Maidenhead locator (e.g., JO22ma) for sunrise/sunset times
+	  -t PREFIX   TX callsign prefix filter for spots (e.g., PA, W, VK)
+	  -r PREFIX   RX callsign prefix filter for WSPR spots
 	  -v          Verbose mode (show fetch diagnostics)
 	  -h          Show this help message
-	
+
+	TSV Export (machine-readable output):
+	  -w BAND     Export WSPR spots as TSV (band: 10, 12, 15, 17, 20, 30, 40, 80)
+	  -d          Export DXWatch spots as TSV
+	  -k          Export PSKReporter active receivers as TSV
+
 	Examples:
-	  ${0##*/} -A          Show all sections
-	  ${0##*/} -UH         Show UTC time and HF band conditions
-	  ${0##*/} -l JO22ma   Use Maidenhead locator for sunrise/sunset
-	  ${0##*/} -U -l jo22ma  Show UTC time with local sunrise/sunset
-	  ${0##*/} -v -H       Show HF bands with verbose diagnostics
-	
+	  ${0##*/} -A              Show all sections
+	  ${0##*/} -P              Show real-time propagation spots
+	  ${0##*/} -P -t PA        Show spots filtered by PA* prefix
+	  ${0##*/} -w 20           Export 20m WSPR spots as TSV
+	  ${0##*/} -w 40 -t PA     Export 40m WSPR spots from PA* stations
+	  ${0##*/} -d              Export DXWatch cluster spots as TSV
+	  ${0##*/} -l JO22ma       Use Maidenhead locator for sunrise/sunset
+
 	EOF
 }
 
@@ -1224,6 +1246,398 @@ show_assessment() {
 }
 
 #
+# ============================================================================
+# Real-time Propagation Spots (WSPR, PSKReporter, DXWatch)
+# ============================================================================
+#
+
+#
+# Fetch WSPR spots from wsprnet.org
+# Args: band limit [tx_call] [rx_call]
+#
+
+fetch_wspr_raw() {
+	local BAND="${1:-20}"
+	local LIMIT="${2:-100}"
+	local TX_CALL="${3:-}"
+	local RX_CALL="${4:-}"
+
+	local URL="http://www.wsprnet.org/olddb?mode=html&band=${BAND}&limit=${LIMIT}"
+
+	[ -n "$TX_CALL" ] && URL="${URL}&findcall=${TX_CALL}"
+	[ -n "$RX_CALL" ] && URL="${URL}&findreporter=${RX_CALL}"
+
+	# shellcheck disable=SC2086
+	curl ${CURL_OPTS} --location "$URL" 2>/dev/null
+}
+
+#
+# Parse WSPR HTML to TSV
+#
+
+parse_wspr_html() {
+	awk '
+	/<tr id="(even|odd)row">/ {
+		line = $0
+		gsub(/<tr[^>]*>/, "", line)
+		gsub(/<\/tr>/, "", line)
+		n = split(line, cells, /<\/td>/)
+		if (n >= 11) {
+			for (i = 1; i <= n; i++) {
+				gsub(/<td[^>]*>/, "", cells[i])
+				gsub(/&nbsp;/, "", cells[i])
+				gsub(/^[[:space:]]+|[[:space:]]+$/, "", cells[i])
+			}
+			if (cells[2] ~ /^[A-Z0-9]/) {
+				printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", \
+					cells[1], cells[2], cells[3], cells[4], cells[5], \
+					cells[6], cells[7], cells[9], cells[10], cells[11]
+			}
+		}
+	}
+	'
+}
+
+#
+# Get WSPR statistics for a band
+# Args: band [tx_prefix] [rx_prefix]
+# Output: count avg_snr avg_dist
+#
+
+wspr_stats() {
+	local BAND="${1:-20}"
+	local TX_PREFIX="${2:-}"
+	local RX_PREFIX="${3:-}"
+
+	local RAW SPOTS
+	RAW=$(fetch_wspr_raw "$BAND" 200)
+	SPOTS=$(printf "%s" "$RAW" | parse_wspr_html)
+
+	if [ -n "$TX_PREFIX" ]; then
+		SPOTS=$(printf "%s" "$SPOTS" | awk -F'\t' -v p="$TX_PREFIX" '$2 ~ "^"p')
+	fi
+
+	if [ -n "$RX_PREFIX" ]; then
+		SPOTS=$(printf "%s" "$SPOTS" | awk -F'\t' -v p="$RX_PREFIX" '$8 ~ "^"p')
+	fi
+
+	printf "%s" "$SPOTS" | awk -F'\t' '
+	BEGIN { count = 0; snr_sum = 0; dist_sum = 0 }
+	NF >= 10 {
+		count++
+		snr_sum += $4
+		dist_sum += $10
+	}
+	END {
+		if (count > 0) {
+			printf "%d\t%.1f\t%.0f\n", count, snr_sum/count, dist_sum/count
+		} else {
+			printf "0\t0\t0\n"
+		}
+	}'
+}
+
+#
+# Fetch DXWatch spots (JSON)
+#
+
+fetch_dxwatch_raw() {
+	local LIMIT="${1:-100}"
+	# shellcheck disable=SC2086
+	curl ${CURL_OPTS} "${URL_DXWATCH}?s=0&r=${LIMIT}" 2>/dev/null
+}
+
+#
+# Parse DXWatch JSON to TSV
+#
+
+dxwatch_spots() {
+	local LIMIT="${1:-100}"
+	local RAW
+	RAW=$(fetch_dxwatch_raw "$LIMIT")
+
+	printf "%s" "$RAW" | \
+	grep -oE '\["[A-Z0-9/]+",[-0-9.]+,"[^"]*","[^"]*","[^"]*",[0-9]+,[0-9]+,[01]\]' | \
+	while IFS= read -r SPOT; do
+		SPOT="${SPOT#[}"
+		SPOT="${SPOT%]}"
+		printf "%s\n" "$SPOT" | awk -F',' '
+		{
+			spotter = $1; gsub(/"/, "", spotter)
+			freq = $2
+			dx = $3; gsub(/"/, "", dx)
+			time_str = $5; gsub(/"/, "", time_str)
+			band = $7
+			if (spotter != "" && dx != "") {
+				printf "%s\t%s\t%s\t%s\t%s\n", spotter, freq, dx, time_str, band
+			}
+		}'
+	done
+}
+
+#
+# Count DXWatch spots by band code
+# Band codes: 7=80m, 12=40m, 17=30m, 22=20m, 27=17m, 32=15m, 37=12m, 42=10m
+#
+
+dxwatch_count_band() {
+	local SPOTS="$1"
+	local BAND_CODE="$2"
+	printf "%s" "$SPOTS" | awk -F'\t' -v bc="$BAND_CODE" '$NF == bc { count++ } END { print count+0 }'
+}
+
+#
+# Fetch PSKReporter active receivers (XML)
+#
+
+fetch_pskreporter_raw() {
+	local MODE="${1:-}"
+	local SECONDS="${2:-3600}"
+	local URL="https://retrieve.pskreporter.info/query?flowStartSeconds=-${SECONDS}"
+	[ -n "$MODE" ] && URL="${URL}&mode=${MODE}"
+	# shellcheck disable=SC2086
+	curl ${CURL_OPTS} "$URL" 2>/dev/null
+}
+
+#
+# Parse PSKReporter XML — extract activeReceiver elements to TSV
+#
+
+parse_pskreporter_tsv() {
+	awk '
+	/<activeReceiver / {
+		line = $0
+		call = ""; grid = ""; freq = ""; mode = ""; dxcc = ""; software = ""
+		
+		if (match(line, /callsign="[^"]+"/)) {
+			call = substr(line, RSTART+10, RLENGTH-11)
+		}
+		if (match(line, /locator="[^"]+"/)) {
+			grid = substr(line, RSTART+9, RLENGTH-10)
+		}
+		if (match(line, /frequency="[^"]+"/)) {
+			freq = substr(line, RSTART+11, RLENGTH-12)
+		}
+		if (match(line, /mode="[^"]+"/)) {
+			mode = substr(line, RSTART+6, RLENGTH-7)
+		}
+		if (match(line, /DXCC="[^"]+"/)) {
+			dxcc = substr(line, RSTART+6, RLENGTH-7)
+		}
+		if (match(line, /decoderSoftware="[^"]+"/)) {
+			software = substr(line, RSTART+17, RLENGTH-18)
+		}
+		
+		if (call != "") {
+			printf "%s\t%s\t%s\t%s\t%s\t%s\n", call, grid, freq, mode, dxcc, software
+		}
+	}
+	'
+}
+
+#
+# Parse PSKReporter XML — count activeReceiver elements by frequency band
+#
+
+pskreporter_count_band() {
+	local RAW="$1"
+	local FREQ_LOW="$2"
+	local FREQ_HIGH="$3"
+
+	printf "%s" "$RAW" | awk -v low="$FREQ_LOW" -v high="$FREQ_HIGH" '
+	/<activeReceiver / {
+		if (match($0, /frequency="[0-9]+"/)) {
+			freq = substr($0, RSTART+11, RLENGTH-12)
+			if (freq+0 >= low && freq+0 <= high) count++
+		}
+	}
+	END { print count+0 }
+	'
+}
+
+#
+# ============================================================================
+# TSV Export Functions
+# ============================================================================
+#
+
+#
+# Export WSPR spots as TSV
+# Args: band [tx_prefix] [rx_prefix]
+#
+
+export_wspr_tsv() {
+	local BAND="${1:-20}"
+	local TX_PREFIX="${2:-}"
+	local RX_PREFIX="${3:-}"
+
+	local UTC_NOW
+	UTC_NOW=$(date -u "+%Y-%m-%d %H:%M UTC")
+
+	printf "# WSPR %sm spots, %s\n" "$BAND" "$UTC_NOW"
+	[ -n "$TX_PREFIX" ] && printf "# TX filter: %s*\n" "$TX_PREFIX"
+	[ -n "$RX_PREFIX" ] && printf "# RX filter: %s*\n" "$RX_PREFIX"
+	printf "timestamp\ttx_call\tfreq_mhz\tsnr\tdrift\ttx_grid\tpower_dbm\trx_call\trx_grid\tdist_km\n"
+
+	local RAW SPOTS
+	RAW=$(fetch_wspr_raw "$BAND" 200)
+	SPOTS=$(printf "%s" "$RAW" | parse_wspr_html)
+
+	if [ -n "$TX_PREFIX" ]; then
+		SPOTS=$(printf "%s" "$SPOTS" | awk -F'\t' -v p="$TX_PREFIX" '$2 ~ "^"p')
+	fi
+
+	if [ -n "$RX_PREFIX" ]; then
+		SPOTS=$(printf "%s" "$SPOTS" | awk -F'\t' -v p="$RX_PREFIX" '$8 ~ "^"p')
+	fi
+
+	printf "%s\n" "$SPOTS"
+}
+
+#
+# Export DXWatch spots as TSV
+#
+
+export_dxwatch_tsv() {
+	local UTC_NOW
+	UTC_NOW=$(date -u "+%Y-%m-%d %H:%M UTC")
+
+	printf "# DXWatch spots, %s\n" "$UTC_NOW"
+	printf "spotter\tfreq_khz\tdx_call\ttime\tband_code\n"
+
+	dxwatch_spots 200
+}
+
+#
+# Export PSKReporter active receivers as TSV
+#
+
+export_pskreporter_tsv() {
+	local UTC_NOW
+	UTC_NOW=$(date -u "+%Y-%m-%d %H:%M UTC")
+
+	printf "# PSKReporter active receivers, %s\n" "$UTC_NOW"
+	printf "callsign\tgrid\tfreq_hz\tmode\tdxcc\tsoftware\n"
+
+	fetch_pskreporter_raw "" 3600 | parse_pskreporter_tsv
+}
+
+#
+# Display propagation spots summary
+#
+
+show_spots() {
+	section "Real-Time Propagation Spots"
+
+	local TX_FILTER="${TX_PREFIX:-}"
+
+	#
+	# WSPR
+	#
+
+	printf "\n  ${DIM}── WSPR Activity (last ~2 hours"
+	[ -n "$TX_FILTER" ] && printf ", TX: %s*" "$TX_FILTER"
+	printf ") ──${RESET}\n"
+
+	local BANDS="10 12 15 17 20 30 40 80"
+	local BAND STATS COUNT AVG_SNR AVG_DIST COLOR
+
+	for BAND in $BANDS; do
+		STATS=$(wspr_stats "$BAND" "$TX_FILTER" "")
+		COUNT=$(printf "%s" "$STATS" | cut -f1)
+		AVG_SNR=$(printf "%s" "$STATS" | cut -f2)
+		AVG_DIST=$(printf "%s" "$STATS" | cut -f3)
+
+		if [ "$COUNT" -ge 20 ]; then
+			COLOR="${GREEN}"
+		elif [ "$COUNT" -ge 5 ]; then
+			COLOR="${YELLOW}"
+		else
+			COLOR="${DIM}"
+		fi
+
+		if [ "$COUNT" -gt 0 ]; then
+			# shellcheck disable=SC2059
+			printf "  %-6s ${COLOR}%4d spots${RESET}  avg SNR: %+.0f dB  avg dist: %s km\n" \
+				"${BAND}m" "$COUNT" "$AVG_SNR" "$AVG_DIST"
+		else
+			# shellcheck disable=SC2059
+			printf "  %-6s ${DIM}   0 spots${RESET}\n" "${BAND}m"
+		fi
+	done
+
+	#
+	# PSKReporter
+	#
+
+	printf "\n  ${DIM}── PSKReporter Activity (last hour) ──${RESET}\n"
+
+	local PSK_RAW
+	PSK_RAW=$(fetch_pskreporter_raw "" 3600)
+
+	if [ -z "$PSK_RAW" ]; then
+		print_dim "PSKReporter data unavailable"
+	else
+		local FREQ_RANGES="10:28000000:29700000 12:24890000:24990000 15:21000000:21450000 17:18068000:18168000 20:14000000:14350000 30:10100000:10150000 40:7000000:7300000 80:3500000:4000000"
+
+		for RANGE in $FREQ_RANGES; do
+			BAND=$(printf "%s" "$RANGE" | cut -d: -f1)
+			FREQ_LOW=$(printf "%s" "$RANGE" | cut -d: -f2)
+			FREQ_HIGH=$(printf "%s" "$RANGE" | cut -d: -f3)
+
+			COUNT=$(pskreporter_count_band "$PSK_RAW" "$FREQ_LOW" "$FREQ_HIGH")
+
+			if [ "$COUNT" -ge 50 ]; then
+				COLOR="${GREEN}"
+			elif [ "$COUNT" -ge 10 ]; then
+				COLOR="${YELLOW}"
+			else
+				COLOR="${DIM}"
+			fi
+
+			# shellcheck disable=SC2059
+			printf "  %-6s ${COLOR}%4d spots${RESET}\n" "${BAND}m" "$COUNT"
+		done
+	fi
+
+	#
+	# DXWatch
+	#
+
+	printf "\n  ${DIM}── DX Cluster (recent spots via DXWatch) ──${RESET}\n"
+
+	local DX_SPOTS
+	DX_SPOTS=$(dxwatch_spots 200)
+
+	if [ -z "$DX_SPOTS" ]; then
+		print_dim "DXWatch data unavailable"
+	else
+		local BAND_CODES="10:42 12:37 15:32 17:27 20:22 30:17 40:12 80:7"
+
+		for BC in $BAND_CODES; do
+			BAND=$(printf "%s" "$BC" | cut -d: -f1)
+			BAND_CODE=$(printf "%s" "$BC" | cut -d: -f2)
+
+			COUNT=$(dxwatch_count_band "$DX_SPOTS" "$BAND_CODE")
+
+			if [ "$COUNT" -ge 10 ]; then
+				COLOR="${GREEN}"
+			elif [ "$COUNT" -ge 3 ]; then
+				COLOR="${YELLOW}"
+			else
+				COLOR="${DIM}"
+			fi
+
+			# shellcheck disable=SC2059
+			printf "  %-6s ${COLOR}%4d spots${RESET}\n" "${BAND}m" "$COUNT"
+		done
+	fi
+
+	printf "\n"
+	field "Live maps" "wspr.rocks | pskreporter.info | dxwatch.com"
+}
+
+#
 # Parse command-line options
 #
 
@@ -1246,7 +1660,7 @@ parse_options() {
 		return
 	fi
 
-	while getopts "AUGNIWHSQl:vh" OPT; do
+	while getopts "AUGNIWHSPQt:r:l:w:dkvh" OPT; do
 		case "$OPT" in
 			A)
 				SHOW_TIME=1
@@ -1256,6 +1670,7 @@ parse_options() {
 				SHOW_SOLAR_WIND=1
 				SHOW_HF_BANDS=1
 				SHOW_IONOSONDE=1
+				SHOW_SPOTS=1
 				SHOW_ASSESSMENT=1
 				;;
 			U) SHOW_TIME=1 ;;
@@ -1265,8 +1680,14 @@ parse_options() {
 			W) SHOW_SOLAR_WIND=1 ;;
 			H) SHOW_HF_BANDS=1 ;;
 			S) SHOW_IONOSONDE=1 ;;
+			P) SHOW_SPOTS=1 ;;
 			Q) SHOW_ASSESSMENT=1 ;;
+			t) TX_PREFIX="$OPTARG" ;;
+			r) RX_PREFIX="$OPTARG" ;;
 			l) LOCATOR="$OPTARG" ;;
+			w) EXPORT_WSPR="$OPTARG" ;;
+			d) EXPORT_DXWATCH=1 ;;
+			k) EXPORT_PSK=1 ;;
 			v) VERBOSE=1 ;;
 			h)
 				usage
@@ -1287,10 +1708,33 @@ parse_options() {
 main() {
 	parse_options "$@"
 
+	#
+	# TSV export modes — output raw data and exit
+	#
+
+	if [ -n "$EXPORT_WSPR" ]; then
+		export_wspr_tsv "$EXPORT_WSPR" "$TX_PREFIX" "$RX_PREFIX"
+		exit 0
+	fi
+
+	if [ "$EXPORT_DXWATCH" -eq 1 ]; then
+		export_dxwatch_tsv
+		exit 0
+	fi
+
+	if [ "$EXPORT_PSK" -eq 1 ]; then
+		export_pskreporter_tsv
+		exit 0
+	fi
+
+	#
+	# Normal display mode
+	#
+
 	# shellcheck disable=SC2059
 	printf "${BOLD}HF Propagation & Solar Weather${RESET}  v%s\n" "$VERSION"
 	# shellcheck disable=SC2059
-	printf "${DIM}Data: NOAA SWPC, N0NBH, GIRO/Dourbes${RESET}\n"
+	printf "${DIM}Data: NOAA SWPC, N0NBH, GIRO, WSPR, PSKReporter, DXWatch${RESET}\n"
 
 	[ "$SHOW_TIME" -eq 1 ] && show_time
 	[ "$SHOW_GEOMAG" -eq 1 ] && show_kp
@@ -1299,12 +1743,13 @@ main() {
 	[ "$SHOW_SOLAR_WIND" -eq 1 ] && show_solar_wind
 	[ "$SHOW_HF_BANDS" -eq 1 ] && show_n0nbh_bands
 	[ "$SHOW_IONOSONDE" -eq 1 ] && show_ionosonde
+	[ "$SHOW_SPOTS" -eq 1 ] && show_spots
 	[ "$SHOW_ASSESSMENT" -eq 1 ] && show_assessment
 
 	# shellcheck disable=SC2059
 	printf "${DIM}---${RESET}\n"
 	# shellcheck disable=SC2059
-	printf "${DIM}Sources: services.swpc.noaa.gov | hamqsl.com | lgdc.uml.edu | digisonde.oma.be${RESET}\n"
+	printf "${DIM}Sources: swpc.noaa.gov | hamqsl.com | lgdc.uml.edu | wsprnet.org | pskreporter.info | dxwatch.com${RESET}\n"
 }
 
 main "$@"

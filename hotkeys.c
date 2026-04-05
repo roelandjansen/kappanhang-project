@@ -116,7 +116,7 @@ static void print_hotkey_help(void) {
 	       "  F Enter         Show current frequency/mode/filter\n"
 	       "  cw <text> Enter Send CW message (max 30 chars, auto-switches to CW mode)\n"
 	       "  bk off/semi/full Set break-in mode (auto-completes after first letter)\n"
-	       "  W <flags>       HF propagation (W=all, WU=time, WG=geomag, WH=bands, W?=help)\n"
+	       "  W <flags>       HF propagation (W=all, WA=all, WU=time, WG=geomag, WH=bands, W?=help)\n"
 	       "\n");
 }
 
@@ -1400,6 +1400,7 @@ static void bk_cmd_handle(char key) {
 // Triggered by typing 'W'.
 // Subsequent keys select sections:
 //   W         → Show all (or timeout after initial W)
+//   W A       → Show all (explicit)
 //   W U       → UTC Time
 //   W G       → Geomagnetic Indices
 //   W N       → NOAA Space Weather Scales
@@ -1469,8 +1470,9 @@ static void weather_cmd_handle(char key) {
 		return;
 	}
 
-	// Valid flag letters: U G N I W H S Q
-	if (key == 'U' || key == 'u' ||
+	// Valid flag letters: A U G N I W H S Q
+	if (key == 'A' || key == 'a' ||
+	    key == 'U' || key == 'u' ||
 	    key == 'G' || key == 'g' ||
 	    key == 'N' || key == 'n' ||
 	    key == 'I' || key == 'i' ||
@@ -1499,8 +1501,9 @@ static void weather_cmd_handle(char key) {
 		return;
 	}
 
-	// Any other key: cancel and exit weather mode
+	// Any other key: show help and cancel
 	printf("\n");
+	log_print("valid W flags: A (all) U G N I W H S Q, or ? for help");
 	weather_cmd_reset();
 }
 
