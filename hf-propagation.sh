@@ -1558,11 +1558,11 @@ show_spots() {
 
 		if [ "$COUNT" -gt 0 ]; then
 			# shellcheck disable=SC2059
-			printf "  %-6s ${COLOR}%4d spots${RESET}  avg SNR: %+4.0f dB  avg dist: %5.0f km\n" \
+			printf "  %5s ${COLOR}%4d spots${RESET}  avg SNR: %+4.0f dB  avg dist: %5.0f km\n" \
 				"${BAND}m" "$COUNT" "$AVG_SNR" "$AVG_DIST"
 		else
 			# shellcheck disable=SC2059
-			printf "  %-6s ${DIM}   0 spots${RESET}\n" "${BAND}m"
+			printf "  %5s ${DIM}   0 spots${RESET}\n" "${BAND}m"
 		fi
 	done
 
@@ -1596,7 +1596,7 @@ show_spots() {
 			fi
 
 			# shellcheck disable=SC2059
-			printf "  %-6s ${COLOR}%4d spots${RESET}\n" "${BAND}m" "$COUNT"
+			printf "  %5s ${COLOR}%4d spots${RESET}\n" "${BAND}m" "$COUNT"
 		done
 	fi
 
@@ -1629,7 +1629,7 @@ show_spots() {
 			fi
 
 			# shellcheck disable=SC2059
-			printf "  %-6s ${COLOR}%4d spots${RESET}\n" "${BAND}m" "$COUNT"
+			printf "  %5s ${COLOR}%4d spots${RESET}\n" "${BAND}m" "$COUNT"
 		done
 	fi
 
