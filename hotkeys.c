@@ -116,7 +116,7 @@ static void print_hotkey_help(void) {
 	       "  F Enter         Show current frequency/mode/filter\n"
 	       "  cw <text> Enter Send CW message (max 30 chars, auto-switches to CW mode)\n"
 	       "  bk off/semi/full Set break-in mode (auto-completes after first letter)\n"
-	       "  W <flags>       HF propagation (W=all, WA=all, WU=time, WG=geomag, WH=bands, W?=help)\n"
+	       "  W <flags>       HF propagation (W=all, WA=all, WU=time, WG=geomag, WH=bands, WP=spots, W?=help)\n"
 	       "\n");
 }
 
@@ -1408,6 +1408,7 @@ static void bk_cmd_handle(char key) {
 //   W W       → Solar Wind
 //   W H       → HF Band Conditions
 //   W S       → Ionosonde
+//   W P       → Propagation Spots (WSPR/PSKReporter/DXWatch)
 //   W Q       → Quick HF Assessment
 //   W ?       → Help
 //
@@ -1470,7 +1471,7 @@ static void weather_cmd_handle(char key) {
 		return;
 	}
 
-	// Valid flag letters: A U G N I W H S Q
+	// Valid flag letters: A U G N I W H S P Q
 	if (key == 'A' || key == 'a' ||
 	    key == 'U' || key == 'u' ||
 	    key == 'G' || key == 'g' ||
@@ -1479,6 +1480,7 @@ static void weather_cmd_handle(char key) {
 	    key == 'W' || key == 'w' ||
 	    key == 'H' || key == 'h' ||
 	    key == 'S' || key == 's' ||
+	    key == 'P' || key == 'p' ||
 	    key == 'Q' || key == 'q') {
 		
 		if (weather_len >= (int)sizeof(weather_flags) - 1) {
@@ -1503,7 +1505,7 @@ static void weather_cmd_handle(char key) {
 
 	// Any other key: show help and cancel
 	printf("\n");
-	log_print("valid W flags: A (all) U G N I W H S Q, or ? for help");
+	log_print("valid W flags: A (all) U G N I W H S P Q, or ? for help");
 	weather_cmd_reset();
 }
 
