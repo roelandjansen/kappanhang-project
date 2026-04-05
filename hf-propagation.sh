@@ -1535,8 +1535,10 @@ show_spots() {
 	# WSPR
 	#
 
+	# shellcheck disable=SC2059
 	printf "\n  ${DIM}── WSPR Activity (last ~2 hours"
 	[ -n "$TX_FILTER" ] && printf ", TX: %s*" "$TX_FILTER"
+	# shellcheck disable=SC2059
 	printf ") ──${RESET}\n"
 
 	local BANDS="10 12 15 17 20 30 40 60 80 160"
@@ -1570,6 +1572,7 @@ show_spots() {
 	# PSKReporter
 	#
 
+	# shellcheck disable=SC2059
 	printf "\n  ${DIM}── PSKReporter Activity (last hour) ──${RESET}\n"
 
 	local PSK_RAW
@@ -1604,6 +1607,7 @@ show_spots() {
 	# DXWatch
 	#
 
+	# shellcheck disable=SC2059
 	printf "\n  ${DIM}── DX Cluster (recent spots via DXWatch) ──${RESET}\n"
 
 	local DX_SPOTS
