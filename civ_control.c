@@ -886,6 +886,7 @@ int civ_control_restore_mod_source(void) {
 		return 0;
 	}
 	
+	civ->mod_source_restoring = true;  // Prevent auto-LAN switch during restore
 	log_print("restoring MOD source to %s", mod_source_name(civ->mod_source_saved));
 	int result = civ_control_set_mod_source(civ->mod_source_saved);
 	if (result == 0) {
@@ -2327,8 +2328,9 @@ static void* civ_control_loop(void* arg) {
 
 		// Set MOD source to LAN once we know the current setting
 		// This enables TX audio over the network
+		// Skip if currently restoring MOD source during shutdown
 		if (civ->mod_source_known && !civ->mod_source_changed && 
-		    civ->mod_source != 4 && !civ->standby_wait) {
+		    civ->mod_source != 4 && !civ->standby_wait && !civ->mod_source_restoring) {
 			civ_control_set_mod_source_lan();
 		}
 

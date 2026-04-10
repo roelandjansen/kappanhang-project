@@ -342,17 +342,17 @@ static control_stream_result_t run_control_stream(void) {
 
 done:
 	result.should_exit = true;
+	
+	// Restore MOD source before tearing down CI-V control
+	civ_control_restore_mod_source();
+	usleep(200000);  // Let CI-V command complete
+	
 	control_stream_deinit(&g_control_stream);
 	return result;
 }
 
 static void do_cleanup(void) {
 	log_print("shutting down...");
-	
-	// Restore MOD source if we changed it
-	log_debug("cleanup: mod_source");
-	civ_control_restore_mod_source();
-	usleep(200000);  // Let CI-V command complete
 	
 	log_debug("cleanup: keyboard");
 	keyboard_deinit();

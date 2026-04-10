@@ -199,6 +199,7 @@ typedef struct civ_control {
 	bool             mod_source_known;      // Have we queried the MOD source?
 	bool             mod_source_changed;    // Did we change it? (need to restore)
 	bool             mod_source_user_set;   // User explicitly set via hotkey? (skip restore)
+	bool             mod_source_restoring;  // Currently restoring? (skip auto-LAN switch)
 
 	//
 	// Receive timestamps (used by status_log)
