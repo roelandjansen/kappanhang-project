@@ -94,10 +94,10 @@ bool pkt7_is_pkt7(const uint8_t* data, size_t len) {
 // Calculate milliseconds difference between two timespecs
 //
 
-static uint32_t timespec_diff_ms(struct timespec* start, struct timespec* end) {
-	uint32_t sec_diff = end->tv_sec - start->tv_sec;
-	int32_t nsec_diff = end->tv_nsec - start->tv_nsec;
-	return (sec_diff * 1000) + (nsec_diff / 1000000);
+static uint32_t timespec_diff_ms(const struct timespec* start, const struct timespec* end) {
+	int64_t diff_ms = ((int64_t)(end->tv_sec  - start->tv_sec)  * 1000)
+	                + ((int64_t)(end->tv_nsec - start->tv_nsec) / 1000000);
+	return (diff_ms > 0) ? (uint32_t)diff_ms : 0;
 }
 
 //
@@ -171,7 +171,7 @@ int pkt7_send(pkt7_t* pkt, stream_common_t* sc) {
 	uint8_t rand_byte = pkt7_get_random_byte(pkt);
 
 	pthread_mutex_lock(&pkt->mutex);
-	clock_gettime(CLOCK_REALTIME, &pkt->last_send_at);  // For RTT calculation
+	clock_gettime(CLOCK_MONOTONIC, &pkt->last_send_at);  // For RTT calculation
 	int result = pkt7_send_do(pkt, sc, NULL, pkt->send_seq, rand_byte);
 	pkt->send_seq++;
 	pthread_mutex_unlock(&pkt->mutex);
@@ -216,7 +216,7 @@ int pkt7_handle(pkt7_t* pkt, stream_common_t* sc, const uint8_t* data, size_t le
 		// Calculate RTT latency (only if we're sending pings)
 		if (pkt->thread_running) {
 			struct timespec now;
-			clock_gettime(CLOCK_REALTIME, &now);
+			clock_gettime(CLOCK_MONOTONIC, &now);
 			uint32_t rtt_ms = timespec_diff_ms(&pkt->last_send_at, &now);
 
 			// Running average: latency = (latency + new_rtt) / 2
@@ -248,9 +248,9 @@ int pkt7_handle(pkt7_t* pkt, stream_common_t* sc, const uint8_t* data, size_t le
 				} else if (deviation > 0) {
 					// Spike detected (latency significantly above baseline)
 					pkt->spike_count++;
-					
-					// Log occasional spikes for network diagnostics
-					if (pkt->spike_count % 10 == 0) {
+
+					// Log first spike and every 100th thereafter
+					if (pkt->spike_count == 1 || pkt->spike_count % 100 == 0) {
 						log_print("ping latency spike: %u ms (baseline: %u ms, +%d ms)",
 						         rtt_ms, pkt->baseline_latency_ms, deviation);
 					}
