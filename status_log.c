@@ -115,6 +115,7 @@ typedef struct {
 	char sql[32];
 	bool nr_enabled;
 	bool nb_enabled;
+	int  notch_mode;    // 0=off, 1=man, 2=auto
 	char s[16];          // S-meter
 	bool ovf;            // Overflow
 	char swr[16];        // SWR meter
@@ -388,6 +389,14 @@ void status_log_report_nb_enabled(bool enabled) {
     pthread_mutex_unlock(&g_status_log.mutex);
 }
 
+void status_log_report_notch(int mode) {
+    pthread_mutex_lock(&g_status_log.mutex);
+    if (g_status_log.data) {
+        g_status_log.data->notch_mode = mode;
+    }
+    pthread_mutex_unlock(&g_status_log.mutex);
+}
+
 void status_log_report_s(const char* s_value) {
     pthread_mutex_lock(&g_status_log.mutex);
     if (g_status_log.data) {
@@ -508,6 +517,11 @@ static void status_log_update(void) {
     }
     if (d->nb_enabled && pos < (int)sizeof(line1_tmp)) {
         pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " NB");
+    }
+    if (d->notch_mode > 0 && pos < (int)sizeof(line1_tmp)) {
+        const char *nf_str = (d->notch_mode == 2) ? "NF:auto" :
+                             (d->notch_mode == 1) ? "NF:man"  : "";
+        pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " %s", nf_str);
     }
     if (d->rf_gain[0] && pos < (int)sizeof(line1_tmp)) {
         pos += snprintf(line1_tmp + pos, sizeof(line1_tmp) - pos, " rfg %s", d->rf_gain);

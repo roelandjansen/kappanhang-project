@@ -112,6 +112,7 @@ static void print_hotkey_help(void) {
 	       "  G + / G -       RF gain +/-\n"
 	       "  S + / S -       Squelch +/-\n"
 	       "  N R/B           Noise reduction/blanker (NR toggle, NR+/-, NB toggle, NB+/-)\n"
+	       "  nf auto/man/off Notch filter (auto-completes after first letter)\n"
 	       "  F <freq> Enter  Set frequency (e.g. F 14.200). A/M=main, S/B=sub\n"
 	       "  F Enter         Show current frequency/mode/filter\n"
 	       "  cw <text> Enter Send CW message (max 30 chars, auto-switches to CW mode)\n"
@@ -1395,6 +1396,128 @@ static void bk_cmd_handle(char key) {
 }
 
 //
+// Notch filter command mode
+//
+// Triggered by typing 'n' then 'f' in sequence.
+// Once active, user types a notch setting:
+//   nf auto       → Auto notch
+//   nf man        → Manual notch
+//   nf off        → Notch off
+//
+// Auto-completes after the first unique character:
+//   nf a  → auto-fills "uto", executes auto notch
+//   nf m  → auto-fills "an",  executes manual notch
+//   nf o  → auto-fills "ff",  executes notch off
+//
+// Enter confirms, ESC cancels.
+//
+
+static bool nf_mode     = false;  // NF command mode active?
+static bool nf_prefix_n = false;  // Saw 'n', waiting for 'f'
+static char nf_buf[8]   = {0};    // Input buffer
+static int  nf_len      = 0;      // Current buffer length
+
+//
+// Reset notch filter command mode
+//
+
+static void nf_cmd_reset(void) {
+	nf_mode     = false;
+	nf_prefix_n = false;
+	nf_len      = 0;
+	memset(nf_buf, 0, sizeof(nf_buf));
+}
+
+//
+// Handle keypress in notch filter command mode
+//
+
+static void nf_cmd_handle(char key) {
+	// ESC cancels
+	if (key == '\x1b') {
+		printf("\n");
+		nf_cmd_reset();
+		return;
+	}
+
+	// Enter confirms
+	if (key == '\n' || key == '\r') {
+		printf("\n");
+		if (nf_len == 0) {
+			nf_cmd_reset();
+			return;
+		}
+		if (!g_control_stream.common.connected) {
+			log_print("not connected");
+			nf_cmd_reset();
+			return;
+		}
+		const char *first;
+		int matches = civ_control_match_notch_prefix(nf_buf, &first);
+		if (matches == 0) {
+			log_print("unknown notch setting: %s (use auto, man, off)", nf_buf);
+		} else if (matches > 1) {
+			log_print("ambiguous: %s (use auto, man, off)", nf_buf);
+		} else {
+			if (civ_control_set_notch_by_name(nf_buf) != 0)
+				log_error("can't set notch filter");
+		}
+		nf_cmd_reset();
+		return;
+	}
+
+	// Backspace
+	if ((key == 0x7F || key == 0x08) && nf_len > 0) {
+		nf_len--;
+		nf_buf[nf_len] = '\0';
+		printf("\b \b");
+		fflush(stdout);
+		return;
+	}
+
+	// Accept letters
+	if ((key >= 'a' && key <= 'z') || (key >= 'A' && key <= 'Z')) {
+		if (nf_len >= (int)sizeof(nf_buf) - 1) return;
+
+		char lower = (key >= 'A' && key <= 'Z') ? key + 32 : key;
+		nf_buf[nf_len++] = lower;
+		nf_buf[nf_len]   = '\0';
+		putchar(lower);
+		fflush(stdout);
+
+		// Check for unique match → auto-complete and execute
+		const char *match_name;
+		int matches = civ_control_match_notch_prefix(nf_buf, &match_name);
+		if (matches == 1 && match_name) {
+			size_t name_len = strlen(match_name);
+			if ((size_t)nf_len < name_len) {
+				printf("%s", match_name + nf_len);
+				fflush(stdout);
+			}
+			printf("\n");
+			if (!g_control_stream.common.connected) {
+				log_print("not connected");
+			} else {
+				if (civ_control_set_notch_by_name(nf_buf) != 0)
+					log_error("can't set notch filter");
+			}
+			nf_cmd_reset();
+			return;
+		} else if (matches == 0) {
+			// No match — reject character
+			nf_len--;
+			nf_buf[nf_len] = '\0';
+			printf("\b \b");
+			fflush(stdout);
+		}
+		// Multiple matches: keep accumulating
+		return;
+	}
+
+	// All other keys ignored
+}
+
+//
 // Weather mode — HF propagation display with selectable sections
 //
 // Triggered by typing 'W'.
@@ -1562,6 +1685,11 @@ void handle_hotkey(char key) {
 		return;
 	}
 
+	if (nf_mode) {
+		nf_cmd_handle(key);
+		return;
+	}
+
 	if (cw_mode) {
 		cw_cmd_handle(key);
 		return;
@@ -1590,11 +1718,6 @@ void handle_hotkey(char key) {
 		// (fall through to normal handling below)
 	}
 
-	if (bk_mode) {
-		bk_cmd_handle(key);
-		return;
-	}
-
 	// 'b' prefix: waiting for 'k' to enter break-in command mode
 	if (bk_prefix_b) {
 		bk_prefix_b = false;
@@ -1605,6 +1728,19 @@ void handle_hotkey(char key) {
 			return;
 		}
 		// Not 'k' — cancel silently and re-process the key
+		// (fall through to normal handling below)
+	}
+
+	// 'n' prefix: waiting for 'f' to enter notch filter command mode
+	if (nf_prefix_n) {
+		nf_prefix_n = false;
+		if (key == 'f' || key == 'F') {
+			nf_mode = true;
+			printf("f ");
+			fflush(stdout);
+			return;
+		}
+		// Not 'f' — cancel silently and re-process the key
 		// (fall through to normal handling below)
 	}
 
@@ -1771,6 +1907,13 @@ void handle_hotkey(char key) {
 	case 'c':
 		cw_prefix_c = true;
 		printf("c");
+		fflush(stdout);
+		break;
+
+	// Notch filter command mode (two-key: n then f)
+	case 'n':
+		nf_prefix_n = true;
+		printf("n");
 		fflush(stdout);
 		break;
 

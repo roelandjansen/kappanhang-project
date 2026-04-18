@@ -49,6 +49,7 @@ void status_log_report_preamp(int preamp);                      // Report preamp
 void status_log_report_agc(const char* agc);                    // Report AGC setting
 void status_log_report_nr_enabled(bool enabled);                // Report noise reduction status
 void status_log_report_nb_enabled(bool enabled);                // Report noise blanker status
+void status_log_report_notch(int mode);                         // Report notch filter mode (0=off,1=man,2=auto)
 void status_log_report_ovf(bool ovf);                           // Report overflow status
 void status_log_report_rf_gain(int percent);                    // Report RF gain (%)
 void status_log_report_sql(int percent);                        // Report squelch (%)

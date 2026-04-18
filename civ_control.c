@@ -338,6 +338,7 @@ static civ_cmd_t cmd_set_sub_mode, cmd_set_sub_filter, cmd_exchange_main_sub;
 static civ_cmd_t cmd_dualwatch;
 static civ_cmd_t cmd_set_mode, cmd_set_data_mode, cmd_set_preamp, cmd_set_agc;
 static civ_cmd_t cmd_set_nb_enabled, cmd_set_nr_enabled, cmd_set_ts, cmd_set_vfo, cmd_set_split, cmd_query_split;
+static civ_cmd_t cmd_set_notch;
 static civ_cmd_t cmd_set_power;
 static civ_cmd_t cmd_cw_speed, cmd_cw_message, cmd_cw_stop;
 static civ_cmd_t cmd_set_breakin;
@@ -1035,10 +1036,13 @@ int civ_control_start_tune_cycle(void) {
 
 
 int civ_control_set_pwr(int percent) {
+	if (percent < 0)   percent = 0;
+	if (percent > 100) percent = 100;
 	uint16_t v = (uint16_t)(0x0255 * (percent / 100.0));
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x14, 0x0A,
 	                    (uint8_t)(v >> 8), (uint8_t)(v & 0xFF), 0xFD};
 	init_cmd(&cmd_set_pwr, "setPwr", packet, sizeof(packet));
+	log_print("TX power: %d%%", percent);
 	return send_cmd(&cmd_set_pwr);
 }
 
@@ -1059,10 +1063,13 @@ int civ_control_dec_pwr(void) {
 //
 
 int civ_control_set_rf_gain(int percent) {
+	if (percent < 0)   percent = 0;
+	if (percent > 100) percent = 100;
 	uint16_t v = (uint16_t)(0x0255 * (percent / 100.0));
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x14, 0x02,
 	                    (uint8_t)(v >> 8), (uint8_t)(v & 0xFF), 0xFD};
 	init_cmd(&cmd_set_rf_gain, "setRFGain", packet, sizeof(packet));
+	log_print("RF gain: %d%%", percent);
 	return send_cmd(&cmd_set_rf_gain);
 }
 
@@ -1083,10 +1090,13 @@ int civ_control_dec_rf_gain(void) {
 //
 
 static int civ_control_set_sql(int percent) {
+	if (percent < 0)   percent = 0;
+	if (percent > 100) percent = 100;
 	uint16_t v = (uint16_t)(0x0255 * (percent / 100.0));
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x14, 0x03,
 	                    (uint8_t)(v >> 8), (uint8_t)(v & 0xFF), 0xFD};
 	init_cmd(&cmd_set_sql, "setSQL", packet, sizeof(packet));
+	log_print("squelch: %d%%", percent);
 	return send_cmd(&cmd_set_sql);
 }
 
@@ -1107,21 +1117,11 @@ int civ_control_dec_sql(void) {
 //
 
 int civ_control_toggle_nr(void) {
-	civ_control_t* civ = &g_civ_control;
-	uint8_t b = civ->nr_enabled ? 0 : 1;
-	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x40, b, 0xFD};
-	init_cmd(&cmd_set_nr_enabled, "setNREnabled", packet, sizeof(packet));
-	log_print("noise reduction: %s", b ? "enabled" : "disabled");
-	return send_cmd(&cmd_set_nr_enabled);
+	return civ_control_set_nr(!g_civ_control.nr_enabled);
 }
 
 int civ_control_toggle_nb(void) {
-	civ_control_t* civ = &g_civ_control;
-	uint8_t b = civ->nb_enabled ? 0 : 1;
-	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x22, b, 0xFD};
-	init_cmd(&cmd_set_nb_enabled, "setNBEnabled", packet, sizeof(packet));
-	log_print("noise blanker: %s", b ? "enabled" : "disabled");
-	return send_cmd(&cmd_set_nb_enabled);
+	return civ_control_set_nb(!g_civ_control.nb_enabled);
 }
 
 int civ_control_set_nr(bool enable) {
@@ -1138,6 +1138,62 @@ int civ_control_set_nb(bool enable) {
 	init_cmd(&cmd_set_nb_enabled, "setNBEnabled", packet, sizeof(packet));
 	log_print("noise blanker: %s", b ? "enabled" : "disabled");
 	return send_cmd(&cmd_set_nb_enabled);
+}
+
+//
+// Notch filter
+//
+
+typedef struct {
+	const char *name;   // Display name
+	int         value;  // CI-V value (0=off, 1=man, 2=auto)
+} notch_option_t;
+
+static const notch_option_t notch_options[] = {
+	{"auto", 2},
+	{"man",  1},
+	{"off",  0},
+};
+#define NOTCH_OPTIONS_COUNT (sizeof(notch_options) / sizeof(notch_options[0]))
+
+static const char *notch_mode_name(int mode) {
+	switch (mode) {
+	case 2:  return "auto";
+	case 1:  return "man";
+	default: return "off";
+	}
+}
+
+int civ_control_match_notch_prefix(const char *prefix, const char **full_name_out) {
+	int count = 0;
+	if (full_name_out) *full_name_out = NULL;
+	size_t plen = strlen(prefix);
+	for (int i = 0; i < (int)NOTCH_OPTIONS_COUNT; i++) {
+		if (strncasecmp(notch_options[i].name, prefix, plen) == 0) {
+			if (count == 0 && full_name_out)
+				*full_name_out = notch_options[i].name;
+			count++;
+		}
+	}
+	return count;
+}
+
+int civ_control_set_notch(int mode) {
+	if (mode < 0 || mode > 2) return -1;
+	uint8_t b = (uint8_t)mode;
+	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x41, b, 0xFD};
+	init_cmd(&cmd_set_notch, "setNotch", packet, sizeof(packet));
+	log_print("notch filter: %s", notch_mode_name(mode));
+	return send_cmd(&cmd_set_notch);
+}
+
+int civ_control_set_notch_by_name(const char *prefix) {
+	size_t plen = strlen(prefix);
+	for (int i = 0; i < (int)NOTCH_OPTIONS_COUNT; i++) {
+		if (strncasecmp(notch_options[i].name, prefix, plen) == 0)
+			return civ_control_set_notch(notch_options[i].value);
+	}
+	return -1;
 }
 
 //
@@ -1967,6 +2023,10 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 					case 0x12: civ->agc        = payload[1];        break;
 					case 0x22: civ->nb_enabled = (payload[1] != 0); status_log_report_nb_enabled(civ->nb_enabled); break;
 					case 0x40: civ->nr_enabled = (payload[1] != 0); status_log_report_nr_enabled(civ->nr_enabled); break;
+					case 0x41:
+						civ->notch_mode = (int)payload[1];
+						status_log_report_notch(civ->notch_mode);
+						break;
 				}
 			}
 			break;

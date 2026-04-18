@@ -35,10 +35,6 @@
 
 #define COLOR_RESET   "\033[0m"   // Reset to default
 #define COLOR_RED     "\033[31m"  // Errors and fatal
-#define COLOR_GREEN   "\033[32m"  // (unused)
-#define COLOR_YELLOW  "\033[33m"  // (unused)
-#define COLOR_BLUE    "\033[34m"  // (unused)
-#define COLOR_MAGENTA "\033[35m"  // (unused)
 #define COLOR_CYAN    "\033[36m"  // Info messages
 #define COLOR_GRAY    "\033[90m"  // Debug messages
 

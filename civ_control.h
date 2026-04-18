@@ -187,6 +187,7 @@ typedef struct civ_control {
 	int              sql_percent;           // Squelch (%)
 	bool             nr_enabled;            // Noise reduction enabled?
 	bool             nb_enabled;            // Noise blanker enabled?
+	int              notch_mode;            // Notch filter mode (0=off, 1=man, 2=auto)
 	int              preamp;                // Preamp setting
 	int              agc;                   // AGC setting
 
@@ -315,6 +316,14 @@ int civ_control_toggle_nr(void);                       // Toggle noise reduction
 int civ_control_toggle_nb(void);                       // Toggle noise blanker
 int civ_control_set_nr(bool enable);                   // Set noise reduction on/off
 int civ_control_set_nb(bool enable);                   // Set noise blanker on/off
+
+//
+// Notch filter
+//
+
+int  civ_control_set_notch(int mode);                  // Set notch mode (0=off, 1=man, 2=auto)
+int  civ_control_match_notch_prefix(const char *prefix, const char **full_name_out);  // Count notch prefix matches
+int  civ_control_set_notch_by_name(const char *prefix);  // Set notch mode by name prefix
 
 //
 // Frequency control
