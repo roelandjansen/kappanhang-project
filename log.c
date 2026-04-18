@@ -35,6 +35,7 @@
 
 #define COLOR_RESET   "\033[0m"   // Reset to default
 #define COLOR_RED     "\033[31m"  // Errors and fatal
+#define COLOR_YELLOW  "\033[33m"  // Feedback (operational events)
 #define COLOR_CYAN    "\033[36m"  // Info messages
 #define COLOR_GRAY    "\033[90m"  // Debug messages
 
@@ -208,6 +209,13 @@ void log_print_impl(const char* file, int line, const char* fmt, ...) {
 	va_list args;
 	va_start(args, fmt);
 	log_impl(LOG_LEVEL_INFO, file, line, COLOR_CYAN, "INFO", fmt, args);
+	va_end(args);
+}
+
+void log_feedback_impl(const char* file, int line, const char* fmt, ...) {
+	va_list args;
+	va_start(args, fmt);
+	log_impl(LOG_LEVEL_FEEDBACK, file, line, COLOR_YELLOW, "INFO", fmt, args);
 	va_end(args);
 }
 

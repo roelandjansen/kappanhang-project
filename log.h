@@ -10,6 +10,7 @@
 typedef enum {
 	LOG_LEVEL_DEBUG,
 	LOG_LEVEL_INFO,
+	LOG_LEVEL_FEEDBACK,   // Operational events only (freq/mode/connect); survives --quiet
 	LOG_LEVEL_ERROR,
 	LOG_LEVEL_FATAL
 } log_level_t;
@@ -27,6 +28,7 @@ log_level_t log_get_level(void);                        // Get current log level
 //
 
 void log_print_impl(const char* file, int line, const char* fmt, ...);
+void log_feedback_impl(const char* file, int line, const char* fmt, ...);
 void log_debug_impl(const char* file, int line, const char* fmt, ...);
 void log_error_impl(const char* file, int line, const char* fmt, ...);
 void log_fatal_impl(const char* file, int line, const char* fmt, ...);
@@ -35,10 +37,11 @@ void log_fatal_impl(const char* file, int line, const char* fmt, ...);
 // Logging macros (automatically capture __FILE__ and __LINE__)
 //
 
-#define log_print(...) log_print_impl(__FILE__, __LINE__, __VA_ARGS__)
-#define log_debug(...) log_debug_impl(__FILE__, __LINE__, __VA_ARGS__)
-#define log_error(...) log_error_impl(__FILE__, __LINE__, __VA_ARGS__)
-#define log_fatal(...) log_fatal_impl(__FILE__, __LINE__, __VA_ARGS__)
+#define log_print(...)    log_print_impl(__FILE__, __LINE__, __VA_ARGS__)
+#define log_feedback(...) log_feedback_impl(__FILE__, __LINE__, __VA_ARGS__)
+#define log_debug(...)    log_debug_impl(__FILE__, __LINE__, __VA_ARGS__)
+#define log_error(...)    log_error_impl(__FILE__, __LINE__, __VA_ARGS__)
+#define log_fatal(...)    log_fatal_impl(__FILE__, __LINE__, __VA_ARGS__)
 
 //
 // Utilities

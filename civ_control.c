@@ -497,7 +497,7 @@ static void do_print_freqmode(const civ_control_t* civ) {
 	if (civ->has_sub_rx && civ->sub_freq > 0) {
 		char sub_freq_str[16];
 		format_freq(civ->sub_freq, sub_freq_str, sizeof(sub_freq_str));
-		log_print("MAIN: %s Hz  SUB: %s Hz  step: %s  vfo: %s  mode: %-6s  filter: %s",
+		log_feedback("MAIN: %s Hz  SUB: %s Hz  step: %s  vfo: %s  mode: %-6s  filter: %s",
 			freq_str,
 			sub_freq_str,
 			ts_str,
@@ -505,7 +505,7 @@ static void do_print_freqmode(const civ_control_t* civ) {
 			civ_operating_modes[civ->operating_mode_idx].name,
 			filter_str);
 	} else {
-		log_print("freq: %s Hz  step: %s  vfo: %s  mode: %-6s  filter: %s",
+		log_feedback("freq: %s Hz  step: %s  vfo: %s  mode: %-6s  filter: %s",
 			freq_str,
 			ts_str,
 			vfo_str,
@@ -2071,6 +2071,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 						civ->ptt = (payload[1] != 0);
 						if (!civ->ptt) civ->ptt_timeout_at = 0;
 						log_debug("civ: PTT=%d ptt_timeout_at=%ld", civ->ptt, civ->ptt_timeout_at);
+						log_feedback("PTT: %s", civ->ptt ? "TX" : "RX");
 						break;
 					case 0x01: {
 						bool was_tuning  = civ->tune;

@@ -34,6 +34,7 @@
 
 bool     args_verbose_log = false;              // Enable debug logging (-v)
 bool     args_quiet_log = false;                // Disable all logging (-q)
+bool     args_feedback = false;                 // Show operational feedback with --quiet (-f)
 char*    args_connect_address = NULL;           // Radio hostname/IP (-a, required)
 char*    args_username = NULL;                  // RS-BA1 username (-u, default: "beer")
 char*    args_password = NULL;                  // RS-BA1 password (-p, default: "beerbeer")
@@ -74,6 +75,8 @@ void print_usage(const char* program_name) {
 	printf("  -h, --help                  Display this help message\n");
 	printf("  -v, --verbose               Enable verbose (debug) logging\n");
 	printf("  -q, --quiet                 Disable logging\n");
+	printf("  -f, --feedback              Show operational feedback even with --quiet\n");
+	printf("                              Prints freq/mode changes, connect, and PTT events\n");
 	printf("  -a, --address ADDR          Connect to address (ip/hostname)\n");
 	printf("  -u, --username USER         Username (default: beer)\n");
 	printf("  -p, --password PASS         Password (default: beerbeer)\n");
@@ -137,6 +140,7 @@ int parse_args(int argc, char** argv) {
 		{"help",                 no_argument,       0, 'h'},
 		{"verbose",              no_argument,       0, 'v'},
 		{"quiet",                no_argument,       0, 'q'},
+		{"feedback",             no_argument,       0, 'f'},
 		{"address",              required_argument, 0, 'a'},
 		{"username",             required_argument, 0, 'u'},
 		{"password",             required_argument, 0, 'p'},
@@ -181,7 +185,7 @@ int parse_args(int argc, char** argv) {
 	int option_index = 0;
 	int c;
 
-	while ((c = getopt_long(argc, argv, "hvqa:u:p:c:P:t:sr:e:o:i:dm:",
+	while ((c = getopt_long(argc, argv, "hvqfa:u:p:c:P:t:sr:e:o:i:dm:",
 	                        long_options, &option_index)) != -1) {
 		switch (c) {
 		case 'h':  // Help
@@ -190,6 +194,7 @@ int parse_args(int argc, char** argv) {
 
 		case 'v': args_verbose_log = true; break;  // Verbose logging
 		case 'q': args_quiet_log = true;   break;  // Quiet mode
+		case 'f': args_feedback = true;    break;  // Feedback mode
 
 		case 'a':  // Address (hostname/IP)
 			free(args_connect_address);
@@ -465,6 +470,11 @@ int parse_args(int argc, char** argv) {
 		return 1;
 	}
 
+	if (args_verbose_log && args_feedback) {
+		fprintf(stderr, "Error: cannot use both --verbose and --feedback\n");
+		return 1;
+	}
+
 	if (args_power_on && args_power_off) {
 		fprintf(stderr, "Error: cannot use both --power-on and --power-off\n");
 		return 1;
@@ -495,8 +505,10 @@ int parse_args(int argc, char** argv) {
 
 	if (args_verbose_log)
 		log_set_level(LOG_LEVEL_DEBUG);
+	else if (args_quiet_log && args_feedback)
+		log_set_level(LOG_LEVEL_FEEDBACK);  // -q -f: only feedback events get through
 	else if (args_quiet_log)
-		log_set_level(LOG_LEVEL_FATAL);
+		log_set_level(LOG_LEVEL_FATAL);     // -q alone: truly silent
 	else
 		log_set_level(LOG_LEVEL_INFO);
 

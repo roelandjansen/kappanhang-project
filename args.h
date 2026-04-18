@@ -10,6 +10,7 @@
 
 extern bool     args_verbose_log;                   // Enable verbose (debug) logging
 extern bool     args_quiet_log;                     // Suppress all but fatal errors
+extern bool     args_feedback;                      // Show operational feedback even with --quiet
 
 //
 // Connection

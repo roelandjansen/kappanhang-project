@@ -407,7 +407,7 @@ int main(int argc, char* argv[]) {
 	bool ever_connected = false;
 
 	while (!got_signal && !g_quit_requested) {
-		log_print("connecting to %s (attempt %d/%d)...",
+		log_feedback("connecting to %s (attempt %d/%d)...",
 		          args_connect_address ? args_connect_address : "unknown",
 		          retry_count + 1, RETRY_COUNT);
 

@@ -305,7 +305,7 @@ static int control_stream_init_audio(control_stream_t* s, const char* dev_name) 
 	// rigctld is optional — log warning if it fails (e.g., port in use)
 	if (rigctld_init_if_needed() != 0)
 		log_error("rigctld unavailable (port %d in use?)", args_rigctld_port);
-	log_print("connected — press ? for help");
+	log_feedback("connected — press ? for help");
 	return 0;
 }
 
@@ -371,7 +371,7 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
 				} else if (data[96] == 0 && s->serial_and_audio_stream_opened) {
 					// Session revoked by admin — we've been kicked.
 					// The 0x90 packet carries the new client's info.
-					log_print("session revoked by server (kicked)");
+					log_feedback("session revoked by server (kicked)");
 					log_controlling_client(data, 144, "new controlling client");
 					return ERR_NETWORK;
 
