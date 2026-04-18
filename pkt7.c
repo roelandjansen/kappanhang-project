@@ -213,8 +213,8 @@ int pkt7_handle(pkt7_t* pkt, stream_common_t* sc, const uint8_t* data, size_t le
 		if (pkt->thread_running && pkt->check_ping_timeout)
 			pkt->timeout_at = time(NULL) + (PKT7_TIMEOUT_DURATION_MS / 1000);
 
-		// Calculate RTT latency (only if we're sending pings)
-		if (pkt->thread_running) {
+		// Calculate RTT latency (only if we have sent at least one ping)
+		if (pkt->thread_running && pkt->last_send_at.tv_sec != 0) {
 			struct timespec now;
 			clock_gettime(CLOCK_MONOTONIC, &now);
 			uint32_t rtt_ms = timespec_diff_ms(&pkt->last_send_at, &now);
