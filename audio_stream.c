@@ -742,7 +742,7 @@ void audio_stream_toggle_playback(void) {
 		s->playback_stream = NULL;
 		s->playback_enabled = false;
 		pthread_mutex_unlock(&s->pa_mutex);
-		log_print("audio monitor off");
+		log_feedback("audio: off");
 		status_log_report_audio_mon(false);
 	} else {
 		// Turn on — open without holding pa_mutex to avoid deadlock in audio_pa_open
@@ -753,7 +753,7 @@ void audio_stream_toggle_playback(void) {
 		s->playback_enabled = (ps != NULL);
 		pthread_mutex_unlock(&s->pa_mutex);
 		if (ps) {
-			log_print("audio monitor on");
+			log_feedback("audio: on");
 			status_log_report_audio_mon(true);
 		}
 	}
@@ -776,7 +776,7 @@ void audio_stream_toggle_recording(void) {
 			playback_was_on_before_tx = s->playback_enabled;
 			if (s->playback_enabled) {
 				audio_stream_toggle_playback();
-				log_print("TX: local speaker muted (use --moni to keep active)");
+				log_feedback("audio: speaker muted for TX (--moni to keep active)");
 			}
 		}
 
@@ -784,7 +784,7 @@ void audio_stream_toggle_recording(void) {
 #ifdef USE_RTAUDIO
 		if (args_rtaudio) {
 			if (audio_rtaudio_start_capture(&g_rtaudio) != 0) {
-				log_print("TX: failed to start mic capture (RtAudio)");
+				log_feedback("TX: failed to start mic capture (RtAudio)");
 				return;
 			}
 		} else
@@ -810,7 +810,7 @@ void audio_stream_toggle_recording(void) {
 				NULL, "Radio TX", &ss, NULL, &ba, &error);
 			if (!s->capture_stream) {
 				log_error("PulseAudio capture init failed: %s", pa_strerror(error));
-				log_print("TX: failed to start mic capture (PulseAudio)");
+				log_feedback("TX: failed to start mic capture (PulseAudio)");
 				return;
 			}
 			pa_tx_ring_reset();
@@ -830,9 +830,9 @@ void audio_stream_toggle_recording(void) {
 
 		s->tx_active = true;
 		if (civ_control_set_ptt(true) == 0) {
-			log_print("TX: PTT ON");
+			log_feedback("TX: PTT ON");
 		} else {
-			log_print("TX: PTT command failed");
+			log_feedback("TX: PTT command failed");
 			s->tx_active = false;
 #ifdef USE_RTAUDIO
 			if (args_rtaudio) {
@@ -878,13 +878,13 @@ void audio_stream_toggle_recording(void) {
 			}
 			log_print("PulseAudio capture stopped");
 		}
-		log_print("TX: PTT OFF");
+		log_feedback("TX: PTT OFF");
 
 		// Restore local speaker if it was muted by TX
 		if (!args_moni && playback_was_on_before_tx) {
 			if (!s->playback_enabled) {
 				audio_stream_toggle_playback();
-				log_print("TX: local speaker restored");
+				log_feedback("audio: speaker restored");
 			}
 			playback_was_on_before_tx = false;
 		}

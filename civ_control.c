@@ -87,6 +87,7 @@ static struct timespec g_pending_at = {0};       // Time of last change
 
 static uint32_t g_last_printed_freq = 0;         // Last logged frequency
 static bool     g_audio_status_printed = false;  // Audio monitor status shown?
+static bool     g_settled_announced = false;      // "ready" feedback emitted once?
 
 //
 // Reply queue for command/response matching
@@ -478,6 +479,11 @@ static void do_print_freqmode(const civ_control_t* civ) {
 	g_last_printed_vfo_b      = civ->sub_active;
 	g_last_printed_sub_freq   = civ->sub_freq;
 
+	if (!g_settled_announced) {
+		g_settled_announced = true;
+		log_feedback("ready");
+	}
+
 	char freq_str[16];
 	format_freq(civ->freq, freq_str, sizeof(freq_str));
 
@@ -528,6 +534,15 @@ void civ_control_print_freqmode(void) {
 
 static bool waiting_for_full_state(const civ_control_t* civ) {
 	return civ->waiting_freq || civ->waiting_mode || civ->waiting_data;
+}
+
+//
+// Returns true when the radio has sent its initial state and commands are safe
+//
+
+bool civ_control_is_settled(void) {
+	const civ_control_t* civ = &g_civ_control;
+	return civ->freq > 0 && !waiting_for_full_state(civ) && !civ->standby_wait;
 }
 
 static void log_freqmode(const civ_control_t* civ) {
@@ -632,6 +647,8 @@ static void civ_control_query_state(void) {
 	g_civ_control.waiting_freq = true;
 	g_civ_control.waiting_mode = true;
 	g_civ_control.waiting_data = true;
+	g_settled_announced = false;
+	log_feedback("settling — commands disabled until radio state received");
 	uint8_t addr = civ_addr();
 
 	// Initial delay to avoid rate limiting from address discovery
@@ -998,7 +1015,7 @@ int civ_control_toggle_tune(void) {
 		init_cmd(&cmd_set_tune, "setTune", packet, sizeof(packet));
 		civ->tune = true;
 		civ->tune_timeout_at = time(NULL) + TUNE_TIMEOUT_SEC;
-		log_print("antenna tuner: enabled");
+		log_feedback("tune: on");
 	} else {
 		// Stop tuning
 		uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x1C, 0x01, 0x00, 0xFD};
@@ -1006,7 +1023,7 @@ int civ_control_toggle_tune(void) {
 		civ->tune            = false;
 		civ->tune_cycling    = false;
 		civ->tune_timeout_at = 0;
-		log_print("antenna tuner: disabled");
+		log_feedback("tune: off");
 	}
 	return send_cmd(&cmd_set_tune);
 }
@@ -1029,7 +1046,7 @@ int civ_control_start_tune_cycle(void) {
 		civ->tune_cycle_after.tv_nsec -= 1000000000L;
 	}
 	civ->tune_cycle_pending = true;
-	log_print("antenna tuner: enabled, tune cycle scheduled");
+	log_feedback("tune: cycle starting");
 	return 0;
 }
 
@@ -1128,7 +1145,7 @@ int civ_control_set_nr(bool enable) {
 	uint8_t b = enable ? 1 : 0;
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x40, b, 0xFD};
 	init_cmd(&cmd_set_nr_enabled, "setNREnabled", packet, sizeof(packet));
-	log_print("noise reduction: %s", b ? "enabled" : "disabled");
+	log_feedback("NR: %s", b ? "on" : "off");
 	return send_cmd(&cmd_set_nr_enabled);
 }
 
@@ -1136,7 +1153,7 @@ int civ_control_set_nb(bool enable) {
 	uint8_t b = enable ? 1 : 0;
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x22, b, 0xFD};
 	init_cmd(&cmd_set_nb_enabled, "setNBEnabled", packet, sizeof(packet));
-	log_print("noise blanker: %s", b ? "enabled" : "disabled");
+	log_feedback("NB: %s", b ? "on" : "off");
 	return send_cmd(&cmd_set_nb_enabled);
 }
 
@@ -1183,7 +1200,7 @@ int civ_control_set_notch(int mode) {
 	uint8_t b = (uint8_t)mode;
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x41, b, 0xFD};
 	init_cmd(&cmd_set_notch, "setNotch", packet, sizeof(packet));
-	log_print("notch filter: %s", notch_mode_name(mode));
+	log_feedback("NF: %s", notch_mode_name(mode));
 	return send_cmd(&cmd_set_notch);
 }
 
@@ -1704,6 +1721,7 @@ int civ_control_toggle_preamp(void) {
 	uint8_t b = (civ->preamp + 1) % 3;
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x02, b, 0xFD};
 	init_cmd(&cmd_set_preamp, "setPreamp", packet, sizeof(packet));
+	log_feedback("preamp: %d", b);
 	return send_cmd(&cmd_set_preamp);
 }
 
@@ -1711,8 +1729,10 @@ int civ_control_toggle_agc(void) {
 	civ_control_t* civ = &g_civ_control;
 	uint8_t b = civ->agc + 1;
 	if (b > 3) b = 1;
+	static const char* AGC_NAMES[] = { "?", "slow", "mid", "fast" };
 	uint8_t packet[] = {0xFE, 0xFE, civ_addr(), 0xE0, 0x16, 0x12, b, 0xFD};
 	init_cmd(&cmd_set_agc, "setAGC", packet, sizeof(packet));
+	log_feedback("AGC: %s", AGC_NAMES[b < 4 ? b : 0]);
 	return send_cmd(&cmd_set_agc);
 }
 
@@ -1736,7 +1756,7 @@ int civ_control_set_vfo(uint8_t vfo) {
 	init_cmd(&cmd_set_vfo, "setVFO", packet, sizeof(packet));
 	int result = send_cmd(&cmd_set_vfo);
 	if (result == 0)
-		log_print("vfo:                    %4s", (vfo == 0) ? "MAIN" : "SUB");
+		log_feedback("VFO: %s", (vfo == 0) ? "MAIN" : "SUB");
 	return result;
 }
 
@@ -1761,7 +1781,7 @@ int civ_control_toggle_split(void) {
 	civ_control_t* civ = &g_civ_control;
 	int mode = (civ->split_mode == SPLIT_MODE_OFF) ? SPLIT_MODE_ON : SPLIT_MODE_OFF;
 	civ->split_mode = mode;
-	log_print("split: %s", (mode == SPLIT_MODE_ON) ? "ON" : "OFF");
+	log_feedback("split: %s", (mode == SPLIT_MODE_ON) ? "on" : "off");
 	return civ_control_set_split(mode);
 }
 
@@ -2087,18 +2107,18 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 						if (was_cycling && !civ->tune_cycling) {
 							// tune cycle finished — tuner stays enabled
 							civ->tune_timeout_at = 0;
-							log_print("antenna tuner: tune cycle complete, tuner %s",
-							          civ->tune ? "enabled" : "disabled");
+							log_feedback("tune: cycle complete, tuner %s",
+							          civ->tune ? "on" : "off");
 						} else if (civ->tune_cycling && !was_cycling) {
-							log_print("antenna tuner: tune cycle running");
+							log_feedback("tune: cycle running");
 						} else if (civ->tune && !was_tuning) {
-							log_print("antenna tuner: enabled");
+							log_feedback("tune: on");
 						} else if (!civ->tune && was_tuning) {
-							log_print("antenna tuner: disabled");
+							log_feedback("tune: off");
 						} else if (civ->tune_log_next_reply) {
-							log_print("antenna tuner: %s",
-							          civ->tune_cycling ? "tune cycle running" :
-							          civ->tune         ? "enabled" : "disabled");
+							log_feedback("tune: %s",
+							          civ->tune_cycling ? "cycle running" :
+							          civ->tune         ? "on" : "off");
 						}
 						civ->tune_log_next_reply = false;
 						break;

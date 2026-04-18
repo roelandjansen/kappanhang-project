@@ -213,9 +213,35 @@ void log_print_impl(const char* file, int line, const char* fmt, ...) {
 }
 
 void log_feedback_impl(const char* file, int line, const char* fmt, ...) {
+	(void)file;
+	(void)line;
+
+	if (LOG_LEVEL_FEEDBACK < current_log_level)
+		return;
+
 	va_list args;
 	va_start(args, fmt);
-	log_impl(LOG_LEVEL_FEEDBACK, file, line, COLOR_YELLOW, "INFO", fmt, args);
+
+	pthread_mutex_lock(&log_mutex);
+
+	bool is_realtime = status_log_is_realtime();
+	if (is_realtime) {
+		status_log_lock();
+		status_log_clear_internal();
+	}
+
+	fprintf(stderr, "%s", COLOR_YELLOW);
+	vfprintf(stderr, fmt, args);
+	fprintf(stderr, "%s\n", COLOR_RESET);
+	fflush(stderr);
+
+	if (is_realtime) {
+		status_log_unlock();
+		status_log_print();
+	}
+
+	pthread_mutex_unlock(&log_mutex);
+
 	va_end(args);
 }
 

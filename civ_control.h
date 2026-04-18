@@ -256,6 +256,7 @@ extern civ_control_t g_civ_control;
 int  civ_control_init(serial_stream_t* stream);        // Initialize CI-V control
 void civ_control_deinit(void);                         // Deinitialize CI-V control
 bool civ_control_decode(const uint8_t* data, size_t len);  // Decode CI-V packet
+bool civ_control_is_settled(void);                         // True when initial state is fully received
 void civ_control_print_freqmode(void);                 // Print current frequency/mode
 
 //

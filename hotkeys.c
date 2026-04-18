@@ -1815,6 +1815,23 @@ void handle_hotkey(char key) {
 	}
 
 	//
+	// Not settled yet: initial state not received from radio
+	// Pass through only quit, help, and status — drop everything else
+	//
+
+	if (!civ_control_is_settled()) {
+		switch (key) {
+		case 'q':
+		case 'Q':  g_quit_requested = 1;  return;
+		case '?':  print_hotkey_help();   return;
+		case 'i':  status_log_print();    return;
+		default:
+			log_print("not ready yet — waiting for radio state");
+			return;
+		}
+	}
+
+	//
 	// Mode 3: Immediate commands
 	//
 

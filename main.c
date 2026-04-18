@@ -352,7 +352,7 @@ done:
 }
 
 static void do_cleanup(void) {
-	log_print("shutting down...");
+	log_feedback("exit");
 	
 	log_debug("cleanup: keyboard");
 	keyboard_deinit();
