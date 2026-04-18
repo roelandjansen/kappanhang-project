@@ -290,7 +290,15 @@ static int control_stream_init_audio(control_stream_t* s, const char* dev_name) 
 		char* cmd = args_run_cmd_on_serial_port_created;
 		char default_cmd[256] = {0};
 		if (!cmd) {
-			if (system("which socat > /dev/null 2>&1") != 0) {
+			//
+			// Check for socat availability using access() instead of system()
+			// This avoids spawning a shell and is more secure.
+			//
+
+			bool socat_found = (access("/usr/bin/socat", X_OK) == 0) ||
+							   (access("/bin/socat", X_OK) == 0) ||
+							   (access("/usr/local/bin/socat", X_OK) == 0);
+			if (!socat_found) {
 				log_print("note: socat not found — skipping serial bridge (install socat or use -o to set command)");
 			} else {
 				snprintf(default_cmd, sizeof(default_cmd),

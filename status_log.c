@@ -659,9 +659,9 @@ static void status_log_update(void) {
              up_hour_padded, down_hour_padded);
     
     // Always use simplified format for log output
-    strcpy(d->line1, line1_tmp);
-    strcpy(d->line2, line2_tmp);
-    strcpy(d->line3, line3_tmp);
+    snprintf(d->line1, sizeof(d->line1), "%s", line1_tmp);
+    snprintf(d->line2, sizeof(d->line2), "%s", line2_tmp);
+    snprintf(d->line3, sizeof(d->line3), "%s", line3_tmp);
 }
 
 // Initialize color strings
@@ -681,15 +681,15 @@ static void status_log_init_colors(void) {
              "%s  TUNE %s", COLOR_WHITE_ON_RED_BLINK, COLOR_RESET);
     
     // RX color
-    strcpy(g_status_log.pregen.rx_color_start, COLOR_WHITE_ON_GREEN);
+    snprintf(g_status_log.pregen.rx_color_start, sizeof(g_status_log.pregen.rx_color_start), "%s", COLOR_WHITE_ON_GREEN);
     
     // OVF color
     snprintf(g_status_log.pregen.ovf, sizeof(g_status_log.pregen.ovf),
              "%s OVF %s", COLOR_WHITE_ON_RED, COLOR_RESET);
     
     // Split color
-    strcpy(g_status_log.pregen.split_color_start, COLOR_HI_MAGENTA);
-    strcpy(g_status_log.pregen.color_end, COLOR_RESET);
+    snprintf(g_status_log.pregen.split_color_start, sizeof(g_status_log.pregen.split_color_start), "%s", COLOR_HI_MAGENTA);
+    snprintf(g_status_log.pregen.color_end, sizeof(g_status_log.pregen.color_end), "%s", COLOR_RESET);
 }
 
 // Main loop thread
@@ -730,10 +730,10 @@ void status_log_init_data(void) {
     }
     
     // Initialize data
-    strcpy(g_status_log.data->s, "S0");
+    snprintf(g_status_log.data->s, sizeof(g_status_log.data->s), "%s", "S0");
     g_status_log.data->start_time = time(NULL);
-    strcpy(g_status_log.data->rtt_str, "?");
-    strcpy(g_status_log.data->audio_state_str, g_status_log.pregen.audio_off);
+    snprintf(g_status_log.data->rtt_str, sizeof(g_status_log.data->rtt_str), "%s", "?");
+    snprintf(g_status_log.data->audio_state_str, sizeof(g_status_log.data->audio_state_str), "%s", g_status_log.pregen.audio_off);
     
     pthread_mutex_unlock(&g_status_log.mutex);
 }
@@ -755,10 +755,10 @@ void status_log_start_periodic_print(void) {
     }
     
     // Initialize data
-    strcpy(g_status_log.data->s, "S0");
+    snprintf(g_status_log.data->s, sizeof(g_status_log.data->s), "%s", "S0");
     g_status_log.data->start_time = time(NULL);
-    strcpy(g_status_log.data->rtt_str, "?");
-    strcpy(g_status_log.data->audio_state_str, g_status_log.pregen.audio_off);
+    snprintf(g_status_log.data->rtt_str, sizeof(g_status_log.data->rtt_str), "%s", "?");
+    snprintf(g_status_log.data->audio_state_str, sizeof(g_status_log.data->audio_state_str), "%s", g_status_log.pregen.audio_off);
     
     // Start thread
     g_status_log.stop_requested = false;
