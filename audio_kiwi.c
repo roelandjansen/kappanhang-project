@@ -212,6 +212,7 @@ static void *audio_kiwi_thread(void *arg) {
 
 	clock_gettime(CLOCK_MONOTONIC, &k->measure_start);
 	k->measure_sample_count = 0;
+	k->measure_frames_seen = 0;
 	k->rate_locked = false;
 	k->measured_rate_hz = KIWI_AR_OUT_HZ;
 
@@ -240,9 +241,25 @@ static void *audio_kiwi_thread(void *arg) {
 		if (opcode != 0x2 || n < SND_HDR_LEN) continue;
 		if (buf[0] != 'S' || buf[1] != 'N' || buf[2] != 'D') continue;
 
-		const int16_t *pcm = (const int16_t *)&buf[SND_HDR_LEN];
+		// Kiwi sends SND payload as big-endian 16-bit PCM (confirmed via
+		// kiwi-diag-test: interpreting these bytes as native/little-endian
+		// produces full-scale sample-to-sample jumps -- i.e. noise -- while
+		// big-endian interpretation gives a smooth, plausible waveform).
+		// x86 is little-endian, so every sample needs a byte swap here
+		// regardless of host, since Kiwi's byte order is fixed, not
+		// host-dependent.
 		size_t pcm_samples = (size_t)(n - SND_HDR_LEN) / sizeof(int16_t);
 		if (pcm_samples == 0) continue;
+
+		static int16_t pcm_native[KIWI_RESAMPLE_BUF_SAMPLES];
+		if (pcm_samples > KIWI_RESAMPLE_BUF_SAMPLES) pcm_samples = KIWI_RESAMPLE_BUF_SAMPLES;
+
+		for (size_t i = 0; i < pcm_samples; i++) {
+			const unsigned char *sp = &buf[SND_HDR_LEN + i * 2];
+			pcm_native[i] = (int16_t)((sp[0] << 8) | sp[1]);
+		}
+
+		const int16_t *pcm = pcm_native;
 
 		// Empirically measure the actual delivered sample rate over the
 		// first KIWI_RATE_MEASURE_FRAMES frames -- the negotiated
@@ -277,7 +294,15 @@ static void *audio_kiwi_thread(void *arg) {
 			}
 		}
 
-		if (k->rate_locked && k->measured_rate_hz != KIWI_TARGET_RATE_HZ) {
+		if (!k->rate_locked) {
+			// Still measuring the true delivery rate -- don't play these
+			// frames. Feeding them straight to the sink before we know
+			// whether to resample plays them at the wrong speed (garbled/
+			// fast), which is exactly the ~1s of noise heard at startup.
+			continue;
+		}
+
+		if (k->measured_rate_hz != KIWI_TARGET_RATE_HZ) {
 			static int16_t resample_buf[KIWI_RESAMPLE_BUF_SAMPLES];
 			size_t out_samples = linear_resample_to_48k(pcm, pcm_samples,
 			                          k->measured_rate_hz, resample_buf,
@@ -352,7 +377,7 @@ void audio_kiwi_stop(void) {
 	k->thread_running = false;
 	pthread_mutex_destroy(&k->mutex);
 
-	log_feedback("kiwi: disconnected");
+	log_feedback("kiwi: disconnected from %s", args_kiwi_host ? args_kiwi_host : "?");
 }
 
 void audio_kiwi_set_freq_mode(uint32_t freq_hz, int civ_mode_idx) {

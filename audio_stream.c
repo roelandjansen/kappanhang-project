@@ -12,6 +12,10 @@
 #include <string.h>
 #include <unistd.h>
 
+// Rig model name (e.g. "IC-7851"), populated once connected -- used to
+// label the RX source switch instead of a generic "rig".
+extern control_stream_t g_control_stream;
+
 //
 // Active RX audio source -- gates which producer is allowed to write
 // into the shared PulseAudio/RtAudio playback path.
@@ -780,11 +784,13 @@ void audio_stream_toggle_source(void) {
 			return;
 		}
 		g_audio_source = AUDIO_SRC_KIWI;
-		log_feedback("audio source: kiwi");
+		log_feedback("audio source: kiwi (%s)", args_kiwi_host ? args_kiwi_host : "?");
 	} else {
 		audio_kiwi_stop();
 		g_audio_source = AUDIO_SRC_RIG;
-		log_feedback("audio source: rig");
+		const char* rig_name = g_control_stream.device_name[0] ?
+			g_control_stream.device_name : "rig";
+		log_feedback("audio source: %s", rig_name);
 	}
 }
 
