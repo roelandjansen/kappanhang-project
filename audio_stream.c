@@ -7,9 +7,17 @@
 #include "pkt7.h"
 #include "status_log.h"
 #include "args.h"
+#include "audio_kiwi.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+//
+// Active RX audio source -- gates which producer is allowed to write
+// into the shared PulseAudio/RtAudio playback path.
+//
+
+static audio_source_t g_audio_source = AUDIO_SRC_RIG;
 
 // Both backends available - runtime selection via args_rtaudio
 #ifdef USE_RTAUDIO
@@ -453,8 +461,10 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
                   data[16], data[17], data[18], data[19], data[20], data[21], data[22], data[23]);
     }
     
-    // Just play packets as they arrive
-    audio_queue_play(s, &data[24], len - 24);
+    // Play packets as they arrive -- only if the rig is the active RX source
+    if (g_audio_source == AUDIO_SRC_RIG) {
+        audio_queue_play(s, &data[24], len - 24);
+    }
     return 0;
 }
 static void audio_read_callback(void* user_data, const uint8_t* data, size_t len) {
@@ -758,6 +768,59 @@ void audio_stream_toggle_playback(void) {
 		}
 	}
 }
+//
+// RX source switching -- rig audio (RS-BA1) vs remote KiwiSDR
+//
+
+void audio_stream_toggle_source(void) {
+
+	if (g_audio_source == AUDIO_SRC_RIG) {
+		if (audio_kiwi_start() != 0) {
+			log_error("kiwi: could not start Kiwi RX, staying on rig audio");
+			return;
+		}
+		g_audio_source = AUDIO_SRC_KIWI;
+		log_feedback("audio source: kiwi");
+	} else {
+		audio_kiwi_stop();
+		g_audio_source = AUDIO_SRC_RIG;
+		log_feedback("audio source: rig");
+	}
+}
+
+// Called by audio_kiwi.c with decoded mono PCM. Dropped unless Kiwi is
+// active. Kiwi audio is single-channel; when stereo output is requested
+// we duplicate L->R ourselves here, since audio_queue_play()'s built-in
+// duplication logic assumes RS-BA1's already-interleaved L/R layout,
+// not plain mono input.
+void audio_stream_inject_pcm(const uint8_t* data, size_t len) {
+
+	if (g_audio_source != AUDIO_SRC_KIWI) return;
+
+	audio_stream_t* s = &g_audio_stream;
+	if (!s->initialized) return;
+
+	if (!args_stereo) {
+		audio_queue_play(s, data, len);
+		return;
+	}
+
+	static uint8_t stereo_buf[4096];
+	size_t mono_samples = len / sizeof(int16_t);
+	size_t max_samples  = sizeof(stereo_buf) / sizeof(int16_t) / 2;
+	if (mono_samples > max_samples) mono_samples = max_samples;
+
+	const int16_t* mono_in = (const int16_t*)data;
+	int16_t*       out     = (int16_t*)stereo_buf;
+
+	for (size_t i = 0; i < mono_samples; i++) {
+		out[i * 2]     = mono_in[i];
+		out[i * 2 + 1] = mono_in[i];
+	}
+
+	audio_queue_play(s, stereo_buf, mono_samples * 2 * sizeof(int16_t));
+}
+
 //
 // Toggle PTT and TX audio capture
 //

@@ -183,3 +183,6 @@ These options affect the interactive session (no auto-exit):
 | `--buffer FRAMES` | RtAudio playback buffer size in frames (default: 2048, range: 256–8192) |
 | `--silent` | Start with audio monitor off |
 | `--moni` | Keep local speaker active during TX (monitor) |
+| `--kiwi-host HOST` | KiwiSDR hostname for RX audio source (toggle with `k`). Default: `kiwisdr.kixs.org` |
+| `--kiwi-port PORT` | KiwiSDR TLS port (default: 443) |
+| `--kiwi-password PASS` | KiwiSDR auth password (default: none) |

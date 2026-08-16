@@ -91,7 +91,17 @@ Enter (or whichever source was originally in use), and it will stay set.
 | Key | Action |
 |-----|--------|
 | `l` | Toggle audio monitor (listen on/off) |
+| `k` | Toggle RX audio source (rig <-> KiwiSDR) |
 | Space | Toggle TX/RX (PTT) |
+
+### KiwiSDR RX Source
+
+When a KiwiSDR is configured via `--kiwi-host` (see COMMANDLINE.md),
+pressing `k` switches the RX audio path between the rig's own RS-BA1
+audio and a remote KiwiSDR receiver. The Kiwi is retuned automatically
+to track the rig's frequency and mode whenever it is the active
+source. TX/PTT always uses the rig — the Kiwi is RX-only and is not
+affected by transmit.
 
 ### TX Speaker Mute (MONI)
 

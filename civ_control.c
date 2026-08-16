@@ -4,6 +4,7 @@
 #include "status_log.h"
 #include "args.h"
 #include "log.h"
+#include "audio_kiwi.h"
 
 //
 // CI-V radio control - ICOM RS-BA1 protocol implementation
@@ -478,6 +479,10 @@ static void do_print_freqmode(const civ_control_t* civ) {
 	g_last_printed_ts_value   = civ->ts_value;
 	g_last_printed_vfo_b      = civ->sub_active;
 	g_last_printed_sub_freq   = civ->sub_freq;
+
+	// Keep the Kiwi RX backend (if active) tuned to the same freq/mode
+	// as the rig. No-op when the Kiwi backend isn't running.
+	audio_kiwi_set_freq_mode(civ->freq, civ->operating_mode_idx);
 
 	if (!g_settled_announced) {
 		g_settled_announced = true;

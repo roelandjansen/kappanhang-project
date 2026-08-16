@@ -20,7 +20,7 @@ Common UDP stream functionality for control/audio/serial. Session establishment 
 Main CI-V command transport. Handles login, device queries, token exchange, radio state monitoring. Routes CI-V packets between radio and local control systems.
 
 **audio_stream.c** - Audio stream  
-RX audio reception and playback. Supports PulseAudio and RtAudio backends. Stereo mode (L=main, R=sub). Sequence buffer integration, audio monitoring/recording.
+RX audio reception and playback. Supports PulseAudio and RtAudio backends. Stereo mode (L=main, R=sub). Sequence buffer integration, audio monitoring/recording. Gates playback between the rig (RS-BA1) and KiwiSDR sources via `audio_stream_toggle_source()`.
 
 **serial_stream.c** - Serial stream  
 CI-V command transport over RS-BA1. Bridges virtual PTY/TCP to radio. Packet format: 21-byte header + CI-V payload. Open/close commands, 16-bit sequence numbering.
@@ -29,6 +29,12 @@ CI-V command transport over RS-BA1. Bridges virtual PTY/TCP to radio. Packet for
 
 **audio_rtaudio.cpp** - RtAudio backend (C++)  
 Optional low-latency audio backend. Direct ALSA/OSS access. 2048-frame buffer (~43ms), 4-second ring buffer. Lock-free callback mechanism. Selected via --rtaudio flag.
+
+**audio_kiwi.c** - KiwiSDR RX backend  
+Alternate RX audio source: connects to a remote KiwiSDR, negotiates audio rate (requests 48kHz, falls back to empirical measurement + linear resample if not honored), tracks the rig's freq/mode automatically, and feeds decoded PCM into the shared playback path. Toggled via the `k` hotkey; configured with --kiwi-host/--kiwi-port/--kiwi-password.
+
+**kiwi_client.c** - KiwiSDR protocol client  
+Low-level KiwiSDR WebSocket-over-TLS client: connect/auth, SET mod=/freq= tuning, SND audio frame receive. Originally developed and verified standalone against kiwisdr.kixs.org before being folded in here.
 
 ## Serial/CAT Integration
 

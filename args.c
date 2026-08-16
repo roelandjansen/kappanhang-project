@@ -58,6 +58,9 @@ bool     args_rtaudio = false;                  // Use RtAudio backend (--rtaudi
 uint32_t args_rtaudio_buffer = 2048;            // RtAudio playback buffer frames (--buffer)
 bool     args_silent = false;                   // Start with audio monitor off (--silent)
 bool     args_moni = false;                     // Keep local speaker active during TX (--moni)
+char*    args_kiwi_host = NULL;                 // Kiwi hostname (--kiwi-host, default set below)
+uint16_t args_kiwi_port = 443;                  // Kiwi TLS port (--kiwi-port)
+char*    args_kiwi_password = NULL;             // Kiwi auth password (--kiwi-password)
 char*    args_cw_message = NULL;               // CW message text (--cw "text")
 int      args_cw_speed = 30;                   // CW speed in WPM (--speed, default: 30)
 uint32_t args_cw_beacon_interval = 0;          // Beacon interval in sec (--beacon, 0=off)
@@ -110,6 +113,10 @@ void print_usage(const char* program_name) {
 	printf("      --silent                Start with audio monitor off (toggle with 'l')\n");
 	printf("      --moni                  Keep local speaker active during TX (monitor)\n");
 	printf("                              Default: speaker is silenced during transmit\n");
+	printf("      --kiwi-host HOST        KiwiSDR hostname for RX audio source (toggle with 'k')\n");
+	printf("                              Default: kiwisdr.kixs.org\n");
+	printf("      --kiwi-port PORT        KiwiSDR TLS port (default: 443)\n");
+	printf("      --kiwi-password PASS    KiwiSDR auth password (default: none)\n");
 	printf("      --cw TEXT               Send CW message, then exit\n");
 	printf("                              Use with --power-on to wake radio first\n");
 	printf("                              Quoting optional: --cw \"cq de pa3met\" or --cw cq de pa3met\n");
@@ -167,6 +174,9 @@ int parse_args(int argc, char** argv) {
 		{"beacon",               required_argument, 0,  9 },
 		{"freq",                 required_argument, 0, 10 },
 		{"tune",                 no_argument,       0, 11 },
+		{"kiwi-host",            required_argument, 0, 14 },
+		{"kiwi-port",            required_argument, 0, 15 },
+		{"kiwi-password",        required_argument, 0, 16 },
 		{0, 0, 0, 0}
 	};
 
@@ -177,6 +187,7 @@ int parse_args(int argc, char** argv) {
 	args_username = strdup("beer");
 	args_password = strdup("beerbeer");
 	// args_run_cmd_on_serial_port_created: no default, built dynamically from device name
+	args_kiwi_host = strdup("kiwisdr.kixs.org");  // Overridable via --kiwi-host
 
 	//
 	// Parse options
@@ -375,6 +386,27 @@ int parse_args(int argc, char** argv) {
 
 		case 11:  // --tune
 			args_tune = true;
+			break;
+
+		case 14:  // --kiwi-host HOST
+			free(args_kiwi_host);
+			args_kiwi_host = strdup(optarg);
+			break;
+
+		case 15: {  // --kiwi-port PORT
+			char* endptr;
+			long val = strtol(optarg, &endptr, 10);
+			if (*endptr != '\0' || val < 1 || val > 65535) {
+				fprintf(stderr, "Error: invalid kiwi port: %s\n", optarg);
+				return 1;
+			}
+			args_kiwi_port = (uint16_t)val;
+			break;
+		}
+
+		case 16:  // --kiwi-password PASSWORD
+			free(args_kiwi_password);
+			args_kiwi_password = strdup(optarg);
 			break;
 
 		case '?': return 1;  // getopt_long already printed error

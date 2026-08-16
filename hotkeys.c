@@ -87,6 +87,7 @@ static void print_hotkey_help(void) {
 	       "  P               Power on (wake from standby)\n"
 	       "  X               Power off (send to standby)\n"
 	       "  l               Toggle audio monitor (listen)\n"
+	       "  k               Toggle RX audio source (rig <-> KiwiSDR)\n"
 	       "  Space           Toggle TX/RX (PTT)\n"
 	       "  t               Toggle antenna tuner on/off\n"
 	       "  T               Start tune cycle\n"
@@ -1846,6 +1847,7 @@ void handle_hotkey(char key) {
 
 	// Audio control
 	case 'l':  audio_stream_toggle_playback();                                              break;
+	case 'k':  audio_stream_toggle_source();                                                break;
 	case ' ':  audio_stream_toggle_recording();                                              break;
 
 	// Power control

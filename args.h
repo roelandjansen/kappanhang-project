@@ -65,6 +65,14 @@ extern bool     args_silent;                        // Start with audio monitor 
 extern bool     args_moni;                          // Keep local speaker active during TX (--moni)
 
 //
+// KiwiSDR RX audio backend
+//
+
+extern char*    args_kiwi_host;                     // Kiwi hostname (--kiwi-host, NULL=unconfigured)
+extern uint16_t args_kiwi_port;                     // Kiwi TLS port (--kiwi-port, default: 443)
+extern char*    args_kiwi_password;                 // Kiwi auth password (--kiwi-password, default: "")
+
+//
 // CW sending (connect, send CW, optionally beacon, exit)
 //
 

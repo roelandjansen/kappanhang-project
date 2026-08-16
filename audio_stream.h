@@ -22,6 +22,15 @@
 #define AUDIO_TOTAL_PCM_SIZE       1920         // Total PCM size (part1 + part2)
 
 //
+// RX audio source selection
+//
+
+typedef enum {
+	AUDIO_SRC_RIG,           // Rig's own RX audio via RS-BA1 (default)
+	AUDIO_SRC_KIWI,          // Remote KiwiSDR RX audio
+} audio_source_t;
+
+//
 // Audio stream context
 //
 
@@ -85,5 +94,15 @@ int  audio_stream_init(const char* dev_name);   // Initialize audio stream
 void audio_stream_deinit(void);                 // Deinitialize audio stream
 void audio_stream_toggle_playback(void);        // Toggle playback on/off
 void audio_stream_toggle_recording(void);       // Toggle PTT (TX audio TODO)
+
+//
+// RX source switching
+//
+
+void audio_stream_toggle_source(void);          // Switch between rig and Kiwi RX audio
+
+// Called by the Kiwi backend (audio_kiwi.c) with decoded S16LE mono PCM
+// at 48kHz. Dropped silently unless AUDIO_SRC_KIWI is the active source.
+void audio_stream_inject_pcm(const uint8_t* data, size_t len);
 
 #endif // KAPPANHANG_AUDIO_STREAM_H

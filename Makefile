@@ -32,12 +32,12 @@ ifneq ($(RTAUDIO_CFLAGS),)
     $(info Building with BOTH PulseAudio + RtAudio backends)
     CFLAGS  += -DUSE_RTAUDIO $(RTAUDIO_CFLAGS)
     CXXFLAGS += -DUSE_RTAUDIO $(RTAUDIO_CFLAGS)
-    LDFLAGS = -pthread -lm -lpulse-simple -lpulse $(RTAUDIO_LDFLAGS) -lstdc++
+    LDFLAGS = -pthread -lm -lpulse-simple -lpulse -lssl -lcrypto $(RTAUDIO_LDFLAGS) -lstdc++
     AUDIO_SOURCES = audio_rtaudio.cpp
 else
     $(info RtAudio not found - building PulseAudio-only version)
     $(info Install librtaudio-devel (SUSE) or librtaudio-dev (Debian) for dual backend support)
-    LDFLAGS = -pthread -lm -lpulse-simple -lpulse
+    LDFLAGS = -pthread -lm -lpulse-simple -lpulse -lssl -lcrypto
     AUDIO_SOURCES =
 endif
 
@@ -49,7 +49,7 @@ SOURCES = main.c log.c args.c stream_common.c control_stream.c pkt0.c pkt7.c \
           seqbuf.c audio_stream.c serial_stream.c serial_port.c \
           serial_tcp_server.c status_log.c hotkeys.c keyboard.c cmdrunner.c \
           netstat.c utils.c rigctld.c civ_control.c freq_validation.c \
-          cw_sender.c $(AUDIO_SOURCES)
+          cw_sender.c kiwi_client.c audio_kiwi.c $(AUDIO_SOURCES)
 
 OBJECTS = $(SOURCES:.c=.o)
 OBJECTS := $(OBJECTS:.cpp=.o)
