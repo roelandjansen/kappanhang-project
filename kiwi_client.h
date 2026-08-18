@@ -54,6 +54,7 @@ void kiwi_close(kiwi_client_t *client);
 //
 
 int  kiwi_send_auth(kiwi_client_t *client, const char *password);
+int  kiwi_send_ident_user(kiwi_client_t *client, const char *user);
 int  kiwi_set_freq_mode(kiwi_client_t *client, double freq_khz, kiwi_mode_t mode, int32_t low_cut, int32_t high_cut);
 
 //

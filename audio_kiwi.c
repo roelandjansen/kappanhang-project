@@ -193,6 +193,7 @@ static void *audio_kiwi_thread(void *arg) {
 	}
 
 	kiwi_send_auth(&k->client, args_kiwi_password ? args_kiwi_password : "");
+	kiwi_send_ident_user(&k->client, args_kiwi_user ? args_kiwi_user : "roeland-k");
 
 	// audio_kiwi_start() always seeds pending_freq_hz/pending_mode_idx
 	// before spawning this thread, so there's no "unset" case to guard

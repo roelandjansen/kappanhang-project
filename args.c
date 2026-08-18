@@ -61,6 +61,7 @@ bool     args_moni = false;                     // Keep local speaker active dur
 char*    args_kiwi_host = NULL;                 // Kiwi hostname (--kiwi-host, default set below)
 uint16_t args_kiwi_port = 443;                  // Kiwi TLS port (--kiwi-port)
 char*    args_kiwi_password = NULL;             // Kiwi auth password (--kiwi-password)
+char*    args_kiwi_user = NULL;                 // Kiwi ident_user (--kiwi-user, default: roeland-k)
 char*    args_cw_message = NULL;               // CW message text (--cw "text")
 int      args_cw_speed = 30;                   // CW speed in WPM (--speed, default: 30)
 uint32_t args_cw_beacon_interval = 0;          // Beacon interval in sec (--beacon, 0=off)
@@ -117,6 +118,7 @@ void print_usage(const char* program_name) {
 	printf("                              Default: kiwisdr.kixs.org\n");
 	printf("      --kiwi-port PORT        KiwiSDR TLS port (default: 443)\n");
 	printf("      --kiwi-password PASS    KiwiSDR auth password (default: none)\n");
+	printf("      --kiwi-user NAME        KiwiSDR ident_user shown in the user list (default: roeland-k)\n");
 	printf("      --cw TEXT               Send CW message, then exit\n");
 	printf("                              Use with --power-on to wake radio first\n");
 	printf("                              Quoting optional: --cw \"cq de pa3met\" or --cw cq de pa3met\n");
@@ -177,6 +179,7 @@ int parse_args(int argc, char** argv) {
 		{"kiwi-host",            required_argument, 0, 14 },
 		{"kiwi-port",            required_argument, 0, 15 },
 		{"kiwi-password",        required_argument, 0, 16 },
+		{"kiwi-user",            required_argument, 0, 17 },
 		{0, 0, 0, 0}
 	};
 
@@ -188,6 +191,7 @@ int parse_args(int argc, char** argv) {
 	args_password = strdup("beerbeer");
 	// args_run_cmd_on_serial_port_created: no default, built dynamically from device name
 	args_kiwi_host = strdup("kiwisdr.kixs.org");  // Overridable via --kiwi-host
+	args_kiwi_user = strdup("roeland-k");          // Overridable via --kiwi-user
 
 	//
 	// Parse options
@@ -409,6 +413,11 @@ int parse_args(int argc, char** argv) {
 			args_kiwi_password = strdup(optarg);
 			break;
 
+		case 17:  // --kiwi-user NAME
+			free(args_kiwi_user);
+			args_kiwi_user = strdup(optarg);
+			break;
+
 		case '?': return 1;  // getopt_long already printed error
 		default:
 			print_usage(argv[0]);
@@ -561,4 +570,5 @@ void args_cleanup(void) {
 	free(args_run_cmd_on_serial_port_created);
 	args_run_cmd_on_serial_port_created = NULL;
 	free(args_cw_message); args_cw_message = NULL;
+	free(args_kiwi_user); args_kiwi_user = NULL;
 }

@@ -526,6 +526,22 @@ int kiwi_send_auth(kiwi_client_t *client, const char *password) {
 }
 
 //
+// kiwi_send_ident_user
+//
+// Sends the "SET ident_user=" message so the Kiwi's user list shows a
+// readable identifier for this connection instead of the "(connecting)"
+// placeholder it falls back to when no ident is ever set.
+//
+
+int kiwi_send_ident_user(kiwi_client_t *client, const char *user) {
+
+	char msg[128];
+
+	snprintf(msg, sizeof(msg), "SET ident_user=%s", user ? user : "");
+	return kiwi_send_text(client, msg);
+}
+
+//
 // kiwi_set_freq_mode
 //
 

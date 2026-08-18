@@ -71,6 +71,7 @@ extern bool     args_moni;                          // Keep local speaker active
 extern char*    args_kiwi_host;                     // Kiwi hostname (--kiwi-host, NULL=unconfigured)
 extern uint16_t args_kiwi_port;                     // Kiwi TLS port (--kiwi-port, default: 443)
 extern char*    args_kiwi_password;                 // Kiwi auth password (--kiwi-password, default: "")
+extern char*    args_kiwi_user;                     // Kiwi ident_user (--kiwi-user, default: "roeland-k")
 
 //
 // CW sending (connect, send CW, optionally beacon, exit)
