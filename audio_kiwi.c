@@ -178,26 +178,35 @@ static void send_retune(audio_kiwi_t *k, uint32_t freq_hz, int civ_mode_idx) {
 }
 
 //
-// audio_kiwi_thread
+// Kiwi connection setup and reconnect handling
 //
 
-static void *audio_kiwi_thread(void *arg) {
+#define KIWI_RECONNECT_DELAY_SEC 5   // Backoff between reconnect attempts
 
-	audio_kiwi_t *k = (audio_kiwi_t *)arg;
-	unsigned char buf[4096];
-	int opcode;
+//
+// kiwi_connect_and_setup
+//
+// Opens the TLS/WebSocket connection and replays the full setup sequence
+// (auth, ident_user, retune to last known freq/mode, AR/squelch/agc/
+// compression) and resets the rate-measurement state. Used both for the
+// initial connect and for every reconnect after the Kiwi drops us --
+// notably the server-side ~60 minute idle/session timeout.
+//
+
+static bool kiwi_connect_and_setup(audio_kiwi_t *k) {
 
 	if (kiwi_connect(&k->client, args_kiwi_host, args_kiwi_port) != 0) {
 		log_error("kiwi: connect to %s:%u failed", args_kiwi_host, args_kiwi_port);
-		return NULL;
+		return false;
 	}
 
 	kiwi_send_auth(&k->client, args_kiwi_password ? args_kiwi_password : "");
 	kiwi_send_ident_user(&k->client, args_kiwi_user ? args_kiwi_user : "roeland-k");
 
-	// audio_kiwi_start() always seeds pending_freq_hz/pending_mode_idx
-	// before spawning this thread, so there's no "unset" case to guard
-	// here.
+	// pending_freq_hz/pending_mode_idx always hold the last known
+	// freq/mode (set at audio_kiwi_start() and on every retune since),
+	// regardless of pending_update, so this also re-applies the correct
+	// tuning on reconnect rather than falling back to a stale default.
 	pthread_mutex_lock(&k->mutex);
 	uint32_t freq_hz  = k->pending_freq_hz;
 	int      mode_idx = k->pending_mode_idx;
@@ -218,104 +227,145 @@ static void *audio_kiwi_thread(void *arg) {
 	k->measured_rate_hz = KIWI_AR_OUT_HZ;
 
 	log_feedback("kiwi: connected to %s, RX audio active", args_kiwi_host);
+	return true;
+}
+
+//
+// kiwi_wait_before_reconnect
+//
+// Sleeps up to KIWI_RECONNECT_DELAY_SEC, polling stop_requested every
+// 100ms so audio_kiwi_stop() stays responsive during the backoff.
+//
+
+static void kiwi_wait_before_reconnect(audio_kiwi_t *k) {
+
+	for (int i = 0; i < KIWI_RECONNECT_DELAY_SEC * 10 && !k->stop_requested; i++) {
+		usleep(100000);
+	}
+}
+
+//
+// audio_kiwi_thread
+//
+
+static void *audio_kiwi_thread(void *arg) {
+
+	audio_kiwi_t *k = (audio_kiwi_t *)arg;
+	unsigned char buf[4096];
+	int opcode;
 
 	while (!k->stop_requested) {
 
-		int n = kiwi_recv_frame(&k->client, &opcode, buf, sizeof(buf));
-		if (n < 0) {
-			log_error("kiwi: recv failed, RX audio stopped");
-			break;
-		}
-
-		// Apply any pending retune between frames, not mid-parse.
-		pthread_mutex_lock(&k->mutex);
-		bool do_retune = k->pending_update;
-		uint32_t rt_freq = k->pending_freq_hz;
-		int      rt_mode = k->pending_mode_idx;
-		k->pending_update = false;
-		pthread_mutex_unlock(&k->mutex);
-
-		if (do_retune) {
-			send_retune(k, rt_freq, rt_mode);
-		}
-
-		if (opcode != 0x2 || n < SND_HDR_LEN) continue;
-		if (buf[0] != 'S' || buf[1] != 'N' || buf[2] != 'D') continue;
-
-		// Kiwi sends SND payload as big-endian 16-bit PCM (confirmed via
-		// kiwi-diag-test: interpreting these bytes as native/little-endian
-		// produces full-scale sample-to-sample jumps -- i.e. noise -- while
-		// big-endian interpretation gives a smooth, plausible waveform).
-		// x86 is little-endian, so every sample needs a byte swap here
-		// regardless of host, since Kiwi's byte order is fixed, not
-		// host-dependent.
-		size_t pcm_samples = (size_t)(n - SND_HDR_LEN) / sizeof(int16_t);
-		if (pcm_samples == 0) continue;
-
-		static int16_t pcm_native[KIWI_RESAMPLE_BUF_SAMPLES];
-		if (pcm_samples > KIWI_RESAMPLE_BUF_SAMPLES) pcm_samples = KIWI_RESAMPLE_BUF_SAMPLES;
-
-		for (size_t i = 0; i < pcm_samples; i++) {
-			const unsigned char *sp = &buf[SND_HDR_LEN + i * 2];
-			pcm_native[i] = (int16_t)((sp[0] << 8) | sp[1]);
-		}
-
-		const int16_t *pcm = pcm_native;
-
-		// Empirically measure the actual delivered sample rate over the
-		// first KIWI_RATE_MEASURE_FRAMES frames -- the negotiated
-		// "out=" value in the AR command is a request, not a guarantee
-		// the firmware honors it exactly.
-		if (!k->rate_locked) {
-			k->measure_sample_count += (long)pcm_samples;
-
-			struct timespec now;
-			clock_gettime(CLOCK_MONOTONIC, &now);
-			double elapsed = (now.tv_sec - k->measure_start.tv_sec) +
-			                  (now.tv_nsec - k->measure_start.tv_nsec) / 1e9;
-
-			k->measure_frames_seen++;
-
-			if (k->measure_frames_seen >= KIWI_RATE_MEASURE_FRAMES && elapsed > 0.2) {
-				k->measured_rate_hz = (double)k->measure_sample_count / elapsed;
-				k->rate_locked = true;
-
-				double pct_off = 100.0 * (k->measured_rate_hz - KIWI_TARGET_RATE_HZ)
-				                  / KIWI_TARGET_RATE_HZ;
-				if (pct_off < 0) pct_off = -pct_off;
-
-				if (pct_off <= KIWI_RATE_TOLERANCE_PCT) {
-					log_feedback("kiwi: audio rate confirmed ~%.0f Hz, no resample needed",
-					             k->measured_rate_hz);
-					k->measured_rate_hz = KIWI_TARGET_RATE_HZ;  // snap to exact
-				} else {
-					log_feedback("kiwi: audio rate measured ~%.0f Hz (requested %d), resampling to %d",
-					             k->measured_rate_hz, KIWI_AR_OUT_HZ, KIWI_TARGET_RATE_HZ);
-				}
-			}
-		}
-
-		if (!k->rate_locked) {
-			// Still measuring the true delivery rate -- don't play these
-			// frames. Feeding them straight to the sink before we know
-			// whether to resample plays them at the wrong speed (garbled/
-			// fast), which is exactly the ~1s of noise heard at startup.
+		if (!kiwi_connect_and_setup(k)) {
+			kiwi_wait_before_reconnect(k);
 			continue;
 		}
 
-		if (k->measured_rate_hz != KIWI_TARGET_RATE_HZ) {
-			static int16_t resample_buf[KIWI_RESAMPLE_BUF_SAMPLES];
-			size_t out_samples = linear_resample_to_48k(pcm, pcm_samples,
-			                          k->measured_rate_hz, resample_buf,
-			                          KIWI_RESAMPLE_BUF_SAMPLES);
-			audio_stream_inject_pcm((const uint8_t *)resample_buf,
-			                         out_samples * sizeof(int16_t));
-		} else {
-			audio_stream_inject_pcm((const uint8_t *)pcm, pcm_samples * sizeof(int16_t));
+		while (!k->stop_requested) {
+
+			int n = kiwi_recv_frame(&k->client, &opcode, buf, sizeof(buf));
+			if (n < 0) {
+				log_error("kiwi: recv failed, reconnecting");
+				break;
+			}
+
+			// Apply any pending retune between frames, not mid-parse.
+			pthread_mutex_lock(&k->mutex);
+			bool do_retune = k->pending_update;
+			uint32_t rt_freq = k->pending_freq_hz;
+			int      rt_mode = k->pending_mode_idx;
+			k->pending_update = false;
+			pthread_mutex_unlock(&k->mutex);
+
+			if (do_retune) {
+				send_retune(k, rt_freq, rt_mode);
+			}
+
+			if (opcode != 0x2 || n < SND_HDR_LEN) continue;
+			if (buf[0] != 'S' || buf[1] != 'N' || buf[2] != 'D') continue;
+
+			// Kiwi sends SND payload as big-endian 16-bit PCM (confirmed via
+			// kiwi-diag-test: interpreting these bytes as native/little-endian
+			// produces full-scale sample-to-sample jumps -- i.e. noise -- while
+			// big-endian interpretation gives a smooth, plausible waveform).
+			// x86 is little-endian, so every sample needs a byte swap here
+			// regardless of host, since Kiwi's byte order is fixed, not
+			// host-dependent.
+			size_t pcm_samples = (size_t)(n - SND_HDR_LEN) / sizeof(int16_t);
+			if (pcm_samples == 0) continue;
+
+			static int16_t pcm_native[KIWI_RESAMPLE_BUF_SAMPLES];
+			if (pcm_samples > KIWI_RESAMPLE_BUF_SAMPLES) pcm_samples = KIWI_RESAMPLE_BUF_SAMPLES;
+
+			for (size_t i = 0; i < pcm_samples; i++) {
+				const unsigned char *sp = &buf[SND_HDR_LEN + i * 2];
+				pcm_native[i] = (int16_t)((sp[0] << 8) | sp[1]);
+			}
+
+			const int16_t *pcm = pcm_native;
+
+			// Empirically measure the actual delivered sample rate over the
+			// first KIWI_RATE_MEASURE_FRAMES frames -- the negotiated
+			// "out=" value in the AR command is a request, not a guarantee
+			// the firmware honors it exactly.
+			if (!k->rate_locked) {
+				k->measure_sample_count += (long)pcm_samples;
+
+				struct timespec now;
+				clock_gettime(CLOCK_MONOTONIC, &now);
+				double elapsed = (now.tv_sec - k->measure_start.tv_sec) +
+				                  (now.tv_nsec - k->measure_start.tv_nsec) / 1e9;
+
+				k->measure_frames_seen++;
+
+				if (k->measure_frames_seen >= KIWI_RATE_MEASURE_FRAMES && elapsed > 0.2) {
+					k->measured_rate_hz = (double)k->measure_sample_count / elapsed;
+					k->rate_locked = true;
+
+					double pct_off = 100.0 * (k->measured_rate_hz - KIWI_TARGET_RATE_HZ)
+					                  / KIWI_TARGET_RATE_HZ;
+					if (pct_off < 0) pct_off = -pct_off;
+
+					if (pct_off <= KIWI_RATE_TOLERANCE_PCT) {
+						log_feedback("kiwi: audio rate confirmed ~%.0f Hz, no resample needed",
+						             k->measured_rate_hz);
+						k->measured_rate_hz = KIWI_TARGET_RATE_HZ;  // snap to exact
+					} else {
+						log_feedback("kiwi: audio rate measured ~%.0f Hz (requested %d), resampling to %d",
+						             k->measured_rate_hz, KIWI_AR_OUT_HZ, KIWI_TARGET_RATE_HZ);
+					}
+				}
+			}
+
+			if (!k->rate_locked) {
+				// Still measuring the true delivery rate -- don't play these
+				// frames. Feeding them straight to the sink before we know
+				// whether to resample plays them at the wrong speed (garbled/
+				// fast), which is exactly the ~1s of noise heard at startup.
+				continue;
+			}
+
+			if (k->measured_rate_hz != KIWI_TARGET_RATE_HZ) {
+				static int16_t resample_buf[KIWI_RESAMPLE_BUF_SAMPLES];
+				size_t out_samples = linear_resample_to_48k(pcm, pcm_samples,
+				                          k->measured_rate_hz, resample_buf,
+				                          KIWI_RESAMPLE_BUF_SAMPLES);
+				audio_stream_inject_pcm((const uint8_t *)resample_buf,
+				                         out_samples * sizeof(int16_t));
+			} else {
+				audio_stream_inject_pcm((const uint8_t *)pcm, pcm_samples * sizeof(int16_t));
+			}
+		}
+
+		kiwi_close(&k->client);
+
+		if (!k->stop_requested) {
+			log_feedback("kiwi: connection lost, reconnecting to %s in %ds",
+			             args_kiwi_host, KIWI_RECONNECT_DELAY_SEC);
+			kiwi_wait_before_reconnect(k);
 		}
 	}
 
-	kiwi_close(&k->client);
 	return NULL;
 }
 
