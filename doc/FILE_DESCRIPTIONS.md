@@ -31,10 +31,10 @@ CI-V command transport over RS-BA1. Bridges virtual PTY/TCP to radio. Packet for
 Optional low-latency audio backend. Direct ALSA/OSS access. 2048-frame buffer (~43ms), 4-second ring buffer. Lock-free callback mechanism. Selected via --rtaudio flag.
 
 **audio_kiwi.c** - KiwiSDR RX backend  
-Alternate RX audio source: connects to a remote KiwiSDR, negotiates audio rate (requests 48kHz, falls back to empirical measurement + linear resample if not honored), tracks the rig's freq/mode automatically, and feeds decoded PCM into the shared playback path. Automatically reconnects with a 5s backoff on any connection loss (including the Kiwi's ~60 minute server-side session timeout), re-sending auth/ident_user/retune on each reconnect. Toggled via the `k` hotkey; configured with --kiwi-host/--kiwi-port/--kiwi-password/--kiwi-user.
+Alternate RX audio source: connects to a remote KiwiSDR, negotiates audio rate (requests 48kHz, falls back to empirical measurement + linear resample if not honored), tracks the rig's freq/mode automatically, and feeds decoded PCM into the shared playback path. Automatically reconnects with a 5s backoff on any connection loss (including the Kiwi's ~60 minute server-side session timeout), re-sending auth/ident_user/retune on each reconnect. Toggled via the `k` hotkey; configured with --kiwi-host/--kiwi-port/--kiwi-password/--kiwi-user/--kiwi-notls.
 
 **kiwi_client.c** - KiwiSDR protocol client  
-Low-level KiwiSDR WebSocket-over-TLS client: connect/auth, SET mod=/freq= tuning, SND audio frame receive. Originally developed and verified standalone against kiwisdr.kixs.org before being folded in here.
+Low-level KiwiSDR WebSocket client: connect/auth, SET mod=/freq= tuning, SND audio frame receive. Supports both wss:// (TLS, default) and plain ws:// (--kiwi-notls) since not every Kiwi install sits behind a TLS front-end proxy. Originally developed and verified standalone against kiwisdr.kixs.org before being folded in here.
 
 ## Serial/CAT Integration
 

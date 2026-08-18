@@ -3,6 +3,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
+#include <errno.h>
 #include <netdb.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
@@ -95,6 +96,60 @@ static int tcp_connect(const char *host, uint16_t port) {
 }
 
 //
+// client_write_all
+//
+// Writes exactly len bytes to the connection, dispatching to TLS or
+// plain TCP depending on client->use_tls. Loops on partial writes,
+// same rationale as client_read_full() below.
+//
+
+static int client_write_all(kiwi_client_t *client, const unsigned char *buf, int len) {
+
+	int total = 0;
+
+	while (total < len) {
+
+		int n;
+
+		if (client->use_tls) {
+			n = SSL_write(client->ssl, buf + total, len - total);
+		} else {
+			n = (int) send(client->sock_fd, buf + total, (size_t)(len - total), 0);
+		}
+
+		if (n <= 0) {
+			if (client->use_tls) {
+				int err = SSL_get_error(client->ssl, n);
+				fprintf(stderr, "kiwi_client: SSL_write failed, SSL error code %d\n", err);
+			} else {
+				fprintf(stderr, "kiwi_client: send failed: %s\n", strerror(errno));
+			}
+			return -1;
+		}
+
+		total += n;
+	}
+
+	return total;
+}
+
+//
+// client_read_once
+//
+// Single read call, dispatching to TLS or plain TCP. Used where a
+// short/partial read is expected and acceptable (the WS upgrade
+// response), unlike client_read_full() which loops to an exact count.
+//
+
+static int client_read_once(kiwi_client_t *client, unsigned char *buf, int maxlen) {
+
+	if (client->use_tls) {
+		return SSL_read(client->ssl, buf, maxlen);
+	}
+	return (int) recv(client->sock_fd, buf, (size_t) maxlen, 0);
+}
+
+//
 // tls_handshake
 //
 // Wraps an existing TCP fd in TLS. Pins ALPN to http/1.1 only so the
@@ -172,11 +227,11 @@ static int ws_upgrade(kiwi_client_t *client) {
 		"\r\n",
 		(long) time(NULL), client->host, ws_key);
 
-	if (SSL_write(client->ssl, request, written) <= 0) {
+	if (client_write_all(client, (const unsigned char *) request, written) < 0) {
 		return -1;
 	}
 
-	total_read = SSL_read(client->ssl, response, sizeof(response) - 1);
+	total_read = client_read_once(client, (unsigned char *) response, sizeof(response) - 1);
 	if (total_read <= 0) {
 		return -1;
 	}
@@ -198,12 +253,19 @@ static int ws_upgrade(kiwi_client_t *client) {
 //
 // kiwi_connect
 //
+// use_tls=true negotiates wss:// (TLS) as before; use_tls=false connects
+// as plain ws:// with no TLS handshake at all, for Kiwi installs exposed
+// directly on a custom port without a TLS front-end (a plain TLS
+// handshake against those fails immediately with "unexpected eof while
+// reading" since the peer never speaks TLS back).
+//
 
-int kiwi_connect(kiwi_client_t *client, const char *host, uint16_t port) {
+int kiwi_connect(kiwi_client_t *client, const char *host, uint16_t port, bool use_tls) {
 
 	memset(client, 0, sizeof(*client));
 	strncpy(client->host, host, sizeof(client->host) - 1);
 	client->port = port;
+	client->use_tls = use_tls;
 
 	client->sock_fd = tcp_connect(host, port);
 	if (client->sock_fd == -1) {
@@ -211,7 +273,7 @@ int kiwi_connect(kiwi_client_t *client, const char *host, uint16_t port) {
 		return -1;
 	}
 
-	if (tls_handshake(client) != 0) {
+	if (client->use_tls && tls_handshake(client) != 0) {
 		close(client->sock_fd);
 		return -1;
 	}
@@ -296,7 +358,7 @@ int kiwi_send_text(kiwi_client_t *client, const char *text) {
 		frame[header_len + i] = ((unsigned char) text[i]) ^ mask_key[i % 4];
 	}
 
-	sent = SSL_write(client->ssl, frame, frame_len);
+	sent = client_write_all(client, frame, (int) frame_len);
 	free(frame);
 
 	return (sent == (int) frame_len) ? 0 : -1;
@@ -313,35 +375,46 @@ int kiwi_send_text(kiwi_client_t *client, const char *text) {
 //
 
 //
-// ssl_read_full
+// client_read_full
 //
-// SSL_read is not guaranteed to fill the buffer in one call, even for
-// payloads well within the connection's throughput -- large frames can
-// arrive split across multiple TLS records / TCP segments. Loops until
-// exactly len bytes are read or a real error/EOF occurs. Without this,
-// large frames (e.g. the Kiwi's load_cfg JSON burst) can be read short,
-// leaving unread bytes in the stream that desync every frame parsed
-// after them.
+// SSL_read/recv are not guaranteed to fill the buffer in one call, even
+// for payloads well within the connection's throughput -- large frames
+// can arrive split across multiple TLS records/TCP segments. Loops
+// until exactly len bytes are read or a real error/EOF occurs. Without
+// this, large frames (e.g. the Kiwi's load_cfg JSON burst) can be read
+// short, leaving unread bytes in the stream that desync every frame
+// parsed after them. Dispatches to TLS or plain TCP per client->use_tls.
 //
 
-static int ssl_read_full(SSL *ssl, unsigned char *buf, int len) {
+static int client_read_full(kiwi_client_t *client, unsigned char *buf, int len) {
 
 	int total = 0;
 	int n;
 
 	while (total < len) {
 
-		n = SSL_read(ssl, buf + total, len - total);
+		if (client->use_tls) {
+			n = SSL_read(client->ssl, buf + total, len - total);
+		} else {
+			n = (int) recv(client->sock_fd, buf + total, (size_t)(len - total), 0);
+		}
+
 		if (n <= 0) {
 
-			int err = SSL_get_error(ssl, n);
+			if (client->use_tls) {
+				int err = SSL_get_error(client->ssl, n);
 
-			if (err == SSL_ERROR_ZERO_RETURN) {
-				fprintf(stderr, "kiwi_client: peer sent clean TLS close_notify\n");
-			} else if (err == SSL_ERROR_SYSCALL) {
-				fprintf(stderr, "kiwi_client: connection reset at socket level\n");
+				if (err == SSL_ERROR_ZERO_RETURN) {
+					fprintf(stderr, "kiwi_client: peer sent clean TLS close_notify\n");
+				} else if (err == SSL_ERROR_SYSCALL) {
+					fprintf(stderr, "kiwi_client: connection reset at socket level\n");
+				} else {
+					fprintf(stderr, "kiwi_client: SSL_read failed, SSL error code %d\n", err);
+				}
+			} else if (n == 0) {
+				fprintf(stderr, "kiwi_client: connection closed by peer\n");
 			} else {
-				fprintf(stderr, "kiwi_client: SSL_read failed, SSL error code %d\n", err);
+				fprintf(stderr, "kiwi_client: recv failed: %s\n", strerror(errno));
 			}
 
 			return -1;
@@ -374,7 +447,7 @@ static int read_one_fragment(kiwi_client_t *client, int *fin, int *opcode, unsig
 	size_t         copy_len;
 	size_t         discard_remaining;
 
-	if (ssl_read_full(client->ssl, header, 2) < 0) {
+	if (client_read_full(client, header, 2) < 0) {
 		return -1;
 	}
 
@@ -383,12 +456,12 @@ static int read_one_fragment(kiwi_client_t *client, int *fin, int *opcode, unsig
 	payload_len = header[1] & 0x7F;
 
 	if (payload_len == 126) {
-		if (ssl_read_full(client->ssl, ext, 2) < 0) {
+		if (client_read_full(client, ext, 2) < 0) {
 			return -1;
 		}
 		payload_len = (ext[0] << 8) | ext[1];
 	} else if (payload_len == 127) {
-		if (ssl_read_full(client->ssl, ext, 8) < 0) {
+		if (client_read_full(client, ext, 8) < 0) {
 			return -1;
 		}
 		payload_len = 0;
@@ -400,7 +473,7 @@ static int read_one_fragment(kiwi_client_t *client, int *fin, int *opcode, unsig
 	copy_len = (payload_len < buf_len) ? payload_len : buf_len;
 
 	if (copy_len > 0) {
-		if (ssl_read_full(client->ssl, buf, (int) copy_len) < 0) {
+		if (client_read_full(client, buf, (int) copy_len) < 0) {
 			return -1;
 		}
 	}
@@ -415,7 +488,7 @@ static int read_one_fragment(kiwi_client_t *client, int *fin, int *opcode, unsig
 		unsigned char scratch[512];
 		size_t        chunk = discard_remaining < sizeof(scratch) ? discard_remaining : sizeof(scratch);
 
-		if (ssl_read_full(client->ssl, scratch, (int) chunk) < 0) {
+		if (client_read_full(client, scratch, (int) chunk) < 0) {
 			return -1;
 		}
 		discard_remaining -= chunk;

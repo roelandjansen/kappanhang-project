@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include <openssl/ssl.h>
 
 //
@@ -16,6 +17,7 @@ typedef struct {
 	int          sock_fd;
 	SSL_CTX      *ssl_ctx;
 	SSL          *ssl;
+	bool         use_tls;      // false: plain TCP/WS, no TLS handshake
 
 	//
 	// Target
@@ -45,8 +47,13 @@ typedef enum {
 //
 // Connection lifecycle
 //
+// use_tls selects wss:// (TLS, the historical default -- kiwisdr.kixs.org
+// requires it on port 443) vs ws:// (plain TCP, common on Kiwi installs
+// exposed directly on a custom port such as 8073/8077 without a TLS
+// front-end proxy).
+//
 
-int  kiwi_connect(kiwi_client_t *client, const char *host, uint16_t port);
+int  kiwi_connect(kiwi_client_t *client, const char *host, uint16_t port, bool use_tls);
 void kiwi_close(kiwi_client_t *client);
 
 //

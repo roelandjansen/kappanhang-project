@@ -62,6 +62,7 @@ char*    args_kiwi_host = NULL;                 // Kiwi hostname (--kiwi-host, d
 uint16_t args_kiwi_port = 443;                  // Kiwi TLS port (--kiwi-port)
 char*    args_kiwi_password = NULL;             // Kiwi auth password (--kiwi-password)
 char*    args_kiwi_user = NULL;                 // Kiwi ident_user (--kiwi-user, default: roeland-k)
+bool     args_kiwi_notls = false;               // Disable TLS, plain ws:// (--kiwi-notls)
 char*    args_cw_message = NULL;               // CW message text (--cw "text")
 int      args_cw_speed = 30;                   // CW speed in WPM (--speed, default: 30)
 uint32_t args_cw_beacon_interval = 0;          // Beacon interval in sec (--beacon, 0=off)
@@ -119,6 +120,9 @@ void print_usage(const char* program_name) {
 	printf("      --kiwi-port PORT        KiwiSDR TLS port (default: 443)\n");
 	printf("      --kiwi-password PASS    KiwiSDR auth password (default: none)\n");
 	printf("      --kiwi-user NAME        KiwiSDR ident_user shown in the user list (default: roeland-k)\n");
+	printf("      --kiwi-notls            Connect plain ws:// instead of wss:// (TLS)\n");
+	printf("                              Use for Kiwis exposed directly on a custom port\n");
+	printf("                              without a TLS front-end (e.g. plain :8073/:8077)\n");
 	printf("      --cw TEXT               Send CW message, then exit\n");
 	printf("                              Use with --power-on to wake radio first\n");
 	printf("                              Quoting optional: --cw \"cq de pa3met\" or --cw cq de pa3met\n");
@@ -180,6 +184,7 @@ int parse_args(int argc, char** argv) {
 		{"kiwi-port",            required_argument, 0, 15 },
 		{"kiwi-password",        required_argument, 0, 16 },
 		{"kiwi-user",            required_argument, 0, 17 },
+		{"kiwi-notls",           no_argument,       0, 18 },
 		{0, 0, 0, 0}
 	};
 
@@ -416,6 +421,10 @@ int parse_args(int argc, char** argv) {
 		case 17:  // --kiwi-user NAME
 			free(args_kiwi_user);
 			args_kiwi_user = strdup(optarg);
+			break;
+
+		case 18:  // --kiwi-notls
+			args_kiwi_notls = true;
 			break;
 
 		case '?': return 1;  // getopt_long already printed error

@@ -72,6 +72,7 @@ extern char*    args_kiwi_host;                     // Kiwi hostname (--kiwi-hos
 extern uint16_t args_kiwi_port;                     // Kiwi TLS port (--kiwi-port, default: 443)
 extern char*    args_kiwi_password;                 // Kiwi auth password (--kiwi-password, default: "")
 extern char*    args_kiwi_user;                     // Kiwi ident_user (--kiwi-user, default: "roeland-k")
+extern bool     args_kiwi_notls;                     // Disable TLS, plain ws:// (--kiwi-notls, default: false)
 
 //
 // CW sending (connect, send CW, optionally beacon, exit)

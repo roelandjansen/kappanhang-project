@@ -195,7 +195,7 @@ static void send_retune(audio_kiwi_t *k, uint32_t freq_hz, int civ_mode_idx) {
 
 static bool kiwi_connect_and_setup(audio_kiwi_t *k) {
 
-	if (kiwi_connect(&k->client, args_kiwi_host, args_kiwi_port) != 0) {
+	if (kiwi_connect(&k->client, args_kiwi_host, args_kiwi_port, !args_kiwi_notls) != 0) {
 		log_error("kiwi: connect to %s:%u failed", args_kiwi_host, args_kiwi_port);
 		return false;
 	}

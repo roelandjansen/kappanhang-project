@@ -187,3 +187,4 @@ These options affect the interactive session (no auto-exit):
 | `--kiwi-port PORT` | KiwiSDR TLS port (default: 443) |
 | `--kiwi-password PASS` | KiwiSDR auth password (default: none) |
 | `--kiwi-user NAME` | KiwiSDR ident_user shown in the Kiwi's user list (default: `roeland-k`) |
+| `--kiwi-notls` | Connect plain `ws://` instead of `wss://` (TLS). Needed for Kiwis exposed directly on a custom port without a TLS front-end -- e.g. plain HTTP on `:8073`/`:8077`. A TLS handshake against those fails immediately with `unexpected eof while reading`. |
