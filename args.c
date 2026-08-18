@@ -116,6 +116,8 @@ void print_usage(const char* program_name) {
 	printf("      --moni                  Keep local speaker active during TX (monitor)\n");
 	printf("                              Default: speaker is silenced during transmit\n");
 	printf("      --kiwi-host HOST        KiwiSDR hostname for RX audio source (toggle with 'k')\n");
+	printf("                              Accepts a bare hostname or a pasted http(s):// URL\n");
+	printf("                              (scheme, path, and any embedded :port are stripped)\n");
 	printf("                              Default: kiwisdr.kixs.org\n");
 	printf("      --kiwi-port PORT        KiwiSDR TLS port (default: 443)\n");
 	printf("      --kiwi-password PASS    KiwiSDR auth password (default: none)\n");
@@ -134,6 +136,41 @@ void print_usage(const char* program_name) {
 	printf("                              Plain number=seconds, suffix m=minutes, h=hours\n");
 	printf("                              Examples: 120, 2m, 1h (range: 5s-86400s)\n");
 	printf("\n");
+}
+
+//
+// sanitize_kiwi_host
+//
+// Users naturally paste a Kiwi's URL straight from a browser address
+// bar (e.g. "http://sdr.example.com:8073/"), but tcp_connect() needs a
+// bare hostname -- an "http://" prefix left in place fails DNS
+// resolution outright. Strips a leading http:// or https:// scheme,
+// any trailing path, and any embedded ":port" (--kiwi-port is the
+// single source of truth for the port, so an embedded one is dropped
+// rather than silently overriding it). Returns a newly strdup'd
+// sanitized copy; caller owns it.
+//
+
+static char* sanitize_kiwi_host(const char* raw) {
+
+	const char* host_start = raw;
+
+	if (strncmp(host_start, "http://", 7) == 0) {
+		host_start += 7;
+	} else if (strncmp(host_start, "https://", 8) == 0) {
+		host_start += 8;
+	}
+
+	char* sanitized = strdup(host_start);
+	if (sanitized == NULL) return NULL;
+
+	char* slash = strchr(sanitized, '/');
+	if (slash != NULL) *slash = '\0';
+
+	char* colon = strchr(sanitized, ':');
+	if (colon != NULL) *colon = '\0';
+
+	return sanitized;
 }
 
 //
@@ -399,7 +436,7 @@ int parse_args(int argc, char** argv) {
 
 		case 14:  // --kiwi-host HOST
 			free(args_kiwi_host);
-			args_kiwi_host = strdup(optarg);
+			args_kiwi_host = sanitize_kiwi_host(optarg);
 			break;
 
 		case 15: {  // --kiwi-port PORT
