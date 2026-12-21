@@ -86,6 +86,8 @@ Options:
   -t, --serial-tcp-port PORT  Expose serial port on TCP (default: 4531)
   -s, --enable-serial-device  Expose serial port as virtual serial device
   -r, --rigctld-port PORT     TCP port for rigctld (default: 4532)
+      --bind ADDR             IPv4 listen address for rigctld and serial TCP
+                              (default: 127.0.0.1; 0.0.0.0 = all interfaces)
   -e, --exec CMD              Execute command when connected
   -o, --exec-serial CMD       Execute command when virtual serial port created
   -i, --log-interval MS       Status bar interval in ms (default: 100)

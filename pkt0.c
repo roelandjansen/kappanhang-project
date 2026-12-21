@@ -196,6 +196,17 @@ bool pkt0_is_pkt0(const uint8_t* data, size_t len) {
 int pkt0_retransmit_range(pkt0_t* pkt, stream_common_t* sc, uint16_t start, uint16_t end) {
 	log_debug("%s: got retransmit request for #%u-#%u", sc->name, start, end);
 
+	// Bound the work per request: only the last tx_seq_buf.capacity packets
+	// can be in the buffer, so older sequence numbers in a larger range
+	// would only produce idle packets (up to 2 x 65536 per range otherwise)
+	size_t count = (size_t)(uint16_t)(end - start) + 1;
+	size_t cap = pkt->tx_seq_buf.capacity;
+	if (cap > 0 && count > cap) {
+		log_debug("%s: retransmit range of %zu packets clamped to %zu",
+		          sc->name, count, cap);
+		start = (uint16_t)(end - (uint16_t)(cap - 1));
+	}
+
 	for (uint16_t seq = start; ; seq++) {
 		netstat_add_retransmit();
 
@@ -260,7 +271,10 @@ int pkt0_handle(pkt0_t* pkt, stream_common_t* sc, const uint8_t* data, size_t le
 		const uint8_t* ranges = data + 16;
 		size_t ranges_len = len - 16;
 
-		while (ranges_len >= 4) {
+		// Bound the number of ranges handled per packet as well
+		size_t max_ranges = pkt->tx_seq_buf.capacity ? pkt->tx_seq_buf.capacity : 100;
+
+		while (ranges_len >= 4 && max_ranges-- > 0) {
 			uint16_t start = ranges[0] | (ranges[1] << 8);
 			uint16_t end   = ranges[2] | (ranges[3] << 8);
 			pkt0_retransmit_range(pkt, sc, start, end);

@@ -27,6 +27,7 @@
 // Protocol:
 // - Text-based command/response over TCP
 // - Single client at a time (subsequent connections replace current)
+// - Listens on 127.0.0.1 unless --bind gives another address (no authentication)
 // - Commands can be short form (f, F, m, M) or long form (\get_freq, \set_freq)
 // - Responses: data on success, "RPRT <code>" for status
 //
@@ -335,11 +336,17 @@ static void* rigctld_listen_loop(void* arg) {
 
 		pthread_mutex_lock(&server->mutex);
 
-		// Wait for previous client thread to finish (single client at a time)
-		if (server->client_thread_running) {
+		// Single client at a time: the new connection replaces the old one.
+		// Kick a still-running client (shutdown makes its read() return 0),
+		// then always join the previous thread, even if it already exited
+		// on its own, so its stack is released.
+		if (server->client_thread_joinable) {
+			if (server->client_thread_running && server->client_fd >= 0)
+				shutdown(server->client_fd, SHUT_RDWR);
 			pthread_mutex_unlock(&server->mutex);
 			pthread_join(server->client_thread, NULL);
 			pthread_mutex_lock(&server->mutex);
+			server->client_thread_joinable = false;
 			server->client_thread_running = false;
 		}
 
@@ -353,19 +360,20 @@ static void* rigctld_listen_loop(void* arg) {
 		server->client_connected = true;
 		server->client_thread_running = true;
 
-		pthread_mutex_unlock(&server->mutex);
-
-		// Start client handler thread
+		// Start client handler thread (under the mutex, so the handler
+		// cannot clear client_thread_running before joinable is set)
 		if (pthread_create(&server->client_thread, NULL, rigctld_client_handler, server) != 0) {
 			log_error("failed to create rigctld client thread");
-            pthread_mutex_lock(&server->mutex);
-            close(server->client_fd);
-            server->client_fd = -1;
-            server->client_connected = false;
-            server->client_thread_running = false;
-            pthread_mutex_unlock(&server->mutex);
-        }
-    }
+			close(server->client_fd);
+			server->client_fd = -1;
+			server->client_connected = false;
+			server->client_thread_running = false;
+		} else {
+			server->client_thread_joinable = true;
+		}
+
+		pthread_mutex_unlock(&server->mutex);
+	}
 
 	return NULL;
 }
@@ -396,8 +404,15 @@ int rigctld_init_if_needed(void) {
 	// Bind to port
 	struct sockaddr_in addr = {0};
 	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = INADDR_ANY;  // Listen on all interfaces
 	addr.sin_port = htons(args_rigctld_port);
+
+	// Listen address: loopback by default (no authentication on this port)
+	const char* bind_addr = args_bind_address ? args_bind_address : "127.0.0.1";
+	if (inet_pton(AF_INET, bind_addr, &addr.sin_addr) != 1) {
+		log_error("rigctld invalid bind address: %s", bind_addr);
+		close(server->listen_fd);
+		return -1;
+	}
 
 	if (bind(server->listen_fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
 		log_error("rigctld bind failed: %s", strerror(errno));
@@ -416,7 +431,7 @@ int rigctld_init_if_needed(void) {
 	struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };  // 200ms
 	setsockopt(server->listen_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-	log_print("starting internal rigctld on TCP port %d", args_rigctld_port);
+	log_print("starting internal rigctld on %s TCP port %d", bind_addr, args_rigctld_port);
 
 	pthread_mutex_init(&server->mutex, NULL);
 
@@ -424,6 +439,7 @@ int rigctld_init_if_needed(void) {
 	server->running = true;
 	server->client_fd = -1;
 	server->client_thread_running = false;
+	server->client_thread_joinable = false;
 
 	// Start listen thread
 	if (pthread_create(&server->listen_thread, NULL, rigctld_listen_loop, server) != 0) {
@@ -462,20 +478,28 @@ void rigctld_deinit(void) {
 	pthread_join(server->listen_thread, NULL);
 	log_debug("rigctld_deinit: listen thread joined");
 
-	// Close client socket (unblocks read() in client handler)
+	// Shut down client socket (unblocks read() in client handler); the
+	// handler closes it, or we close it below after the join
+	pthread_mutex_lock(&server->mutex);
+	if (server->client_fd >= 0)
+		shutdown(server->client_fd, SHUT_RDWR);
+	bool need_join = server->client_thread_joinable;
+	pthread_mutex_unlock(&server->mutex);
+
+	// Join client thread if one was started and not yet joined
+	if (need_join) {
+		pthread_join(server->client_thread, NULL);
+		log_debug("rigctld_deinit: client thread joined");
+	}
+
 	pthread_mutex_lock(&server->mutex);
 	if (server->client_fd >= 0) {
 		close(server->client_fd);
 		server->client_fd = -1;
 	}
-	bool need_join = server->client_thread_running;
+	server->client_thread_joinable = false;
+	server->client_thread_running = false;
 	pthread_mutex_unlock(&server->mutex);
-
-    // Join client thread if running
-    if (need_join) {
-        pthread_join(server->client_thread, NULL);
-        log_debug("rigctld_deinit: client thread joined");
-    }
 
     pthread_mutex_destroy(&server->mutex);
 

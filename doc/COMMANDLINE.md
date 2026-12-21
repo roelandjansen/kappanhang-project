@@ -173,6 +173,7 @@ These options affect the interactive session (no auto-exit):
 | `-t`, `--serial-tcp-port` | Serial TCP port (default: 4531) |
 | `-s`, `--enable-serial-device` | Expose virtual serial device |
 | `-r`, `--rigctld-port` | Rigctld TCP port (default: 4532) |
+| `--bind ADDR` | IPv4 listen address for rigctld (4532) and serial TCP (4533). Default: `127.0.0.1` (local only). Use `0.0.0.0` for all interfaces. These ports have no authentication: anyone who can reach them can change frequency and key the transmitter, so only widen this on a trusted network, and restrict the ports in the host firewall or VLAN ACL. |
 | `-e`, `--exec` | Run command on connect |
 | `-o`, `--exec-serial` | Run command when serial port created |
 | `-i`, `--log-interval` | Status bar interval in ms |

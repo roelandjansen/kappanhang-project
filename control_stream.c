@@ -84,6 +84,14 @@ static void log_controlling_client(const uint8_t* response, size_t len,
 	char name_buf[17] = {0};
 	strncpy(name_buf, name, 16);
 
+	// Name comes from the network: replace control and non-ASCII bytes so
+	// it cannot inject terminal escape sequences into the log
+	for (char* p = name_buf; *p; p++) {
+		unsigned char c = (unsigned char)*p;
+		if (c < 0x20 || c > 0x7e)
+			*p = '?';
+	}
+
 	if (has_name && has_ip && has_ptr)
 		log_print("%s: %s (%s / %s)", prefix, name_buf, host_str, ip_str);
 	else if (has_name && has_ip)
