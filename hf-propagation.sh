@@ -1262,7 +1262,7 @@ fetch_wspr_raw() {
 	local TX_CALL="${3:-}"
 	local RX_CALL="${4:-}"
 
-	local URL="http://www.wsprnet.org/olddb?mode=html&band=${BAND}&limit=${LIMIT}"
+	local URL="https://www.wsprnet.org/olddb?mode=html&band=${BAND}&limit=${LIMIT}"
 
 	[ -n "$TX_CALL" ] && URL="${URL}&findcall=${TX_CALL}"
 	[ -n "$RX_CALL" ] && URL="${URL}&findreporter=${RX_CALL}"
