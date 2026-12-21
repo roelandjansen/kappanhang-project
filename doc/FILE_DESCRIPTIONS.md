@@ -42,12 +42,12 @@ Low-level KiwiSDR WebSocket client: connect/auth, SET mod=/freq= tuning, SND aud
 Creates pseudo-terminal for local CAT software (WSJT-X, fldigi, rigctl). PTY master/slave, raw mode, bidirectional forwarding. Symlink at /tmp/kappanhang-<device>.pty.
 
 **serial_tcp_server.c** - Network CAT control  
-TCP server for remote CAT control. Port: base_port+2 (e.g., 50003). Single client with replacement. 64KB circular buffers. Three threads: listen, handler, write loop.
+TCP server for remote CAT control. Port 4533, listens on 127.0.0.1 unless `--bind` is given. Single client with replacement. 64KB circular buffers. Three threads: listen, handler, write loop.
 
 ## Hamlib Compatibility
 
 **rigctld.c** - Hamlib protocol server  
-Implements rigctld-compatible TCP interface. Port 4532 (default). Commands: f/F (freq), m/M (mode), t/T (PTT), V (VFO), s/S (split). Single client, text-based protocol.
+Implements rigctld-compatible TCP interface. Port 4532 (default), listens on 127.0.0.1 unless `--bind` is given. Commands: f/F (freq), m/M (mode), t/T (PTT), V (VFO), s/S (split). Single client, text-based protocol.
 
 ## User Interface
 

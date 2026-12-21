@@ -27,6 +27,7 @@ typedef struct rigctld_server {
 	int             client_fd;              // Client socket
 	bool            client_connected;       // Client connected?
 	bool            client_thread_running;  // Client thread running?
+	bool            client_thread_joinable; // Client thread created, not yet joined
 
 	pthread_t       listen_thread;          // Listen thread
 	pthread_t       client_thread;          // Client handler thread

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <getopt.h>
 #include <errno.h>
+#include <arpa/inet.h>
 
 //
 // Command-line argument parser
@@ -43,6 +44,7 @@ uint16_t args_base_port = 50001;                // UDP base port (-P, control/se
 uint16_t args_serial_tcp_port = 4531;           // Serial TCP server port (-t)
 bool     args_enable_serial_device = false;     // Expose virtual serial device (-s)
 uint16_t args_rigctld_port = 4532;              // Rigctld TCP port (-r)
+char*    args_bind_address = NULL;              // Listen address for rigctld / serial TCP (--bind)
 char*    args_run_cmd = NULL;                   // Command to run on connect (-e)
 char*    args_run_cmd_on_serial_port_created = NULL; // Command to run on serial port ready (-o)
 uint32_t args_status_log_interval_ms = 5000;    // Status bar update interval (-i)
@@ -91,6 +93,9 @@ void print_usage(const char* program_name) {
 	printf("  -t, --serial-tcp-port PORT  Expose serial port on TCP (default: 4531)\n");
 	printf("  -s, --enable-serial-device  Expose serial port as virtual serial device\n");
 	printf("  -r, --rigctld-port PORT     TCP port for rigctld (default: 4532)\n");
+	printf("      --bind ADDR             IPv4 listen address for rigctld and serial TCP\n");
+	printf("                              (default: 127.0.0.1; 0.0.0.0 = all interfaces)\n");
+	printf("                              These ports have no authentication\n");
 	printf("  -e, --exec CMD              Execute command when connected\n");
 	printf("  -o, --exec-serial CMD       Execute command when virtual serial port created\n");
 	printf("                              Set to '-' to disable\n");
@@ -222,6 +227,7 @@ int parse_args(int argc, char** argv) {
 		{"kiwi-password",        required_argument, 0, 16 },
 		{"kiwi-user",            required_argument, 0, 17 },
 		{"kiwi-notls",           no_argument,       0, 18 },
+		{"bind",                 required_argument, 0, 19 },
 		{0, 0, 0, 0}
 	};
 
@@ -234,6 +240,7 @@ int parse_args(int argc, char** argv) {
 	// args_run_cmd_on_serial_port_created: no default, built dynamically from device name
 	args_kiwi_host = strdup("kiwisdr.kixs.org");  // Overridable via --kiwi-host
 	args_kiwi_user = strdup("roeland-k");          // Overridable via --kiwi-user
+	args_bind_address = strdup("127.0.0.1");       // Overridable via --bind
 
 	//
 	// Parse options
@@ -464,6 +471,17 @@ int parse_args(int argc, char** argv) {
 			args_kiwi_notls = true;
 			break;
 
+		case 19: {  // --bind ADDR
+			struct in_addr tmp;
+			if (inet_pton(AF_INET, optarg, &tmp) != 1) {
+				fprintf(stderr, "Error: invalid bind address (IPv4 expected): %s\n", optarg);
+				return 1;
+			}
+			free(args_bind_address);
+			args_bind_address = strdup(optarg);
+			break;
+		}
+
 		case '?': return 1;  // getopt_long already printed error
 		default:
 			print_usage(argv[0]);
@@ -617,4 +635,5 @@ void args_cleanup(void) {
 	args_run_cmd_on_serial_port_created = NULL;
 	free(args_cw_message); args_cw_message = NULL;
 	free(args_kiwi_user); args_kiwi_user = NULL;
+	free(args_bind_address); args_bind_address = NULL;
 }

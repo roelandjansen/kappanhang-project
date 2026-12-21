@@ -1,5 +1,6 @@
 #include "serial_tcp_server.h"
 #include "log.h"
+#include "args.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -27,6 +28,7 @@
 // - Client handler thread: reads from client socket
 // - Write loop thread: writes to client socket
 // - Single client at a time (new connection replaces old)
+// - Listens on 127.0.0.1 unless --bind gives another address (no authentication)
 //
 // Data flow:
 // TX (to client): serial stream → to_client_buffer → write loop → TCP socket
@@ -89,6 +91,25 @@ static void disconnect_client(serial_tcp_server_t* server) {
 	pthread_cond_broadcast(&server->from_client_cond);
 
 	pthread_mutex_unlock(&server->client_mutex);
+}
+
+//
+// Kick the current client (caller holds client_mutex)
+//
+// Shuts the socket down instead of closing it, so the fd stays valid for
+// threads still using it; read() returns 0 and write() fails, and both
+// client threads then exit. The fd is closed later by the client handler
+// or by disconnect_client().
+//
+
+static void kick_client_locked(serial_tcp_server_t* server) {
+	if (server->client_fd >= 0)
+		shutdown(server->client_fd, SHUT_RDWR);
+
+	server->client_connected = false;
+
+	pthread_cond_broadcast(&server->to_client_cond);
+	pthread_cond_broadcast(&server->from_client_cond);
 }
 
 //
@@ -225,12 +246,23 @@ static void* listen_loop(void* arg) {
         struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };
         setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-        // Join previous client thread if any
+        // Single client at a time: the new connection replaces the old one.
+        // Kick a still-running client, then always join the previous
+        // thread, even if it already exited on its own, so its stack is
+        // released.
         pthread_mutex_lock(&server->client_mutex);
-        bool need_join = server->client_thread_running;
+        bool need_join = server->client_thread_joinable;
+        if (need_join) {
+            kick_client_locked(server);
+        }
         pthread_mutex_unlock(&server->client_mutex);
-        if (need_join)
+        if (need_join) {
             pthread_join(server->client_thread, NULL);
+            pthread_mutex_lock(&server->client_mutex);
+            server->client_thread_joinable = false;
+            server->client_thread_running = false;
+            pthread_mutex_unlock(&server->client_mutex);
+        }
 
         // Disconnect previous client
         disconnect_client(server);
@@ -239,15 +271,19 @@ static void* listen_loop(void* arg) {
         server->client_fd = client_fd;
         server->client_connected = true;
         server->client_thread_running = true;
-        pthread_mutex_unlock(&server->client_mutex);
 
+        // Create under the mutex, so the handler cannot clear
+        // client_thread_running before joinable is set
         if (pthread_create(&server->client_thread, NULL, client_handler, server) != 0) {
             log_error("failed to create client handler thread");
-            disconnect_client(server);
-            pthread_mutex_lock(&server->client_mutex);
+            close(server->client_fd);
+            server->client_fd = -1;
+            server->client_connected = false;
             server->client_thread_running = false;
-            pthread_mutex_unlock(&server->client_mutex);
+        } else {
+            server->client_thread_joinable = true;
         }
+        pthread_mutex_unlock(&server->client_mutex);
     }
 
     return NULL;
@@ -278,8 +314,15 @@ int serial_tcp_server_init_if_needed(void) {
 
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
     addr.sin_port = htons(SERIAL_TCP_PORT);
+
+    // Listen address: loopback by default (no authentication on this port)
+    const char* bind_addr = args_bind_address ? args_bind_address : "127.0.0.1";
+    if (inet_pton(AF_INET, bind_addr, &addr.sin_addr) != 1) {
+        log_error("invalid bind address: %s", bind_addr);
+        close(server->listen_fd);
+        return -1;
+    }
 
     if (bind(server->listen_fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
         log_error("bind failed: %s", strerror(errno));
@@ -293,7 +336,7 @@ int serial_tcp_server_init_if_needed(void) {
         return -1;
     }
 
-    log_print("exposing serial port on TCP port %d", SERIAL_TCP_PORT);
+    log_print("exposing serial port on %s TCP port %d", bind_addr, SERIAL_TCP_PORT);
 
     server->from_client_size = 64 * 1024;
     server->from_client_buffer = malloc(server->from_client_size);
@@ -311,6 +354,7 @@ int serial_tcp_server_init_if_needed(void) {
     server->running = true;
     server->client_fd = -1;
     server->client_thread_running = false;
+    server->client_thread_joinable = false;
 
     pthread_create(&server->listen_thread, NULL, listen_loop, server);
 
@@ -386,17 +430,24 @@ void serial_tcp_server_deinit(void) {
     pthread_join(server->listen_thread, NULL);
     log_debug("serial_tcp_server_deinit: listen thread joined");
 
-    // Close client socket to unblock read() in client handler
-    disconnect_client(server);
-
-    // Join client handler thread if running
+    // Shut down client socket to unblock read() in client handler
     pthread_mutex_lock(&server->client_mutex);
-    bool need_join = server->client_thread_running;
+    kick_client_locked(server);
+    bool need_join = server->client_thread_joinable;
     pthread_mutex_unlock(&server->client_mutex);
+
+    // Join client handler thread if one was started and not yet joined
     if (need_join) {
         pthread_join(server->client_thread, NULL);
         log_debug("serial_tcp_server_deinit: client thread joined");
     }
+
+    disconnect_client(server);
+
+    pthread_mutex_lock(&server->client_mutex);
+    server->client_thread_joinable = false;
+    server->client_thread_running = false;
+    pthread_mutex_unlock(&server->client_mutex);
 
     if (server->from_client_buffer) { free(server->from_client_buffer); server->from_client_buffer = NULL; }
     if (server->to_client_buffer)   { free(server->to_client_buffer);   server->to_client_buffer   = NULL; }
