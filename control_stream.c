@@ -504,8 +504,7 @@ int control_stream_init(control_stream_t* s) {
 	s->auth_ok = true;
 	s->request_serial_audio_timeout = time(NULL) + 5;
 	s->deinit_needed = false;
-	s->common.read_callback           = control_stream_read_callback;
-	s->common.read_callback_user_data = s;
+	stream_common_set_read_callback(&s->common, control_stream_read_callback, s);
 
 	if (pthread_create(&s->loop_thread, NULL, control_stream_loop, s) != 0) {
 		log_error("failed to create control stream loop thread");
@@ -538,6 +537,11 @@ void control_stream_deinit(control_stream_t* s) {
 		control_stream_send_pkt_auth(s, 0x01);
 		usleep(200000);
 	}
+
+	// The reader thread starts the audio and serial streams (0x90 packet):
+	// it must be gone before they are torn down
+	stream_common_stop_reader(&s->common);
+	s->serial_and_audio_stream_opened = false;
 
 	// Deinit audio and serial first — they have their own sockets
 	log_debug("control_stream_deinit: audio_stream_deinit");

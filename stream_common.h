@@ -14,6 +14,8 @@
 typedef struct pkt0 pkt0_t;
 typedef struct pkt7 pkt7_t;
 
+typedef void (*stream_read_callback_t)(void* user_data, const uint8_t* data, size_t len);
+
 //
 // Stream common - base UDP stream handler
 //
@@ -64,7 +66,7 @@ typedef struct stream_common {
 	// Read callback (for control_stream to handle packets)
 	//
 
-	void (*read_callback)(void* user_data, const uint8_t* data, size_t len);
+	stream_read_callback_t read_callback;    // Set with stream_common_set_read_callback()
 	void* read_callback_user_data;
 
 } stream_common_t;
@@ -74,6 +76,9 @@ typedef struct stream_common {
 //
 
 int  stream_common_init(stream_common_t* sc, const char* name, int port);  // Initialize stream
+void stream_common_set_read_callback(stream_common_t* sc,
+                                      stream_read_callback_t callback, void* user_data);
+void stream_common_stop_reader(stream_common_t* sc);            // Join reader, keep socket
 void stream_common_deinit(stream_common_t* sc);                 // Deinitialize stream
 int  stream_common_start(stream_common_t* sc);                  // Start stream (connect and read)
 

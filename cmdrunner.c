@@ -189,8 +189,8 @@ static void* cmdrunner_loop(void* arg) {
 
 			// exec failed (only reached if execvp returns)
 			fprintf(stderr, "failed to exec: %s\n", argv[0]);
-			free_argv(argv, argc);
-			exit(1);
+			// _exit: the atexit handlers (terminal) are the parent's
+			_exit(127);
 
 		} else {
 			// Parent process - argv not needed after fork
@@ -208,7 +208,20 @@ static void* cmdrunner_loop(void* arg) {
 			// Monitor child process
 			int status;
 			while (!runner->stop_requested) {
+				// Under the mutex: once reaped, the pid may belong to another
+				// process, and stop/restart must not kill that one
+				pthread_mutex_lock(&runner->mutex);
+				if (runner->pid != pid) {
+					// Killed and reaped by stop or restart
+					pthread_mutex_unlock(&runner->mutex);
+					break;
+				}
 				pid_t result = waitpid(pid, &status, WNOHANG);
+				if (result != 0) {
+					runner->pid = 0;
+					runner->running = false;
+				}
+				pthread_mutex_unlock(&runner->mutex);
 
 				if (result == pid) {
 					// Process exited
@@ -221,11 +234,6 @@ static void* cmdrunner_loop(void* arg) {
 						log_error("command killed by signal %d: %s",
 						         WTERMSIG(status), runner->cmdline);
 					}
-
-					pthread_mutex_lock(&runner->mutex);
-					runner->pid = 0;
-					runner->running = false;
-					pthread_mutex_unlock(&runner->mutex);
 					break;
 
 				} else if (result < 0) {
@@ -273,13 +281,19 @@ void cmdrunner_start_if_needed(cmdrunner_t* runner, const char* cmdline) {
 	}
 
 	// Save command line and start thread
+	free(runner->cmdline);
 	runner->cmdline = strdup(cmdline);
+	if (!runner->cmdline) {
+		pthread_mutex_unlock(&runner->mutex);
+		return;
+	}
 	runner->stop_requested = false;
 
 	if (pthread_create(&runner->thread, NULL, cmdrunner_loop, runner) != 0) {
 		log_error("failed to create thread for: %s", cmdline);
 		free(runner->cmdline);
 		runner->cmdline = NULL;
+		runner->thread = 0;
 		pthread_mutex_unlock(&runner->mutex);
 		return;
 	}
@@ -321,6 +335,9 @@ void cmdrunner_stop(cmdrunner_t* runner) {
 
 	// Wait for thread to exit
 	pthread_join(thread, NULL);
+
+	free(runner->cmdline);
+	runner->cmdline = NULL;
 }
 
 //

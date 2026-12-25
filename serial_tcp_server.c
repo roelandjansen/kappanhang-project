@@ -138,11 +138,12 @@ static void* client_write_loop(void* arg) {
 		// Copy data out of buffer
 		size_t len = server->to_client_len;
 		uint8_t* data = malloc(len);
-		memcpy(data, server->to_client_buffer, len);
+		if (data) memcpy(data, server->to_client_buffer, len);
 		server->to_client_len = 0;
 		int fd = server->client_fd;
 		pthread_mutex_unlock(&server->client_mutex);
 
+		if (!data) continue;  // Out of memory: this data is lost
 		if (fd < 0) { free(data); break; }
 
 		// Write to TCP socket (outside mutex)
@@ -157,6 +158,7 @@ static void* client_write_loop(void* arg) {
 			written += n;
 		}
 		free(data);
+		if (written < len) break;
 	}
 
 	return NULL;
@@ -181,11 +183,13 @@ static void* client_handler(void* arg) {
     log_print("serial TCP client %s:%d connected", addr_str, ntohs(addr.sin_port));
 
     pthread_t write_thread;
-    pthread_create(&write_thread, NULL, client_write_loop, server);
+    bool write_thread_ok = pthread_create(&write_thread, NULL, client_write_loop, server) == 0;
+    if (!write_thread_ok)
+        log_error("failed to create client write thread");
 
     uint8_t buffer[MAX_SERIAL_FRAME_LENGTH];
 
-    while (server->client_connected && !server->stop_requested) {
+    while (write_thread_ok && server->client_connected && !server->stop_requested) {
         ssize_t n = read(server->client_fd, buffer, sizeof(buffer));
         if (n <= 0) {
             if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
@@ -211,7 +215,8 @@ static void* client_handler(void* arg) {
     pthread_cond_broadcast(&server->to_client_cond);
     pthread_mutex_unlock(&server->client_mutex);
 
-    pthread_join(write_thread, NULL);
+    if (write_thread_ok)
+        pthread_join(write_thread, NULL);
 
     log_print("serial TCP client %s:%d disconnected", addr_str, ntohs(addr.sin_port));
 
@@ -269,6 +274,8 @@ static void* listen_loop(void* arg) {
 
         pthread_mutex_lock(&server->client_mutex);
         server->client_fd = client_fd;
+        server->to_client_len = 0;    // Nothing left over from the previous client
+        server->from_client_len = 0;
         server->client_connected = true;
         server->client_thread_running = true;
 
@@ -314,7 +321,7 @@ int serial_tcp_server_init_if_needed(void) {
 
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(SERIAL_TCP_PORT);
+    addr.sin_port = htons(args_serial_tcp_port);
 
     // Listen address: loopback by default (no authentication on this port)
     const char* bind_addr = args_bind_address ? args_bind_address : "127.0.0.1";
@@ -336,7 +343,7 @@ int serial_tcp_server_init_if_needed(void) {
         return -1;
     }
 
-    log_print("exposing serial port on %s TCP port %d", bind_addr, SERIAL_TCP_PORT);
+    log_print("exposing serial port on %s TCP port %d", bind_addr, args_serial_tcp_port);
 
     server->from_client_size = 64 * 1024;
     server->from_client_buffer = malloc(server->from_client_size);
@@ -345,6 +352,15 @@ int serial_tcp_server_init_if_needed(void) {
     server->to_client_size = 64 * 1024;
     server->to_client_buffer = malloc(server->to_client_size);
     server->to_client_len = 0;
+
+    if (!server->from_client_buffer || !server->to_client_buffer) {
+        log_error("serial TCP server: out of memory");
+        free(server->from_client_buffer); server->from_client_buffer = NULL;
+        free(server->to_client_buffer);   server->to_client_buffer   = NULL;
+        close(server->listen_fd);
+        server->listen_fd = -1;
+        return -1;
+    }
 
     pthread_mutex_init(&server->client_mutex, NULL);
     pthread_cond_init(&server->from_client_cond, NULL);
@@ -356,7 +372,15 @@ int serial_tcp_server_init_if_needed(void) {
     server->client_thread_running = false;
     server->client_thread_joinable = false;
 
-    pthread_create(&server->listen_thread, NULL, listen_loop, server);
+    if (pthread_create(&server->listen_thread, NULL, listen_loop, server) != 0) {
+        log_error("failed to create serial TCP listen thread");
+        free(server->from_client_buffer); server->from_client_buffer = NULL;
+        free(server->to_client_buffer);   server->to_client_buffer   = NULL;
+        close(server->listen_fd);
+        server->listen_fd = -1;
+        server->running = false;
+        return -1;
+    }
 
     return 0;
 }

@@ -79,9 +79,10 @@ static int keyboard_set_raw_mode(void) {
 static void* keyboard_loop(void* arg) {
 	(void)arg;
 
-	// Allow pthread_cancel() to interrupt the read() call
-	pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
-	pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
+	// pthread_cancel() interrupts the read() call, which is a cancellation
+	// point. Not asynchronous: that could kill the thread inside malloc() or
+	// while it holds a lock, and the program would hang on exit.
+	pthread_setcanceltype(PTHREAD_CANCEL_DEFERRED, NULL);
 
 	char buf[1];
 
@@ -89,12 +90,17 @@ static void* keyboard_loop(void* arg) {
 		ssize_t n = read(STDIN_FILENO, buf, 1);
 
 		if (n > 0) {
-			// Dispatch keypress to hotkey handler
+			// Dispatch keypress to hotkey handler; let it finish
+			int state;
+			pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &state);
 			handle_hotkey(buf[0]);
+			pthread_setcancelstate(state, NULL);
 		} else if (n < 0) {
 			if (!g_keyboard.stop_requested)
 				perror("keyboard read error");
 			break;
+		} else {
+			break;  // End of file: the terminal is gone
 		}
 	}
 

@@ -10,7 +10,6 @@
 // Serial TCP server - exposes serial stream on TCP port
 //
 
-#define SERIAL_TCP_PORT 4533                    // Default TCP port
 
 //
 // Serial TCP server structure

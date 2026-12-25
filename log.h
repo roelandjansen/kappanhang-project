@@ -27,11 +27,13 @@ log_level_t log_get_level(void);                        // Get current log level
 // Core logging functions (use macros below, not these directly)
 //
 
-void log_print_impl(const char* file, int line, const char* fmt, ...);
-void log_feedback_impl(const char* file, int line, const char* fmt, ...);
-void log_debug_impl(const char* file, int line, const char* fmt, ...);
-void log_error_impl(const char* file, int line, const char* fmt, ...);
-void log_fatal_impl(const char* file, int line, const char* fmt, ...);
+#define LOG_PRINTF __attribute__((format(printf, 3, 4)))   // compiler checks the arguments
+
+void log_print_impl(const char* file, int line, const char* fmt, ...) LOG_PRINTF;
+void log_feedback_impl(const char* file, int line, const char* fmt, ...) LOG_PRINTF;
+void log_debug_impl(const char* file, int line, const char* fmt, ...) LOG_PRINTF;
+void log_error_impl(const char* file, int line, const char* fmt, ...) LOG_PRINTF;
+void log_fatal_impl(const char* file, int line, const char* fmt, ...) LOG_PRINTF;
 
 //
 // Logging macros (automatically capture __FILE__ and __LINE__)

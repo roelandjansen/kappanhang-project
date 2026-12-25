@@ -99,12 +99,17 @@ static int serial_port_open_pty(serial_port_t* port) {
 		return -1;
 	}
 	port->pts_name = strdup(pts);
+	if (!port->pts_name) {
+		close(port->master_fd);
+		return -1;
+	}
 
 	// Open slave (keeps device alive even when no external reader)
 	port->slave_fd = open(port->pts_name, O_RDWR | O_NOCTTY);
 	if (port->slave_fd < 0) {
 		log_error("failed to open PTY slave: %s", strerror(errno));
 		free(port->pts_name);
+		port->pts_name = NULL;
 		close(port->master_fd);
 		return -1;
 	}
@@ -124,6 +129,21 @@ static int serial_port_open_pty(serial_port_t* port) {
 }
 
 //
+// Close the PTY, remove the symlink, free the buffers (threads must be gone)
+//
+
+static void serial_port_release(serial_port_t* port) {
+	if (port->master_fd >= 0) { close(port->master_fd); port->master_fd = -1; }
+	if (port->slave_fd >= 0)  { close(port->slave_fd);  port->slave_fd  = -1; }
+
+	if (port->symlink) unlink(port->symlink);
+	free(port->symlink);      port->symlink      = NULL;
+	free(port->pts_name);     port->pts_name     = NULL;
+	free(port->read_buffer);  port->read_buffer  = NULL;
+	free(port->write_buffer); port->write_buffer = NULL;
+}
+
+//
 // Read loop thread
 //
 // Continuously reads from PTY master and forwards to serial stream.
@@ -133,6 +153,11 @@ static int serial_port_open_pty(serial_port_t* port) {
 static void* serial_port_read_loop(void* arg) {
 	serial_port_t* port = (serial_port_t*)arg;
 	uint8_t buffer[MAX_SERIAL_FRAME_LENGTH];
+
+	if (port->master_fd >= FD_SETSIZE) {
+		log_error("PTY fd %d too large for select", port->master_fd);
+		return NULL;
+	}
 
 	while (!port->stop_requested) {
 		// Use select() with timeout to allow checking stop_requested
@@ -208,9 +233,10 @@ static void* serial_port_write_loop(void* arg) {
 		// Copy data out of buffer
 		size_t to_write = port->write_buffer_len;
 		uint8_t* data = malloc(to_write);
-		memcpy(data, port->write_buffer, to_write);
+		if (data) memcpy(data, port->write_buffer, to_write);
 		port->write_buffer_len = 0;
 		pthread_mutex_unlock(&port->write_mutex);
+		if (!data) continue;  // Out of memory: this data is lost
 
 		// Write to PTY master (outside mutex)
 		size_t written = 0;
@@ -252,8 +278,23 @@ int serial_port_init_if_needed(const char* dev_name) {
 	if (serial_port_open_pty(port) < 0)
 		return -1;
 
-	// Create symlink for convenience (e.g., /tmp/kappanhang-IC-7851.pty)
+	// Allocate buffers (64KB each)
+	port->read_buffer_size = 64 * 1024;
+	port->read_buffer = malloc(port->read_buffer_size);
+	port->read_buffer_len = 0;
+
+	port->write_buffer_size = 64 * 1024;
+	port->write_buffer = malloc(port->write_buffer_size);
+	port->write_buffer_len = 0;
+
 	port->symlink = malloc(256);
+	if (!port->read_buffer || !port->write_buffer || !port->symlink) {
+		log_error("serial port: out of memory");
+		serial_port_release(port);
+		return -1;
+	}
+
+	// Create symlink for convenience (e.g., /tmp/kappanhang-IC-7851.pty)
 	snprintf(port->symlink, 256, "/tmp/kappanhang-%s.pty", dev_name);
 	unlink(port->symlink);  // Remove old symlink if exists
 	if (symlink(port->pts_name, port->symlink) < 0) {
@@ -265,15 +306,6 @@ int serial_port_init_if_needed(const char* dev_name) {
 	log_print("opened %s as %s", port->pts_name,
 	          port->symlink ? port->symlink : "(no symlink)");
 
-	// Allocate buffers (64KB each)
-	port->read_buffer_size = 64 * 1024;
-	port->read_buffer = malloc(port->read_buffer_size);
-	port->read_buffer_len = 0;
-
-	port->write_buffer_size = 64 * 1024;
-	port->write_buffer = malloc(port->write_buffer_size);
-	port->write_buffer_len = 0;
-
 	// Initialize mutex/cond
 	pthread_mutex_init(&port->read_mutex, NULL);
 	pthread_cond_init(&port->read_cond, NULL);
@@ -281,12 +313,22 @@ int serial_port_init_if_needed(const char* dev_name) {
 	pthread_cond_init(&port->write_cond, NULL);
 
 	port->stop_requested = false;
-	port->running = true;
 
 	// Start threads
-	pthread_create(&port->read_thread, NULL, serial_port_read_loop, port);
-	pthread_create(&port->write_thread, NULL, serial_port_write_loop, port);
+	if (pthread_create(&port->read_thread, NULL, serial_port_read_loop, port) != 0) {
+		log_error("failed to create PTY read thread");
+		serial_port_release(port);
+		return -1;
+	}
+	if (pthread_create(&port->write_thread, NULL, serial_port_write_loop, port) != 0) {
+		log_error("failed to create PTY write thread");
+		port->stop_requested = true;
+		pthread_join(port->read_thread, NULL);
+		serial_port_release(port);
+		return -1;
+	}
 
+	port->running = true;
 	return 0;
 }
 
@@ -389,22 +431,15 @@ void serial_port_deinit(void) {
 	pthread_cond_broadcast(&port->read_cond);
 	pthread_mutex_unlock(&port->read_mutex);
 
-	// Close fds (unblocks select() and read() in read thread with EBADF)
-	log_debug("serial_port_deinit: closing fds master=%d slave=%d",
-	          port->master_fd, port->slave_fd);
-	if (port->master_fd >= 0) { close(port->master_fd); port->master_fd = -1; }
-	if (port->slave_fd >= 0)  { close(port->slave_fd);  port->slave_fd  = -1; }
-
+	// Both threads see stop_requested within 200ms. The fds are closed after
+	// the join: closed earlier, a number could be reused under the threads.
     log_debug("serial_port_deinit: joining read thread");
     pthread_join(port->read_thread, NULL);
     log_debug("serial_port_deinit: joining write thread");
     pthread_join(port->write_thread, NULL);
     log_debug("serial_port_deinit: threads joined");
 
-    if (port->symlink)      { unlink(port->symlink); free(port->symlink); port->symlink = NULL; }
-    if (port->pts_name)     { free(port->pts_name);  port->pts_name  = NULL; }
-    if (port->read_buffer)  { free(port->read_buffer);  port->read_buffer  = NULL; }
-    if (port->write_buffer) { free(port->write_buffer); port->write_buffer = NULL; }
+    serial_port_release(port);
 
     pthread_mutex_destroy(&port->read_mutex);
     pthread_cond_destroy(&port->read_cond);

@@ -2,7 +2,6 @@
 #define KAPPANHANG_AUDIO_STREAM_H
 
 #include "stream_common.h"
-#include "seqbuf.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <pthread.h>
@@ -49,7 +48,6 @@ typedef struct audio_stream {
 	uint16_t        last_received_seq;      // Last received sequence number
 	time_t          server_audio_time;      // Server audio timestamp
 
-	seq_buf_t*      rx_seq_buf;             // RX sequence buffer (reordering)
 
 	uint16_t        audio_send_seq;         // TX sequence number
 	bool            tx_active;              // TX audio active (mic capture running)

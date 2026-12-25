@@ -165,7 +165,7 @@ static int stream_common_read_packet(stream_common_t* sc, uint8_t* buf,
 			log_error("%s: recv error: %s", sc->name, strerror(errno));
 		return -1;
 	} else if (n == 0) {
-		return -1;  // Connection closed
+		return 0;  // Empty datagram: UDP has no "connection closed"
 	}
 
 	*out_len = (size_t)n;
@@ -220,10 +220,15 @@ static void* stream_common_reader(void* arg) {
                 log_error("%s: pkt0 handle error", sc->name);
             continue;
         }
-        log_debug("%s: got packet len=%zu bytes=%02x%02x%02x%02x%02x%02x",
-          sc->name, len, buf[0], buf[1], buf[2], buf[3], buf[4], buf[5]);
-        if (sc->read_callback) {
-            sc->read_callback(sc->read_callback_user_data, buf, len);
+        if (len >= 6)
+            log_debug("%s: got packet len=%zu bytes=%02x%02x%02x%02x%02x%02x",
+              sc->name, len, buf[0], buf[1], buf[2], buf[3], buf[4], buf[5]);
+        pthread_mutex_lock(&sc->read_mutex);
+        stream_read_callback_t callback = sc->read_callback;
+        void* user_data = sc->read_callback_user_data;
+        pthread_mutex_unlock(&sc->read_mutex);
+        if (callback) {
+            callback(user_data, buf, len);
         } else {
             stream_common_enqueue(sc, buf, len);
         }
@@ -235,53 +240,55 @@ static void* stream_common_reader(void* arg) {
     return NULL;
 }
 
-static uint8_t* stream_common_dequeue(stream_common_t* sc, size_t* out_len,
-                                       uint32_t timeout_ms) {
-    pthread_mutex_lock(&sc->read_mutex);
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec  += timeout_ms / 1000;
-    ts.tv_nsec += (timeout_ms % 1000) * 1000000;
-    if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
-    while (sc->read_queue_head == sc->read_queue_tail && !sc->reader_close_needed) {
-        int r = pthread_cond_timedwait(&sc->read_queue_cond, &sc->read_mutex, &ts);
-        if (r == ETIMEDOUT) { pthread_mutex_unlock(&sc->read_mutex); return NULL; }
-    }
-    if (sc->reader_close_needed || sc->read_queue_head == sc->read_queue_tail) {
-        pthread_mutex_unlock(&sc->read_mutex);
-        return NULL;
-    }
-    uint8_t* data = sc->read_queue[sc->read_queue_head];
-    *out_len = sc->read_queue_lens[sc->read_queue_head];
-    sc->read_queue[sc->read_queue_head] = NULL;
-    sc->read_queue_head = (sc->read_queue_head + 1) % sc->read_queue_capacity;
-    pthread_mutex_unlock(&sc->read_mutex);
-    return data;
-}
+//
+// Take the first queued packet that matches, waiting up to timeout_ms
+//
+// Packets that do not match stay queued, in their order. Returns NULL on
+// timeout or close; the caller frees the packet.
+//
 
 uint8_t* stream_common_try_receive_packet(stream_common_t* sc, uint32_t timeout_ms,
                                            size_t packet_length,
                                            size_t match_start_byte,
                                            const uint8_t* match_bytes,
                                            size_t match_len) {
-    struct timespec start;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-    while (1) {
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        int64_t elapsed_ms = (now.tv_sec - start.tv_sec) * 1000 +
-                             (now.tv_nsec - start.tv_nsec) / 1000000;
-        int64_t remaining_ms = (int64_t)timeout_ms - elapsed_ms;
-        if (remaining_ms <= 0) return NULL;
-        size_t len;
-        uint8_t* data = stream_common_dequeue(sc, &len, (uint32_t)remaining_ms);
-        if (!data) return NULL;
-        if (len == packet_length &&
-            memcmp(data + match_start_byte, match_bytes, match_len) == 0)
-            return data;
-        stream_common_enqueue(sc, data, len);
-        free(data);
+    if (match_start_byte + match_len > packet_length) return NULL;
+
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec  += timeout_ms / 1000;
+    ts.tv_nsec += (timeout_ms % 1000) * 1000000;
+    if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+
+    uint8_t* found = NULL;
+    size_t cap = sc->read_queue_capacity;
+
+    pthread_mutex_lock(&sc->read_mutex);
+    while (!found && !sc->reader_close_needed) {
+        size_t i = sc->read_queue_head;
+        while (i != sc->read_queue_tail) {
+            if (sc->read_queue_lens[i] == packet_length &&
+                memcmp(sc->read_queue[i] + match_start_byte, match_bytes, match_len) == 0)
+                break;
+            i = (i + 1) % cap;
+        }
+        if (i != sc->read_queue_tail) {
+            found = sc->read_queue[i];
+            // Close the gap: move the later packets up by one
+            for (size_t next = (i + 1) % cap; next != sc->read_queue_tail;
+                 i = next, next = (next + 1) % cap) {
+                sc->read_queue[i]      = sc->read_queue[next];
+                sc->read_queue_lens[i] = sc->read_queue_lens[next];
+            }
+            sc->read_queue[i] = NULL;
+            sc->read_queue_tail = i;
+            break;
+        }
+        if (pthread_cond_timedwait(&sc->read_queue_cond, &sc->read_mutex, &ts) == ETIMEDOUT)
+            break;
     }
+    pthread_mutex_unlock(&sc->read_mutex);
+    return found;
 }
 
 int stream_common_expect(stream_common_t* sc, size_t expected_len,
@@ -421,22 +428,26 @@ int stream_common_init(stream_common_t* sc, const char* name, int port) {
     sc->name = strdup(name);
     sc->port = port;
     sc->sock_fd = -1;
-    sc->local_sid = rand() | (rand() << 16);
+    sc->local_sid = (uint32_t)rand() ^ ((uint32_t)rand() << 16);
     sc->read_queue_capacity = READ_QUEUE_SIZE;
     sc->read_queue = calloc(READ_QUEUE_SIZE, sizeof(uint8_t*));
     sc->read_queue_lens = calloc(READ_QUEUE_SIZE, sizeof(size_t));
-    if (!sc->read_queue || !sc->read_queue_lens) {
+    sc->pkt0 = calloc(1, sizeof(pkt0_t));
+    sc->pkt7 = calloc(1, sizeof(pkt7_t));
+    if (!sc->name || !sc->read_queue || !sc->read_queue_lens || !sc->pkt0 || !sc->pkt7) {
         free(sc->name);
         free(sc->read_queue);
         free(sc->read_queue_lens);
+        free(sc->pkt0);
+        free(sc->pkt7);
+        memset(sc, 0, sizeof(stream_common_t));
+        sc->sock_fd = -1;
         return -1;
     }
     pthread_mutex_init(&sc->read_mutex, NULL);
     pthread_cond_init(&sc->read_queue_cond, NULL);
-    sc->pkt0 = calloc(1, sizeof(pkt0_t));
-    if (sc->pkt0) pkt0_init(sc->pkt0, sc);
-    sc->pkt7 = calloc(1, sizeof(pkt7_t));
-    if (sc->pkt7) pkt7_init(sc->pkt7);
+    pkt0_init(sc->pkt0, sc);
+    pkt7_init(sc->pkt7);
     return 0;
 }
 
@@ -491,49 +502,74 @@ int stream_common_start(stream_common_t* sc) {
         log_error("%s: failed to create read thread", sc->name);
         close(sc->sock_fd); sc->sock_fd = -1;
         sc->connected = false;
+        sc->read_thread_running = false;
         return ERR_GENERIC;
     }
     if (stream_common_send_pkt3(sc) != 0) return ERR_GENERIC;
     if (stream_common_wait_for_pkt4_answer(sc) != 0) return ERR_GENERIC;
     if (stream_common_send_pkt6(sc) != 0) return ERR_GENERIC;
     if (stream_common_wait_for_pkt6_answer(sc) != 0) return ERR_GENERIC;
-    pkt0_init(sc->pkt0, sc);
     pkt0_start_periodic_send(sc->pkt0, sc);
     log_debug("%s: connection handshake complete", sc->name);
     return 0;
 }
 
+//
+// Hand received packets to a callback instead of the read queue
+//
+// The reader thread is running already: it must see both values together.
+//
+
+void stream_common_set_read_callback(stream_common_t* sc,
+                                      stream_read_callback_t callback, void* user_data) {
+    pthread_mutex_lock(&sc->read_mutex);
+    sc->read_callback = callback;
+    sc->read_callback_user_data = user_data;
+    pthread_mutex_unlock(&sc->read_mutex);
+}
+
+//
+// Stop and join the reader thread; the socket stays usable for sending
+//
+// The reader notices within SOCK_READ_TIMEOUT_MS. Not to be called from it.
+//
+
+void stream_common_stop_reader(stream_common_t* sc) {
+    if (!sc->read_thread_running) return;
+    pthread_mutex_lock(&sc->read_mutex);
+    sc->reader_close_needed = true;
+    pthread_cond_broadcast(&sc->read_queue_cond);
+    pthread_mutex_unlock(&sc->read_mutex);
+    pthread_join(sc->read_thread, NULL);
+    sc->read_thread_running = false;
+}
+
+//
+// Tear down: first join every thread that uses pkt0, pkt7 or the socket,
+// then free and close them.
+//
+
 void stream_common_deinit(stream_common_t* sc) {
-    if (!sc) return;
+    if (!sc || !sc->read_queue) return;  // never initialized, or already done
     log_debug("%s: stream_common_deinit: start", sc->name);
     if (sc->got_remote_sid && sc->connected)
         stream_common_send_disconnect(sc);
-    log_debug("%s: stream_common_deinit: stopping pkt0", sc->name);
+    log_debug("%s: stream_common_deinit: stopping threads", sc->name);
+    if (sc->pkt0) pkt0_stop_periodic_send(sc->pkt0);
+    if (sc->pkt7) pkt7_stop_periodic_send(sc->pkt7);
+    stream_common_stop_reader(sc);
+    sc->connected = false;
     if (sc->pkt0) {
-        pkt0_stop_periodic_send(sc->pkt0);
-        tx_seq_buf_deinit(&sc->pkt0->tx_seq_buf);
-        pthread_mutex_destroy(&sc->pkt0->mutex);
-        pthread_cond_destroy(&sc->pkt0->cond);
+        pkt0_deinit(sc->pkt0);
         free(sc->pkt0); sc->pkt0 = NULL;
     }
-    log_debug("%s: stream_common_deinit: stopping pkt7", sc->name);
     if (sc->pkt7) {
-        pkt7_stop_periodic_send(sc->pkt7);
-        pthread_mutex_destroy(&sc->pkt7->mutex);
-        pthread_cond_destroy(&sc->pkt7->cond);
+        pkt7_deinit(sc->pkt7);
         free(sc->pkt7); sc->pkt7 = NULL;
     }
-    log_debug("%s: stream_common_deinit: stopping reader", sc->name);
-    sc->reader_close_needed = true;
-    sc->connected = false;
     if (sc->sock_fd >= 0) {
         close(sc->sock_fd);
         sc->sock_fd = -1;
-    }
-    pthread_cond_broadcast(&sc->read_queue_cond);
-    if (sc->read_thread_running) {
-        pthread_join(sc->read_thread, NULL);
-        sc->read_thread_running = false;
     }
     log_debug("%s: stream_common_deinit: reader joined", sc->name);
     if (sc->read_queue) {

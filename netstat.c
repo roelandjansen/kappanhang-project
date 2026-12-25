@@ -135,15 +135,18 @@ void netstat_get(uint64_t* up_bps, uint64_t* down_bps,
 		g_netstat.window_updated = now;
 	}
 
-	// Calculate bytes per second (simple delta since last measurement)
+	// Calculate bytes per second since the last measurement
 	time_t elapsed = now - g_netstat.last_reset;
 
 	if (elapsed > 0) {
-		// BPS = delta bytes since last measurement
-		g_netstat.up_bps = (g_netstat.bytes_up - g_netstat.last_up);
-		g_netstat.down_bps = (g_netstat.bytes_down - g_netstat.last_down);
+		// The first call has no earlier measurement: only take the baseline
+		if (g_netstat.last_reset != 0) {
+			g_netstat.up_bps = (g_netstat.bytes_up - g_netstat.last_up) / (uint64_t)elapsed;
+			g_netstat.down_bps = (g_netstat.bytes_down - g_netstat.last_down) / (uint64_t)elapsed;
+		}
 		g_netstat.last_up = g_netstat.bytes_up;
 		g_netstat.last_down = g_netstat.bytes_down;
+		g_netstat.last_reset = now;
 	}
 
 	// Return current values

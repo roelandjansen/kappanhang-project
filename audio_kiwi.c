@@ -101,6 +101,7 @@ typedef struct {
 } audio_kiwi_t;
 
 static audio_kiwi_t g_kiwi = {
+	.mutex = PTHREAD_MUTEX_INITIALIZER,   // never destroyed: retunes come from other threads
 	.last_logged_fallback_idx = -1,
 };
 
@@ -132,7 +133,8 @@ static size_t linear_resample_to_48k(const int16_t *in, size_t in_samples,
 			continue;
 		}
 
-		out[i] = (int16_t)(in[idx] + (int16_t)((in[idx + 1] - in[idx]) * frac));
+		// In double: the step between two samples does not fit an int16_t
+		out[i] = (int16_t)(in[idx] + ((double)in[idx + 1] - in[idx]) * frac);
 	}
 
 	return out_samples;
@@ -384,7 +386,6 @@ int audio_kiwi_start(void) {
 		return -1;
 	}
 
-	pthread_mutex_init(&k->mutex, NULL);
 	k->stop_requested = false;
 
 	// Seed the initial tune from the rig's actual current state so the
@@ -426,7 +427,6 @@ void audio_kiwi_stop(void) {
 	k->stop_requested = true;
 	pthread_join(k->thread, NULL);
 	k->thread_running = false;
-	pthread_mutex_destroy(&k->mutex);
 
 	log_feedback("kiwi: disconnected from %s", args_kiwi_host ? args_kiwi_host : "?");
 }

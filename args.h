@@ -49,7 +49,7 @@ extern bool     args_tune;                          // Run antenna tuner after f
 // Serial port
 //
 
-extern uint16_t args_serial_tcp_port;               // TCP port for serial stream (default: 4531)
+extern uint16_t args_serial_tcp_port;               // TCP port for serial stream (default: 4533)
 extern bool     args_enable_serial_device;          // Expose virtual serial device (/dev/pts/N)
 extern char*    args_run_cmd_on_serial_port_created; // Command to run when PTY created
 extern uint16_t args_rigctld_port;                  // TCP port for rigctld (default: 4532)

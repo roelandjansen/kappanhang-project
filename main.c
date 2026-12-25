@@ -271,6 +271,10 @@ static control_stream_result_t run_control_stream(void) {
 	memset(&g_control_stream, 0, sizeof(g_control_stream));
 	int init_err = control_stream_init(&g_control_stream);
 	if (init_err != 0) {
+		// The threads may be running already, and the next attempt clears
+		// the struct they use
+		control_stream_deinit(&g_control_stream);
+
 		if (init_err == ERR_AUTH_FAILED) {
 			log_error("authentication failed - check username/password (-u/-p)");
 			result.should_exit = true;

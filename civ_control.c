@@ -1488,6 +1488,7 @@ int civ_control_inc_freq(void) {
 
 int civ_control_dec_freq(void) {
 	if (g_civ_control.freq == 0) { log_error("freq not yet known, ignoring"); return -1; }
+	if (g_civ_control.freq <= g_civ_control.ts) return -1;
 	uint32_t new_freq = g_civ_control.freq - g_civ_control.ts;
 	int result = civ_control_set_main_vfo_freq(new_freq);
 	// Immediately log the change (don't wait for radio echo)
@@ -1512,6 +1513,7 @@ int civ_control_inc_freq_mhz(void) {
 
 int civ_control_dec_freq_mhz(void) {
 	if (g_civ_control.freq == 0) { log_error("freq not yet known, ignoring"); return -1; }
+	if (g_civ_control.freq <= 1000000) return -1;
 	uint32_t new_freq = g_civ_control.freq - 1000000;
 	int result = civ_control_set_main_vfo_freq(new_freq);
 	// Immediately log the change (don't wait for radio echo)
