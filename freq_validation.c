@@ -1,8 +1,20 @@
 #include "freq_validation.h"
 #include "log.h"
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+
+//
+// Plain Hz; 0 when it does not fit (a wrapped value would be another frequency)
+//
+
+static uint32_t parse_hz(const char *s) {
+	errno = 0;
+	unsigned long long hz = strtoull(s, NULL, 10);
+
+	return (s[0] == '-' || errno != 0 || hz > UINT32_MAX) ? 0 : (uint32_t)hz;
+}
 
 //
 // Parse frequency string (dot notation or plain Hz)
@@ -29,7 +41,7 @@ uint32_t freq_parse(const char *s) {
 
 	// No dots: plain integer
 	if (!strchr(s, '.'))
-		return (uint32_t)atol(s);
+		return parse_hz(s);
 
 	// Split on dots — max 4 fields (GHz.MHz.kHz.Hz for IC-9700 23cm)
 	char tmp[24];
@@ -83,7 +95,7 @@ uint32_t freq_parse(const char *s) {
 	}
 
 	result[rlen] = '\0';
-	return (uint32_t)atol(result);
+	return parse_hz(result);
 }
 
 //
@@ -92,7 +104,7 @@ uint32_t freq_parse(const char *s) {
 
 static int validate_hf(uint64_t freq_hz) {
 	if (freq_hz < FREQ_HF_MIN_HZ || freq_hz > FREQ_HF_MAX_HZ) {
-		log_error("frequency out of range: %llu Hz (valid: 0.030-60 MHz)", freq_hz);
+		log_error("frequency out of range: %llu Hz (valid: 0.030-60 MHz)", (unsigned long long)freq_hz);
 		return -1;
 	}
 	return 0;
@@ -104,7 +116,7 @@ static int validate_hf(uint64_t freq_hz) {
 
 static int validate_7300(uint64_t freq_hz) {
 	if (freq_hz < FREQ_HF_MIN_HZ || freq_hz > FREQ_7300_MAX_HZ) {
-		log_error("frequency out of range: %llu Hz (valid: 0.030-74.8 MHz)", freq_hz);
+		log_error("frequency out of range: %llu Hz (valid: 0.030-74.8 MHz)", (unsigned long long)freq_hz);
 		return -1;
 	}
 	return 0;
@@ -116,7 +128,7 @@ static int validate_7300(uint64_t freq_hz) {
 
 static int validate_7300mk2(uint64_t freq_hz) {
 	if (freq_hz < FREQ_7300MK2_MIN_HZ || freq_hz > FREQ_7300MK2_MAX_HZ) {
-		log_error("frequency out of range: %llu Hz (valid: 0.030-74.8 MHz)", freq_hz);
+		log_error("frequency out of range: %llu Hz (valid: 0.030-74.8 MHz)", (unsigned long long)freq_hz);
 		return -1;
 	}
 	return 0;
@@ -139,7 +151,7 @@ static int validate_9700(uint64_t freq_hz) {
 	if (freq_hz >= FREQ_9700_23CM_MIN_HZ && freq_hz <= FREQ_9700_23CM_MAX_HZ)
 		return 0;
 	
-	log_error("frequency out of range: %llu Hz (valid: 144-146/430-450/1240-1300 MHz)", freq_hz);
+	log_error("frequency out of range: %llu Hz (valid: 144-146/430-450/1240-1300 MHz)", (unsigned long long)freq_hz);
 	return -1;
 }
 
@@ -149,7 +161,7 @@ static int validate_9700(uint64_t freq_hz) {
 
 static int validate_705(uint64_t freq_hz) {
 	if (freq_hz < FREQ_705_MIN_HZ || freq_hz > FREQ_705_MAX_HZ) {
-		log_error("frequency out of range: %llu Hz (valid: 0.030-470 MHz)", freq_hz);
+		log_error("frequency out of range: %llu Hz (valid: 0.030-470 MHz)", (unsigned long long)freq_hz);
 		return -1;
 	}
 	return 0;
@@ -168,7 +180,7 @@ static int validate_905(uint64_t freq_hz) {
 	if (freq_hz >= FREQ_905_SHF_MIN_HZ && freq_hz <= FREQ_905_SHF_MAX_HZ)
 		return 0;
 	
-	log_error("frequency out of range: %llu Hz (valid: 0.030 MHz-6 GHz or 10-24 GHz)", freq_hz);
+	log_error("frequency out of range: %llu Hz (valid: 0.030 MHz-6 GHz or 10-24 GHz)", (unsigned long long)freq_hz);
 	return -1;
 }
 
@@ -180,7 +192,7 @@ int freq_validate(uint64_t freq_hz, radio_model_t model) {
 	// Absolute sanity check (all models)
 	if (freq_hz < FREQ_ABSOLUTE_MIN_HZ || freq_hz > FREQ_ABSOLUTE_MAX_HZ) {
 		log_error("frequency completely out of range: %llu Hz (absolute limits: 30 kHz - 24 GHz)",
-		          freq_hz);
+		          (unsigned long long)freq_hz);
 		return -1;
 	}
 	

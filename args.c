@@ -41,7 +41,7 @@ char*    args_username = NULL;                  // RS-BA1 username (-u, default:
 char*    args_password = NULL;                  // RS-BA1 password (-p, default: "beerbeer")
 uint8_t  args_civ_address = 0x00;               // CI-V address (-c, 0x00 = auto-detect)
 uint16_t args_base_port = 50001;                // UDP base port (-P, control/serial/audio use base+0/1/2)
-uint16_t args_serial_tcp_port = 4531;           // Serial TCP server port (-t)
+uint16_t args_serial_tcp_port = 4533;           // Serial TCP server port (-t)
 bool     args_enable_serial_device = false;     // Expose virtual serial device (-s)
 uint16_t args_rigctld_port = 4532;              // Rigctld TCP port (-r)
 char*    args_bind_address = NULL;              // Listen address for rigctld / serial TCP (--bind)
@@ -90,7 +90,7 @@ void print_usage(const char* program_name) {
 	printf("  -c, --civ-address ADDR      CI-V address in hex (default: auto-detect)\n");
 	printf("  -P, --port PORT             Base UDP port (default: 50001)\n");
 	printf("                              Control=PORT, Serial=PORT+1, Audio=PORT+2\n");
-	printf("  -t, --serial-tcp-port PORT  Expose serial port on TCP (default: 4531)\n");
+	printf("  -t, --serial-tcp-port PORT  Expose serial port on TCP (default: 4533)\n");
 	printf("  -s, --enable-serial-device  Expose serial port as virtual serial device\n");
 	printf("  -r, --rigctld-port PORT     TCP port for rigctld (default: 4532)\n");
 	printf("      --bind ADDR             IPv4 listen address for rigctld and serial TCP\n");
@@ -341,7 +341,7 @@ int parse_args(int argc, char** argv) {
 		case 'i': {  // Status log interval
 			char* endptr;
 			long val = strtol(optarg, &endptr, 10);
-			if (*endptr != '\0' || val < 1) {
+			if (*endptr != '\0' || val < 1 || val > 3600000) {  // at most an hour
 				fprintf(stderr, "Error: invalid log interval: %s\n", optarg);
 				return 1;
 			}

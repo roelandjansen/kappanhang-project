@@ -53,7 +53,7 @@
 // - serial_tcp_server: TCP server for network CAT software
 //
 // Thread safety:
-// - send_seq protected by pkt0 mutex
+// - send_seq and the send path protected by g_send_mutex
 // - RX callbacks run in receive thread context
 //
 
@@ -62,6 +62,15 @@
 //
 
 serial_stream_t g_serial_stream = {0};
+
+//
+// Commands come from several threads (CI-V loop, keyboard, rigctld, CW).
+// The lock keeps send_seq right, and holds off the teardown while one sends.
+// Outside the struct, which serial_stream_init() clears.
+//
+
+static pthread_mutex_t g_send_mutex = PTHREAD_MUTEX_INITIALIZER;
+static bool            g_send_open  = false;
 
 //
 // Forward declarations (civ_control functions)
@@ -88,6 +97,13 @@ int serial_stream_send(serial_stream_t* s, const uint8_t* data, size_t len) {
 	// Check payload size
 	if (len > MAX_SERIAL_FRAME_LENGTH) {
 		log_error("serial tx: payload too large (%zu > %d)", len, MAX_SERIAL_FRAME_LENGTH);
+		return -1;
+	}
+
+	pthread_mutex_lock(&g_send_mutex);
+	if (!g_send_open) {
+		pthread_mutex_unlock(&g_send_mutex);
+		log_debug("serial tx: stream not open, dropping command");
 		return -1;
 	}
 
@@ -123,12 +139,15 @@ int serial_stream_send(serial_stream_t* s, const uint8_t* data, size_t len) {
 		log_debug("  [%zu]=0x%02x", i, data[i]);
 
 	// Send via pkt0 (adds outer sequence number, retransmit tracking)
-	if (pkt0_send_tracked_packet(s->common.pkt0, &s->common, packet, 21 + len) != 0) {
+	int result = pkt0_send_tracked_packet(s->common.pkt0, &s->common, packet, 21 + len);
+	if (result == 0)
+		s->send_seq++;
+	pthread_mutex_unlock(&g_send_mutex);
+
+	if (result != 0) {
 		log_error("serial tx: pkt0_send_tracked_packet failed");
 		return -1;
 	}
-
-	s->send_seq++;
 	return 0;
 }
 
@@ -140,6 +159,8 @@ int serial_stream_send(serial_stream_t* s, const uint8_t* data, size_t len) {
 //
 
 static int serial_stream_send_open_close(serial_stream_t* s, bool close_connection) {
+	pthread_mutex_lock(&g_send_mutex);
+	g_send_open = !close_connection;
 	uint8_t magic = close_connection ? 0x00 : 0x05;
 	log_debug("serial: sending %s command (magic=0x%02x)",
 	          close_connection ? "close" : "open", magic);
@@ -167,11 +188,17 @@ static int serial_stream_send_open_close(serial_stream_t* s, bool close_connecti
     packet[19] = (uint8_t)(s->send_seq >> 8);
     packet[20] = (uint8_t)(s->send_seq);
     packet[21] = magic;
-    if (pkt0_send_tracked_packet(s->common.pkt0, &s->common, packet, 22) != 0) {
+    int result = pkt0_send_tracked_packet(s->common.pkt0, &s->common, packet, 22);
+    if (result == 0)
+        s->send_seq++;
+    else
+        g_send_open = false;
+    pthread_mutex_unlock(&g_send_mutex);
+
+    if (result != 0) {
         log_error("serial: failed to send open/close packet");
         return -1;
     }
-    s->send_seq++;
     return 0;
 }
 // Handle incoming serial data packet — decode and forward directly, no seqbuf
@@ -291,7 +318,7 @@ int serial_stream_init(const char* dev_name) {
         stream_common_deinit(&s->common);
         return -1;
     }
-    pkt7_start_periodic_send(s->common.pkt7, &s->common, 1, false);
+    pkt7_start_periodic_send(s->common.pkt7, &s->common, 1, true);  // No reply for 15 s: reconnect
     if (serial_stream_send_open_close(s, false) != 0) {
         log_error("failed to send serial open command");
         stream_common_deinit(&s->common);
@@ -305,6 +332,7 @@ int serial_stream_init(const char* dev_name) {
     s->running = true;
     if (pthread_create(&s->thread, NULL, serial_stream_loop, s) != 0) {
         log_error("failed to create serial stream thread");
+        s->thread = 0;
         serial_stream_deinit();
         return -1;
     }
@@ -321,14 +349,12 @@ int serial_stream_init(const char* dev_name) {
 void serial_stream_deinit(void) {
     serial_stream_t* s = &g_serial_stream;
     if (!s->running) return;
-    if (s->common.connected)
-        serial_stream_send_open_close(s, true);
+    // Also closes the send path: a command from the keyboard or rigctld
+    // thread is dropped from here on, so pkt0 can be freed below.
+    serial_stream_send_open_close(s, true);
     s->stop_requested = true;
     if (s->thread)
         pthread_join(s->thread, NULL);
-    // NULL out pkt0 before stopping civ_control — the keyboard thread may still
-    // be calling send_cmd, and send_cmd guards on pkt0 != NULL.
-    s->common.pkt0 = NULL;
     civ_control_deinit();
     stream_common_deinit(&s->common);
     s->running = false;

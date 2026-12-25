@@ -8,9 +8,6 @@ Handles session keepalive and reliable delivery. Manages retransmit buffer (100 
 **pkt7.c** - Ping/pong and RTT measurement  
 21-byte ping packets every 100ms for connection monitoring. Tracks round-trip latency, detects 15s timeouts. Bypasses pkt0 tracking (manages own sequence numbers).
 
-**seqbuf.c** - Packet reordering engine  
-Reorders out-of-order UDP packets, detects gaps, requests retransmits. Wraparound-safe 16-bit sequence comparison. Lock timeout = max(length_ms, 2×RTT). Background watcher thread.
-
 **stream_common.c** - RS-BA1 stream infrastructure  
 Common UDP stream functionality for control/audio/serial. Session establishment (SID negotiation), packet routing (pkt0/pkt7/data), read queue (64 entries), background reader thread.
 
@@ -69,7 +66,7 @@ Per-model TX frequency validation. Band tables for IC-705, IC-7300 Mk2, IC-7610,
 Password encoding (passcode_encode), cryptographic random bytes (get_random_bytes via /dev/urandom), string zeroization, device name sanitization.
 
 **main.c** - Program entry and orchestration  
-Connection flow, error handling, retry logic (5 attempts, 1s between). Power management (--power-on/--power-off). Signal handling with async-signal-safe requirements.
+Connection flow, error handling, retry logic (5 attempts, 1s between; after a lost connection 10 attempts with waits of 2 to 30s). Power management (--power-on/--power-off). Signal handling with async-signal-safe requirements.
 
 **log.c** - Thread-safe colored logging  
 ANSI colors, ISO8601 timestamps, source location. Status bar integration (clear/restore). Four levels: DEBUG, INFO, ERROR, FATAL. Thread-local path trimming.

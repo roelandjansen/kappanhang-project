@@ -83,7 +83,7 @@ Options:
   -c, --civ-address ADDR      CI-V address in hex (default: auto-detect)
   -P, --port PORT             Base UDP port (default: 50001)
                               Control=PORT, Serial=PORT+1, Audio=PORT+2
-  -t, --serial-tcp-port PORT  Expose serial port on TCP (default: 4531)
+  -t, --serial-tcp-port PORT  Expose serial port on TCP (default: 4533)
   -s, --enable-serial-device  Expose serial port as virtual serial device
   -r, --rigctld-port PORT     TCP port for rigctld (default: 4532)
       --bind ADDR             IPv4 listen address for rigctld and serial TCP

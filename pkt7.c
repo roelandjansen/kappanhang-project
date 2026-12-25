@@ -2,11 +2,14 @@
 #include "stream_common.h"
 #include "log.h"
 #include "status_log.h"
+#include "civ_control.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+
+extern void report_error(const char* error_msg, bool need_wait);
 
 //
 // Packet type 7 (pkt7) - RS-BA1 ping/pong and latency measurement
@@ -299,8 +302,11 @@ static void* pkt7_loop(void* arg) {
 		// Check for ping timeout (if enabled)
 		if (pkt->check_ping_timeout && pkt->timeout_at != 0) {
 			if (time(NULL) >= pkt->timeout_at) {
-				log_error("%s: ping timeout", sc->name);
-				pkt->timeout_at = 0;  // Only log once
+				pkt->timeout_at = 0;  // Only report once
+				if (g_civ_control.powered_off)
+					log_debug("%s: ping timeout, rig is switched off", sc->name);
+				else
+					report_error("connection lost: no ping reply from the radio", true);
 			}
 		}
 

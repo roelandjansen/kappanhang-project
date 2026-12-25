@@ -62,6 +62,8 @@ static void make_ws_key(char *key_b64_out) {
 
 static int tcp_connect(const char *host, uint16_t port) {
 
+	static const struct timeval IO_TIMEOUT = { .tv_sec = 5, .tv_usec = 0 };
+
 	char port_str[8];
 	struct addrinfo hints, *result, *rp;
 	int fd = -1;
@@ -82,6 +84,12 @@ static int tcp_connect(const char *host, uint16_t port) {
 		if (fd == -1) {
 			continue;
 		}
+
+		// A Kiwi sends audio all the time: silence this long means the
+		// connection is dead. Without a limit the thread never sees
+		// stop_requested, and stopping it hangs the program.
+		setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &IO_TIMEOUT, sizeof(IO_TIMEOUT));
+		setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &IO_TIMEOUT, sizeof(IO_TIMEOUT));
 
 		if (connect(fd, rp->ai_addr, rp->ai_addrlen) == 0) {
 			break;
@@ -231,14 +239,26 @@ static int ws_upgrade(kiwi_client_t *client) {
 		return -1;
 	}
 
-	total_read = client_read_once(client, (unsigned char *) response, sizeof(response) - 1);
-	if (total_read <= 0) {
-		return -1;
-	}
-	response[total_read] = '\0';
+	// Up to and including the empty line, byte by byte: the reply can come
+	// in pieces, and what follows it is already the first frame.
+	total_read = 0;
+	do {
+		if (total_read == (int) sizeof(response) - 1 ||
+		    client_read_once(client, (unsigned char *) response + total_read, 1) != 1) {
+			return -1;
+		}
+		response[++total_read] = '\0';
+	} while (total_read < 4 || strcmp(response + total_read - 4, "\r\n\r\n") != 0);
 
-	if (strstr(response, "101") == NULL || strstr(response, "witching") == NULL) {
-		fprintf(stderr, "kiwi_client: upgrade rejected:\n%s\n", response);
+	if (strncmp(response, "HTTP/1.", 7) != 0 || strncmp(response + 8, " 101", 4) != 0) {
+
+		// Status line only, without control characters: it is the server's text
+		char *p;
+
+		for (p = response; *p >= 0x20 && *p < 0x7f; p++)
+			;
+		*p = '\0';
+		fprintf(stderr, "kiwi_client: upgrade rejected: %s\n", response);
 		return -1;
 	}
 
@@ -274,7 +294,7 @@ int kiwi_connect(kiwi_client_t *client, const char *host, uint16_t port, bool us
 	}
 
 	if (client->use_tls && tls_handshake(client) != 0) {
-		close(client->sock_fd);
+		kiwi_close(client);
 		return -1;
 	}
 
@@ -343,7 +363,9 @@ int kiwi_send_text(kiwi_client_t *client, const char *text) {
 		return -1;
 	}
 
-	RAND_bytes(mask_key, sizeof(mask_key));
+	if (RAND_bytes(mask_key, sizeof(mask_key)) != 1) {
+		return -1;
+	}
 	memcpy(header + header_len, mask_key, sizeof(mask_key));
 	header_len += sizeof(mask_key);
 

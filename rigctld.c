@@ -87,6 +87,24 @@ static int rigctld_send_reply_code(rigctld_server_t* server, int code) {
 }
 
 //
+// Parse a frequency in Hz, as Hamlib sends it ("14250000.000000")
+//
+// Returns false for anything that is not a number a uint32_t can hold.
+//
+
+static bool rigctld_parse_freq(const char* text, uint32_t* freq) {
+	char* end;
+	double value = strtod(text, &end);
+
+	// Written so that NaN fails too
+	if (end == text || !(value >= 0.0 && value <= (double)UINT32_MAX))
+		return false;
+
+	*freq = (uint32_t)value;
+	return true;
+}
+
+//
 // Process rigctld command
 //
 // Returns true if connection should close, false to continue.
@@ -99,6 +117,7 @@ static bool rigctld_process_cmd(rigctld_server_t* server, const char* cmd) {
 
 	// Tokenize command (space/tab separated)
 	char* cmd_copy = strdup(cmd);
+	if (!cmd_copy) return true;
 	char* token = strtok(cmd_copy, " \t");
 	while (token && token_count < 10) {
 		tokens[token_count++] = token;
@@ -154,8 +173,8 @@ static bool rigctld_process_cmd(rigctld_server_t* server, const char* cmd) {
 	//
 
 	} else if ((strcmp(tokens[0], "F") == 0 || strcmp(tokens[0], "\\set_freq") == 0) && token_count >= 2) {
-		uint32_t freq = (uint32_t)atof(tokens[1]);
-		if (civ_control_set_main_vfo_freq(freq) == 0)
+		uint32_t freq;
+		if (rigctld_parse_freq(tokens[1], &freq) && civ_control_set_main_vfo_freq(freq) == 0)
 			rigctld_send_reply_code(server, RIGCTLD_NO_ERROR);
 		else
 			rigctld_send_reply_code(server, RIGCTLD_INVALID_PARAM);
@@ -222,8 +241,13 @@ static bool rigctld_process_cmd(rigctld_server_t* server, const char* cmd) {
         rigctld_send(server, response);
 
     } else if ((strcmp(tokens[0], "I") == 0 || strcmp(tokens[0], "\\set_split_freq") == 0) && token_count >= 2) {
-        civ_control_set_sub_vfo_freq((uint32_t)atof(tokens[1]));
-        rigctld_send_reply_code(server, RIGCTLD_NO_ERROR);
+        uint32_t freq;
+        if (rigctld_parse_freq(tokens[1], &freq)) {
+            civ_control_set_sub_vfo_freq(freq);
+            rigctld_send_reply_code(server, RIGCTLD_NO_ERROR);
+        } else {
+            rigctld_send_reply_code(server, RIGCTLD_INVALID_PARAM);
+        }
 
     } else if (strcmp(cmd, "x") == 0 || strcmp(cmd, "\\get_split_mode") == 0) {
         rigctld_send(server, "USB\n3000\n");
@@ -232,7 +256,13 @@ static bool rigctld_process_cmd(rigctld_server_t* server, const char* cmd) {
         rigctld_send_reply_code(server, RIGCTLD_UNSUPPORTED_CMD);
 
     } else {
-        log_error("unknown rigctld command: %s", cmd);
+        // From the network: no control characters into the terminal
+        char shown[64];
+        size_t n = 0;
+        for (; cmd[n] && n < sizeof(shown) - 1; n++)
+            shown[n] = (cmd[n] >= 0x20 && cmd[n] < 0x7f) ? cmd[n] : '?';
+        shown[n] = '\0';
+        log_error("unknown rigctld command: %s", shown);
         rigctld_send_reply_code(server, RIGCTLD_UNSUPPORTED_CMD);
     }
 
@@ -263,6 +293,7 @@ static void* rigctld_client_handler(void* arg) {
 	char buffer[1024];
 	char line_buffer[1024];
 	size_t line_len = 0;
+	bool line_too_long = false;
 
 	// Read and process commands
 	while (!server->stop_requested) {
@@ -277,7 +308,12 @@ static void* rigctld_client_handler(void* arg) {
 		for (ssize_t i = 0; i < n; i++) {
 			char c = buffer[i];
 			if (c == '\n' || c == '\r') {
-				if (line_len > 0) {
+				if (line_too_long) {
+					// Not executed: what fits may be another command
+					line_too_long = false;
+					line_len = 0;
+					rigctld_send_reply_code(server, RIGCTLD_INVALID_PARAM);
+				} else if (line_len > 0) {
 					line_buffer[line_len] = '\0';
 					bool close = rigctld_process_cmd(server, line_buffer);
 					line_len = 0;
@@ -285,6 +321,8 @@ static void* rigctld_client_handler(void* arg) {
 				}
 			} else if (line_len < sizeof(line_buffer) - 1) {
 				line_buffer[line_len++] = c;
+			} else {
+				line_too_long = true;
 			}
 		}
 	}

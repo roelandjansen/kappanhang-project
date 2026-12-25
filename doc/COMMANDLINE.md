@@ -14,6 +14,19 @@ kappanhang -a ic7851.local
 kappanhang -a pa3met.com
 ```
 
+### Lost connection
+
+When the radio stops answering for 15 seconds, or ends the session itself,
+kappanhang reconnects: up to 10 attempts in about 4 minutes, waiting 2, 4,
+8, 16 and then 30 seconds. Press `q` to stop.
+
+- TX is released, also on the new connection. It is never resumed.
+- `--power-on` and `--power-off` are not sent again.
+- The MOD source is restored at exit to what it was before the first connection.
+
+It exits without reconnecting when another client takes the session over,
+when the login is refused, or after the radio was switched off from kappanhang.
+
 ## One-Shot Operations
 
 One-shot options connect to the radio, execute the requested actions
@@ -170,7 +183,7 @@ These options affect the interactive session (no auto-exit):
 | `-p`, `--password` | RS-BA1 password (default: beerbeer) |
 | `-c`, `--civ-address` | CI-V address in hex (default: auto-detect) |
 | `-P`, `--port` | Base UDP port (default: 50001) |
-| `-t`, `--serial-tcp-port` | Serial TCP port (default: 4531) |
+| `-t`, `--serial-tcp-port` | Serial TCP port (default: 4533) |
 | `-s`, `--enable-serial-device` | Expose virtual serial device |
 | `-r`, `--rigctld-port` | Rigctld TCP port (default: 4532) |
 | `--bind ADDR` | IPv4 listen address for rigctld (4532) and serial TCP (4533). Default: `127.0.0.1` (local only). Use `0.0.0.0` for all interfaces. These ports have no authentication: anyone who can reach them can change frequency and key the transmitter, so only widen this on a trusted network, and restrict the ports in the host firewall or VLAN ACL. |

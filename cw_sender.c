@@ -205,7 +205,8 @@ int cw_parse_interval(const char *str, uint32_t *out_seconds) {
 	errno = 0;
 	long val = strtol(str, &endptr, 10);
 
-	if (errno != 0 || endptr == str || val < 1) {
+	// The upper limit first: val * multiplier must not wrap below
+	if (errno != 0 || endptr == str || val < 1 || val > CW_BEACON_MAX) {
 		log_error("cw: invalid interval: %s", str);
 		return -1;
 	}

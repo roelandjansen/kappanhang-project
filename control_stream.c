@@ -389,6 +389,7 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
 					// The 0x90 packet carries the new client's info.
 					log_feedback("session revoked by server (kicked)");
 					log_controlling_client(data, 144, "new controlling client");
+					s->session_ended = true;
 					return ERR_NETWORK;
 
 				} else if (data[96] == 1 && !s->serial_and_audio_stream_opened) {
@@ -419,7 +420,8 @@ static void control_stream_read_callback(void* user_data, const uint8_t* data, s
 	if (!s->deinitializing) {
 		int err = control_stream_handle_read(s, data, len);
 		if (err != 0) {
-			const char* msg  = "unknown error";
+			if (err == ERR_AUTH_FAILED) s->session_ended = true;
+			const char* msg  = "could not open the serial or audio stream";
 			bool need_wait   = true;
 			switch (err) {
 				case ERR_AUTH_FAILED: msg = "auth failed";                              break;
@@ -473,6 +475,7 @@ static void* control_stream_loop(void* arg) {
 
 int control_stream_init(control_stream_t* s) {
 	log_debug("init");
+	g_last_auth_timeout = 0;   // Of an earlier connection
 
 	if (stream_common_init(&s->common, "control", args_base_port) != 0)
 		return ERR_GENERIC;
@@ -504,8 +507,7 @@ int control_stream_init(control_stream_t* s) {
 	s->auth_ok = true;
 	s->request_serial_audio_timeout = time(NULL) + 5;
 	s->deinit_needed = false;
-	s->common.read_callback           = control_stream_read_callback;
-	s->common.read_callback_user_data = s;
+	stream_common_set_read_callback(&s->common, control_stream_read_callback, s);
 
 	if (pthread_create(&s->loop_thread, NULL, control_stream_loop, s) != 0) {
 		log_error("failed to create control stream loop thread");
@@ -538,6 +540,11 @@ void control_stream_deinit(control_stream_t* s) {
 		control_stream_send_pkt_auth(s, 0x01);
 		usleep(200000);
 	}
+
+	// The reader thread starts the audio and serial streams (0x90 packet):
+	// it must be gone before they are torn down
+	stream_common_stop_reader(&s->common);
+	s->serial_and_audio_stream_opened = false;
 
 	// Deinit audio and serial first — they have their own sockets
 	log_debug("control_stream_deinit: audio_stream_deinit");

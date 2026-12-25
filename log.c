@@ -133,8 +133,10 @@ const char* log_get_trimmed_filename(const char* filepath) {
 
 static void get_timestamp(char* buffer, size_t size) {
 	time_t now = time(NULL);
-	struct tm* tm_info = localtime(&now);
-	strftime(buffer, size, "%Y-%m-%dT%H:%M:%S", tm_info);
+	struct tm tm_info;   // localtime() shares one buffer between all threads
+
+	localtime_r(&now, &tm_info);
+	strftime(buffer, size, "%Y-%m-%dT%H:%M:%S", &tm_info);
 }
 
 //

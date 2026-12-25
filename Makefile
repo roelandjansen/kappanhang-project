@@ -46,7 +46,7 @@ endif
 #
 
 SOURCES = main.c log.c args.c stream_common.c control_stream.c pkt0.c pkt7.c \
-          seqbuf.c audio_stream.c serial_stream.c serial_port.c \
+          audio_stream.c serial_stream.c serial_port.c \
           serial_tcp_server.c status_log.c hotkeys.c keyboard.c cmdrunner.c \
           netstat.c utils.c rigctld.c civ_control.c freq_validation.c \
           cw_sender.c kiwi_client.c audio_kiwi.c $(AUDIO_SOURCES)
@@ -132,7 +132,7 @@ help:
 	@echo ""
 	@echo "Build: make clean && make"
 	@echo "  Builds with BOTH PulseAudio + RtAudio backends linked"
-	@echo "  Binary will have both available (future: --rtaudio flag for runtime selection)"
+	@echo "  Binary will have both available (select with --rtaudio, default PulseAudio)"
 	@echo ""
 	@echo "Targets:"
 	@echo "  make             - Build with both backends"
@@ -141,10 +141,6 @@ help:
 	@echo "  make dist        - Create distribution tarball"
 	@echo "  make clean       - Remove build artifacts"
 	@echo "  make help        - Show this help"
-	@echo ""
-	@echo "Backend currently selected at COMPILE TIME via USE_RTAUDIO ifdef"
-	@echo "Default: PulseAudio (more compatible)"
-	@echo "  To use RtAudio: edit audio_stream.c and change runtime checks"
 	@echo ""
 	@echo "Dependencies:"
 	@echo "  libpulse-dev (Debian/Ubuntu) / libpulse-devel (SUSE)"

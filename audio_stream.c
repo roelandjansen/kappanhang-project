@@ -22,6 +22,7 @@ extern control_stream_t g_control_stream;
 //
 
 static audio_source_t g_audio_source = AUDIO_SRC_RIG;
+static bool playback_was_on_before_tx = false;  // TX muted the speaker
 
 // Both backends available - runtime selection via args_rtaudio
 #ifdef USE_RTAUDIO
@@ -152,7 +153,7 @@ static bool pulse_sink_exists(const char* device_name) {
 		close(pipefd[1]);
 		// pactl list sinks short | grep -qF <name>
 		// Run via sh so we can pipe, but device_name is a separate argv — not shell-expanded
-		execlp("sh", "sh", "-c", "pactl list sinks short | grep -qF \"$1\"",
+		execlp("sh", "sh", "-c", "pactl list sinks short | grep -qF -- \"$1\"",
 		       "--", device_name, (char*)NULL);
 		_exit(127);
 	}
@@ -370,33 +371,12 @@ static int audio_stream_handle_audio_packet(audio_stream_t* s, const uint8_t* da
                 }
                 
                 // Large gap detection: if gap exceeds threshold, assume radio restart
-                // or major packet loss event - reset buffers and resync
+                // or major packet loss event - resync
                 #define MAX_GAP_BEFORE_RESET 50
                 
                 if (gap_size > MAX_GAP_BEFORE_RESET) {
-                    log_print("audio RX large gap detected: expected #%u got #%u (%u pkts) - resetting buffers",
+                    log_print("audio RX large gap detected: expected #%u got #%u (%u pkts) - resyncing",
                              expected, seq, gap_size);
-                    
-                    // Reset sequence buffer to resynchronize
-                    if (s->rx_seq_buf) {
-                        pthread_mutex_lock(&s->rx_seq_buf->mutex);
-                        
-                        // Clear all buffered entries
-                        for (size_t i = 0; i < s->rx_seq_buf->entries_count; i++) {
-                            if (s->rx_seq_buf->entries[i].data) {
-                                free(s->rx_seq_buf->entries[i].data);
-                                s->rx_seq_buf->entries[i].data = NULL;
-                            }
-                        }
-                        s->rx_seq_buf->entries_count = 0;
-                        
-                        // Reset tracking state
-                        s->rx_seq_buf->already_returned_first_seq = false;
-                        s->rx_seq_buf->requested_retransmit = false;
-                        s->rx_seq_buf->locked_by_invalid_seq = false;
-                        
-                        pthread_mutex_unlock(&s->rx_seq_buf->mutex);
-                    }
                     
                     // Reset sequence tracking - start fresh from current packet
                     s->last_received_seq = seq;
@@ -533,8 +513,7 @@ static void* audio_stream_loop(void* arg) {
                 time_t silence_duration = (s->last_audio_at > 0) ? (now - s->last_audio_at) : 0;
                 
                 if (recent_auth_timeout) {
-                    log_print("audio stream stopped (likely due to auth timeout / network issue)");
-                    log_print("kappanhang will automatically retry connection");
+                    report_error("audio stream stopped after an auth timeout", true);
                 } else {
                     g_civ_control.standby_wait = true;
                     // Save last known address for recovery — don't assume radio is off
@@ -655,8 +634,7 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
         pthread_cond_destroy(&s->cond);
         return -1;
     }
-    s->common.read_callback = audio_read_callback;
-    s->common.read_callback_user_data = s;
+    stream_common_set_read_callback(&s->common, audio_read_callback, s);
     if (s->common.pkt7)
         pkt7_start_periodic_send(s->common.pkt7, &s->common, 1, false);
     s->audio_send_seq = 1;
@@ -691,8 +669,25 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
     }
     return 0;
 }
+// Before a reconnect: the next connection starts with the audio monitor as it is now
+void audio_stream_keep_monitor_state(void) {
+    if (!g_audio_stream.initialized) return;
+    bool on = g_audio_stream.playback_enabled;
+#ifdef USE_RTAUDIO
+    if (args_rtaudio)
+        on = g_rtaudio.playback_enabled;
+#endif
+    args_silent = !(on || playback_was_on_before_tx);
+    playback_was_on_before_tx = false;
+}
 static void audio_stream_deinit_internal(audio_stream_t* s) {
     if (!s || !s->initialized) return;
+
+    // The Kiwi thread plays through this stream
+    if (g_audio_source == AUDIO_SRC_KIWI) {
+        audio_kiwi_stop();
+        g_audio_source = AUDIO_SRC_RIG;
+    }
 
     // Stop any active TX capture first
     if (s->capture_enabled) {
@@ -714,9 +709,12 @@ static void audio_stream_deinit_internal(audio_stream_t* s) {
         pthread_join(s->thread, NULL);
         s->thread_running = false;
     }
-    // Now safe to free audio backend — loop thread is gone
+    // The reader thread plays the received audio
+    stream_common_stop_reader(&s->common);
+    // Now safe to free audio backend — both threads are gone
 #ifdef USE_RTAUDIO
 	if (args_rtaudio) {
+		audio_rtaudio_stop_capture(&g_rtaudio);
 		audio_rtaudio_deinit(&g_rtaudio);
 	} else
 #endif
@@ -831,13 +829,23 @@ void audio_stream_inject_pcm(const uint8_t* data, size_t len) {
 // Toggle PTT and TX audio capture
 //
 
-// Track whether playback was active before TX muted it.
-// Used to restore playback state when PTT is released.
-static bool playback_was_on_before_tx = false;
+// Turn the speaker back on if starting TX muted it
+static void restore_playback_after_tx(audio_stream_t *s) {
+	if (!args_moni && playback_was_on_before_tx) {
+		if (!s->playback_enabled) {
+			audio_stream_toggle_playback();
+			log_feedback("audio: speaker restored");
+		}
+		playback_was_on_before_tx = false;
+	}
+}
 
 void audio_stream_toggle_recording(void) {
-	bool new_state = !g_civ_control.ptt;
 	audio_stream_t *s = &g_audio_stream;
+
+	// ptt follows the rig's answer: a second press before that must end TX,
+	// not open the microphone again
+	bool new_state = !g_civ_control.ptt && !s->tx_active;
 
 	if (new_state) {
 		// Starting TX — mute local speaker unless --moni is set
@@ -854,6 +862,7 @@ void audio_stream_toggle_recording(void) {
 		if (args_rtaudio) {
 			if (audio_rtaudio_start_capture(&g_rtaudio) != 0) {
 				log_feedback("TX: failed to start mic capture (RtAudio)");
+				restore_playback_after_tx(s);
 				return;
 			}
 		} else
@@ -880,6 +889,7 @@ void audio_stream_toggle_recording(void) {
 			if (!s->capture_stream) {
 				log_error("PulseAudio capture init failed: %s", pa_strerror(error));
 				log_feedback("TX: failed to start mic capture (PulseAudio)");
+				restore_playback_after_tx(s);
 				return;
 			}
 			pa_tx_ring_reset();
@@ -892,6 +902,7 @@ void audio_stream_toggle_recording(void) {
 				s->capture_thread_running = false;
 				pa_simple_free(s->capture_stream);
 				s->capture_stream = NULL;
+				restore_playback_after_tx(s);
 				return;
 			}
 			log_print("PulseAudio capture started (default input device)");
@@ -919,12 +930,7 @@ void audio_stream_toggle_recording(void) {
 					s->capture_stream = NULL;
 				}
 			}
-			// Restore speaker if we muted it
-			if (!args_moni && playback_was_on_before_tx) {
-				if (!s->playback_enabled)
-					audio_stream_toggle_playback();
-				playback_was_on_before_tx = false;
-			}
+			restore_playback_after_tx(s);
 		}
 	} else {
 		// Ending TX — stop capture first, then release PTT
@@ -949,13 +955,6 @@ void audio_stream_toggle_recording(void) {
 		}
 		log_feedback("TX: PTT OFF");
 
-		// Restore local speaker if it was muted by TX
-		if (!args_moni && playback_was_on_before_tx) {
-			if (!s->playback_enabled) {
-				audio_stream_toggle_playback();
-				log_feedback("audio: speaker restored");
-			}
-			playback_was_on_before_tx = false;
-		}
+		restore_playback_after_tx(s);
 	}
 }

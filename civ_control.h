@@ -69,7 +69,7 @@ typedef enum {
 
 typedef struct {
 	char    name[32];                       // Command name (for logging)
-	uint8_t cmd[32];                        // CI-V command bytes
+	uint8_t cmd[64];                        // CI-V command bytes (longest: CW text, 36)
 	size_t  cmd_len;                        // Command length
 } civ_cmd_t;
 
@@ -224,6 +224,7 @@ typedef struct civ_control {
 
 	bool             power_off_sent;        // Set when power-off/standby sent (CLI or hotkey)
 	bool             standby_wait;          // Set when audio timeout without power_off_sent
+	bool             powered_off;           // User switched the rig off: silence is expected, no reconnect
 
 	//
 	// Query state tracking

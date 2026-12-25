@@ -27,6 +27,7 @@
 
 typedef struct control_stream {
 	stream_common_t common;                 // Base stream (UDP socket, threads, etc.)
+	bool session_ended;                     // Taken over by another client or login refused: do not reconnect
 	serial_stream_t* serial;                // Serial stream pointer
 	audio_stream_t*  audio;                 // Audio stream pointer
 
