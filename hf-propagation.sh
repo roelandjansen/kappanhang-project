@@ -23,7 +23,7 @@ export LC_NUMERIC=C
 # Dependencies: curl, awk, date (GNU coreutils)
 #
 
-readonly VERSION="1.6.0"
+readonly VERSION="1.6.2"
 
 #
 #
@@ -32,9 +32,9 @@ readonly VERSION="1.6.0"
 readonly URL_KP="https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"
 readonly URL_SCALES="https://services.swpc.noaa.gov/products/noaa-scales.json"
 readonly URL_FLUX="https://services.swpc.noaa.gov/json/f107_cm_flux.json"
-readonly URL_PLASMA="https://services.swpc.noaa.gov/products/solar-wind/plasma-2-hour.json"
-readonly URL_MAG="https://services.swpc.noaa.gov/products/solar-wind/mag-2-hour.json"
-readonly URL_SUNSPOT="https://services.swpc.noaa.gov/json/sunspot_report.json"
+readonly URL_PLASMA="https://services.swpc.noaa.gov/json/rtsw/rtsw_wind_1m.json"
+readonly URL_MAG="https://services.swpc.noaa.gov/json/rtsw/rtsw_mag_1m.json"
+readonly URL_SUNSPOT="https://services.swpc.noaa.gov/json/solar-cycle/swpc_observed_ssn.json"
 
 #
 # N0NBH XML — HF band conditions
@@ -61,7 +61,7 @@ readonly URL_IONOGRAM="https://digisonde.oma.be/ionogif/latest.html"
 
 readonly URL_DXWATCH="https://dxwatch.com/dxsd1/s.php"
 
-readonly CURL_OPTS="--silent --fail --max-time 10"
+readonly CURL_OPTS="--silent --fail --compressed --max-time 10 --max-filesize 20971520 --proto =http,https"
 readonly BOLD=$'\033[1m'
 readonly DIM=$'\033[2m'
 readonly GREEN=$'\033[32m'
@@ -126,61 +126,27 @@ EXPORT_PSK=0
 #
 
 maidenhead_to_latlon() {
-	local GRID="$1"
-	
-	# Convert to uppercase for field/square, keep subsquare case
-	local FIELD_LON FIELD_LAT SQUARE_LON SQUARE_LAT SUBSQ_LON SUBSQ_LAT
-	
-	# Extract components (case-insensitive)
-	FIELD_LON=$(printf "%s" "$GRID" | cut -c1 | tr '[:lower:]' '[:upper:]')
-	FIELD_LAT=$(printf "%s" "$GRID" | cut -c2 | tr '[:lower:]' '[:upper:]')
-	SQUARE_LON=$(printf "%s" "$GRID" | cut -c3)
-	SQUARE_LAT=$(printf "%s" "$GRID" | cut -c4)
-	
-	# Convert field (A-R = 0-17)
-	local FLON_NUM FLAT_NUM
-	FLON_NUM=$(printf "%d" "'$FIELD_LON")
-	FLAT_NUM=$(printf "%d" "'$FIELD_LAT")
-	FLON_NUM=$((FLON_NUM - 65))  # A=0
-	FLAT_NUM=$((FLAT_NUM - 65))
-	
-	# Base longitude and latitude
-	local LON LAT
-	LON=$((FLON_NUM * 20 - 180))
-	LAT=$((FLAT_NUM * 10 - 90))
-	
-	# Add square (0-9)
-	LON=$((LON + SQUARE_LON * 2))
-	LAT=$((LAT + SQUARE_LAT * 1))
-	
-	# Add subsquare if present (a-x = 0-23)
-	if [ "${#GRID}" -ge 6 ]; then
-		SUBSQ_LON=$(printf "%s" "$GRID" | cut -c5 | tr '[:upper:]' '[:lower:]')
-		SUBSQ_LAT=$(printf "%s" "$GRID" | cut -c6 | tr '[:upper:]' '[:lower:]')
-		
-		local SLON_NUM SLAT_NUM
-		SLON_NUM=$(printf "%d" "'$SUBSQ_LON")
-		SLAT_NUM=$(printf "%d" "'$SUBSQ_LAT")
-		SLON_NUM=$((SLON_NUM - 97))  # a=0
-		SLAT_NUM=$((SLAT_NUM - 97))
-		
-		# Subsquare adds fractional degrees
-		# Using integer arithmetic: multiply by 10000 for precision
-		LON=$((LON * 10000 + SLON_NUM * 833))  # 2/24 * 10000 ≈ 833
-		LAT=$((LAT * 10000 + SLAT_NUM * 417))  # 1/24 * 10000 ≈ 417
-		
-		# Add center offset (half subsquare)
-		LON=$((LON + 417))
-		LAT=$((LAT + 208))
-		
-		# Convert back to float
-		printf "%d.%04d %d.%04d\n" $((LAT / 10000)) $((LAT % 10000)) $((LON / 10000)) $((LON % 10000))
-	else
-		# 4-character grid: use center of square
-		LON=$((LON + 1))
-		LAT=$((LAT + 0))
-		printf "%d.5000 %d.0000\n" "$LAT" "$LON"
-	fi
+	awk -v grid="$1" '
+	function idx(pos, chars) {
+		return index(chars, substr(toupper(grid), pos, 1)) - 1
+	}
+	BEGIN {
+		letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+		digits = "0123456789"
+		lon = idx(1, letters) * 20 - 180 + idx(3, digits) * 2
+		lat = idx(2, letters) * 10 - 90 + idx(4, digits)
+
+		# Use the center of the subsquare (6 chars) or square (4 chars)
+		if (length(grid) >= 6) {
+			lon += (idx(5, letters) + 0.5) * 2 / 24
+			lat += (idx(6, letters) + 0.5) / 24
+		} else {
+			lon += 1
+			lat += 0.5
+		}
+		printf "%.4f %.4f\n", lat, lon
+	}
+	'
 }
 
 #
@@ -341,6 +307,15 @@ field() {
 }
 
 #
+# Remove control characters (except tab and newline) from remote data, so a
+# server or man-in-the-middle cannot send escape sequences to the terminal
+#
+
+strip_control() {
+	LC_ALL=C tr -d '\000-\010\013-\037\177'
+}
+
+#
 # Fetch a URL, return raw text; empty string on failure
 #
 
@@ -348,7 +323,7 @@ fetch() {
 	if [ "$VERBOSE" -eq 1 ]; then
 		local RESULT HTTP_CODE
 		# shellcheck disable=SC2086
-		RESULT=$(curl ${CURL_OPTS} -w "\n%{http_code}" "$1" 2>&1)
+		RESULT=$(curl ${CURL_OPTS} -w "\n%{http_code}" "$1" 2>&1 | strip_control)
 		HTTP_CODE=$(printf "%s" "$RESULT" | tail -1)
 		RESULT=$(printf "%s" "$RESULT" | sed '$d')
 		
@@ -366,7 +341,7 @@ fetch() {
 		printf "%s" "$RESULT"
 	else
 		# shellcheck disable=SC2086
-		curl ${CURL_OPTS} "$1" 2>/dev/null || printf ""
+		curl ${CURL_OPTS} "$1" 2>/dev/null | strip_control || printf ""
 	fi
 }
 
@@ -378,26 +353,38 @@ fetch() {
 
 noaa_extract_field() {
 	local FIELD="$1"
-	sed 's/.*\({[^}]*}\)$/\1/' | grep -o "\"${FIELD}\":[^,}]*" | tail -1 | sed "s/\"${FIELD}\"://" | sed 's/"//g'
+	sed 's/.*\({[^}]*}\)$/\1/' | grep -o "\"${FIELD}\":[^,}]*" | tail -1 | sed "s/\"${FIELD}\"://" | sed 's/"//g' || true  # grep: field may be absent
 }
 
 #
-# Extract last array from array-of-arrays JSON (for solar wind data).
-# Solar wind APIs still use: [["hdr",...],["val",...],["val",...]]
+# Print the newest usable record from a NOAA JSON array of flat objects,
+# whatever the sort order of the file. Records where the required field is
+# null are skipped. The RTSW files mix several spacecraft: pass "active" as
+# flag field to use only the operational source.
+# Args: time_field required_field [optional_field] [flag_field]
+# Output: time|required|optional; nothing if there is no usable record
 #
 
-noaa_last_record() {
-	sed 's/.*\[\([^]]*\)\]]/[\1]/'
-}
-
-#
-# Extract the Nth quoted field from an array.
-# Field 1 = first quoted value, field 2 = second, etc.
-#
-
-quoted_field() {
-	local N="$1"
-	awk -F'"' -v n="$N" '{c=0; for(i=2;i<=NF;i+=2){c++; if(c==n){print $i; exit}}}'
+json_latest() {
+	local L_TIME_KEY="$1" L_REQUIRED="$2" L_OPTIONAL="${3:-}" L_FLAG="${4:-}"
+	awk -v RS='}' -v tkey="$L_TIME_KEY" -v req="$L_REQUIRED" -v opt="$L_OPTIONAL" -v flag="$L_FLAG" '
+	function value(key,    v) {
+		if (!match($0, "\"" key "\"[ \t\r\n]*:[ \t\r\n]*[^,]*")) return ""
+		v = substr($0, RSTART, RLENGTH)
+		sub(/^"[^"]*"[ \t\r\n]*:[ \t\r\n]*/, "", v)
+		gsub(/["\r\n\t ]/, "", v)
+		return (v == "null") ? "" : v
+	}
+	flag == "" || value(flag) == "true" {
+		t = value(tkey)
+		r = value(req)
+		if (r != "" && t > newest) {
+			newest = t
+			result = t "|" r "|" value(opt)
+		}
+	}
+	END { if (newest != "") print result }
+	'
 }
 
 #
@@ -683,70 +670,24 @@ show_scales() {
 show_sfi() {
 	section "Solar Indices"
 
-	local FLUX_DATA SFI_VAL SFI_TIME
-	FLUX_DATA=$(fetch "$URL_FLUX")
+	local L_FLUX L_SSN L_TIME L_VALUE
 
-	if [ -z "$FLUX_DATA" ]; then
-	# shellcheck disable=SC2059
-		printf "  ${RED}Failed to fetch F10.7 flux data${RESET}\n"
+	L_FLUX=$(fetch "$URL_FLUX" | json_latest "time_tag" "flux")
+	if [[ -n "$L_FLUX" ]]; then
+		IFS='|' read -r L_TIME L_VALUE _ <<< "$L_FLUX"
+		field "Solar flux (F10.7)" "$(printf '%.0f' "$L_VALUE") sfu"
+		field "Measurement time" "$L_TIME"
 	else
-		#
-		# F10.7 JSON: [{"time_tag":"...","flux":"..."}]
-		# Multiple entries, find the last one
-		#
-		
-		SFI_VAL=$(printf "%s" "$FLUX_DATA" | awk -v RS=',' '
-			/"flux":/ { gsub(/.*"flux":/, ""); gsub(/[^0-9eE.+-]/, ""); v=$0 }
-			END { if(v+0 != 0) printf "%.0f", v+0; else print v }
-		')
-
-		SFI_TIME=$(printf "%s" "$FLUX_DATA" | awk -v RS=',' '
-			/"time_tag":/ { gsub(/.*"time_tag":"/, ""); gsub(/".*/, ""); t=$0 }
-			END { print t }
-		')
-
-		if [ -n "$SFI_VAL" ]; then
-			field "Solar flux (F10.7)" "$SFI_VAL sfu"
-			if [ -n "$SFI_TIME" ]; then
-				field "Measurement time" "$SFI_TIME"
-			fi
-		else
-	# shellcheck disable=SC2059
-			printf "  ${RED}Unable to parse flux data${RESET}\n"
-		fi
+		print_error "Solar flux (F10.7) data unavailable"
 	fi
 
-	#
-	# Sunspot number
-	#
-	
-	local SSN_DATA SSN_VAL SSN_TIME
-	SSN_DATA=$(fetch "$URL_SUNSPOT")
-
-	if [ -z "$SSN_DATA" ]; then
-	# shellcheck disable=SC2059
-		printf "  ${DIM}Sunspot data unavailable${RESET}\n"
+	L_SSN=$(fetch "$URL_SUNSPOT" | json_latest "Obsdate" "swpc_ssn")
+	if [[ -n "$L_SSN" ]]; then
+		IFS='|' read -r L_TIME L_VALUE _ <<< "$L_SSN"
+		field "Sunspot number" "$L_VALUE"
+		field "Observation date" "${L_TIME%%T*}"
 	else
-		#
-		# Sunspot JSON has similar structure, parse last entry
-		#
-		
-		SSN_VAL=$(printf "%s" "$SSN_DATA" | awk -v RS=',' '
-			/"ssn":/ { gsub(/.*"ssn":/, ""); gsub(/[^0-9]/, ""); v=$0 }
-			END { print v }
-		')
-
-		SSN_TIME=$(printf "%s" "$SSN_DATA" | awk -v RS=',' '
-			/"time_tag":/ { gsub(/.*"time_tag":"/, ""); gsub(/".*/, ""); t=$0 }
-			END { print t }
-		')
-
-		if [ -n "$SSN_VAL" ]; then
-			field "Sunspot number" "$SSN_VAL"
-			if [ -n "$SSN_TIME" ]; then
-				field "Observation time" "$SSN_TIME"
-			fi
-		fi
+		print_dim "Sunspot data unavailable"
 	fi
 }
 
@@ -757,67 +698,47 @@ show_sfi() {
 show_solar_wind() {
 	section "Solar Wind"
 
-	local PLASMA_DATA MAG_DATA
+	local L_PLASMA L_MAG
+	L_PLASMA=$(fetch "$URL_PLASMA" | json_latest "time_tag" "proton_speed" "proton_density" "active")
+	L_MAG=$(fetch "$URL_MAG" | json_latest "time_tag" "bz_gsm" "bt" "active")
 
-	PLASMA_DATA=$(fetch "$URL_PLASMA")
-	MAG_DATA=$(fetch "$URL_MAG")
-
-	if [ -z "$PLASMA_DATA" ] || [ -z "$MAG_DATA" ]; then
-	# shellcheck disable=SC2059
-		printf "  ${RED}Failed to fetch solar wind data${RESET}\n"
+	if [[ -z "$L_PLASMA" && -z "$L_MAG" ]]; then
+		print_error "Failed to fetch solar wind data"
 		return
 	fi
 
-	#
-	# Both are JSON arrays of arrays, last entry is most recent
-	# plasma-2-hour: [["time","density","speed","temperature"],...]
-	# mag-2-hour:    [["time","bx","by","bz","lon","lat","bt"],...]
-	#
-	
-	local P_LAST M_LAST
-	P_LAST=$(printf "%s" "$PLASMA_DATA" | noaa_last_record)
-	M_LAST=$(printf "%s" "$MAG_DATA" | noaa_last_record)
+	local L_P_TIME="" L_SPEED="" L_DENSITY="" L_M_TIME="" L_BZ="" L_BT=""
 
-	local SPEED DENSITY BT BZ P_TIME
-	SPEED=$(printf "%s" "$P_LAST" | quoted_field 3)
-	DENSITY=$(printf "%s" "$P_LAST" | quoted_field 2)
-	P_TIME=$(printf "%s" "$P_LAST" | quoted_field 1)
-
-	BT=$(printf "%s" "$M_LAST" | quoted_field 7)
-	BZ=$(printf "%s" "$M_LAST" | quoted_field 4)
-
-	if [ -n "$SPEED" ] && [ "$SPEED" != "" ]; then
-		field "Speed" "${SPEED} km/s"
-	fi
-
-	if [ -n "$DENSITY" ] && [ "$DENSITY" != "" ]; then
-		field "Density" "${DENSITY} p/cm³"
-	fi
-
-	if [ -n "$BT" ] && [ "$BT" != "" ]; then
-		field "Bt (total field)" "${BT} nT"
-	fi
-
-	if [ -n "$BZ" ] && [ "$BZ" != "" ]; then
-		#
-		# Bz < 0 (southward) is geoeffective and colored yellow/red
-		#
-		
-		local BZ_FLOAT
-		BZ_FLOAT=$(printf "%s" "$BZ" | awk '{ printf "%.1f", $0 }')
-		local BZ_SIGN
-		BZ_SIGN=$(printf "%s < 0" "$BZ_FLOAT" | awk '{ if($1 < 0) print "neg"; else print "pos" }')
-
-		if [ "$BZ_SIGN" = "neg" ]; then
-			field "Bz (GSM)" "${YELLOW}${BZ} nT (southward)${RESET}"
-		else
-			field "Bz (GSM)" "${BZ} nT"
+	if [[ -n "$L_PLASMA" ]]; then
+		IFS='|' read -r L_P_TIME L_SPEED L_DENSITY <<< "$L_PLASMA"
+		field "Speed" "${L_SPEED} km/s"
+		if [[ -n "$L_DENSITY" ]]; then
+			field "Density" "${L_DENSITY} p/cm³"
 		fi
+	else
+		print_dim "Plasma data (speed, density) unavailable"
 	fi
 
-	if [ -n "$P_TIME" ]; then
-		field "Measurement time" "$P_TIME"
+	if [[ -n "$L_MAG" ]]; then
+		IFS='|' read -r L_M_TIME L_BZ L_BT <<< "$L_MAG"
+		if [[ -n "$L_BT" ]]; then
+			field "Bt (total field)" "${L_BT} nT"
+		fi
+
+		#
+		# Bz < 0 (southward) is geoeffective and colored yellow
+		#
+
+		if [[ "$L_BZ" == -* ]]; then
+			field "Bz (GSM)" "${YELLOW}${L_BZ} nT (southward)${RESET}"
+		else
+			field "Bz (GSM)" "${L_BZ} nT"
+		fi
+	else
+		print_dim "Magnetic field data (Bt, Bz) unavailable"
 	fi
+
+	field "Measurement time" "${L_P_TIME:-$L_M_TIME}"
 }
 
 #
@@ -866,14 +787,14 @@ show_n0nbh_bands() {
 		if [ -n "$NAME" ] && [ -n "$TIME" ] && [ -n "$COND" ]; then
 			printf "%s|%s|%s\n" "$NAME" "$TIME" "$COND"
 		fi
-	done)
+	done || true)  # grep: no band tags
 
 	if [ -z "$BANDS" ]; then
 	# shellcheck disable=SC2059
 		printf "  ${DIM}Unable to parse N0NBH band data — using band estimate${RESET}\n"
 		if [ "$VERBOSE" -eq 1 ]; then
 			local BAND_COUNT
-			BAND_COUNT=$(printf "%s" "$XML" | grep -c '<band ' || printf "0")
+			BAND_COUNT=$(printf "%s" "$XML" | grep -c '<band ' || true)  # grep -c prints 0 itself
 	# shellcheck disable=SC2059
 			printf "  ${DIM}[VERBOSE] Found %s <band> tag(s) in XML${RESET}\n" "$BAND_COUNT"
 			if [ "$BAND_COUNT" -gt 0 ]; then
@@ -991,11 +912,7 @@ show_band_estimate() {
 	DATA=$(fetch "$URL_KP")
 	KP_VAL=$(printf "%s" "$DATA" | noaa_extract_field "Kp")
 
-	DATA=$(fetch "$URL_FLUX")
-	SFI_VAL=$(printf "%s" "$DATA" | awk -v RS=',' '
-		/"flux":/ { gsub(/.*"flux":/, ""); gsub(/[^0-9eE.+-]/, ""); v=$0 }
-		END { if(v+0 != 0) printf "%.0f", v+0; else print v }
-	')
+	SFI_VAL=$(fetch "$URL_FLUX" | json_latest "time_tag" "flux" | cut -d'|' -f2)
 
 	if [ -z "$KP_VAL" ] || [ -z "$SFI_VAL" ]; then
 	# shellcheck disable=SC2059
@@ -1118,7 +1035,7 @@ show_ionosonde() {
 
 	local DATA
 	# shellcheck disable=SC2086
-	DATA=$(curl ${CURL_OPTS} "$GIRO_URL" 2>/dev/null || printf "")
+	DATA=$(curl ${CURL_OPTS} "$GIRO_URL" 2>/dev/null | strip_control || printf "")
 
 	if [ -z "$DATA" ]; then
 	# shellcheck disable=SC2059
@@ -1133,7 +1050,7 @@ show_ionosonde() {
 	#
 	
 	local LAST_LINE
-	LAST_LINE=$(printf "%s" "$DATA" | grep -E '^[0-9]{4}' | tail -1)
+	LAST_LINE=$(printf "%s" "$DATA" | grep -E '^[0-9]{4}' | tail -1 || true)  # grep: no data lines
 
 	if [ -z "$LAST_LINE" ]; then
 	# shellcheck disable=SC2059
@@ -1186,12 +1103,8 @@ show_assessment() {
 	DATA=$(fetch "$URL_KP")
 	KP_VAL=$(printf "%s" "$DATA" | noaa_extract_field "Kp")
 
-	local FLUX_DATA SFI_VAL
-	FLUX_DATA=$(fetch "$URL_FLUX")
-	SFI_VAL=$(printf "%s" "$FLUX_DATA" | awk -v RS=',' '
-		/"flux":/ { gsub(/.*"flux":/, ""); gsub(/[^0-9eE.+-]/, ""); v=$0 }
-		END { if(v+0 != 0) printf "%.0f", v+0; else print v }
-	')
+	local SFI_VAL
+	SFI_VAL=$(fetch "$URL_FLUX" | json_latest "time_tag" "flux" | cut -d'|' -f2)
 
 	if [ -z "$KP_VAL" ] || [ -z "$SFI_VAL" ]; then
 	# shellcheck disable=SC2059
@@ -1268,7 +1181,7 @@ fetch_wspr_raw() {
 	[ -n "$RX_CALL" ] && URL="${URL}&findreporter=${RX_CALL}"
 
 	# shellcheck disable=SC2086
-	curl ${CURL_OPTS} --location "$URL" 2>/dev/null
+	curl ${CURL_OPTS} --location "$URL" 2>/dev/null | strip_control
 }
 
 #
@@ -1344,7 +1257,7 @@ wspr_stats() {
 fetch_dxwatch_raw() {
 	local LIMIT="${1:-100}"
 	# shellcheck disable=SC2086
-	curl ${CURL_OPTS} "${URL_DXWATCH}?s=0&r=${LIMIT}" 2>/dev/null
+	curl ${CURL_OPTS} "${URL_DXWATCH}?s=0&r=${LIMIT}" 2>/dev/null | strip_control
 }
 
 #
@@ -1396,7 +1309,7 @@ fetch_pskreporter_raw() {
 	local URL="https://retrieve.pskreporter.info/query?flowStartSeconds=-${SECONDS}"
 	[ -n "$MODE" ] && URL="${URL}&mode=${MODE}"
 	# shellcheck disable=SC2086
-	curl ${CURL_OPTS} "$URL" 2>/dev/null
+	curl ${CURL_OPTS} "$URL" 2>/dev/null | strip_control
 }
 
 #
@@ -1576,7 +1489,9 @@ show_spots() {
 	printf "\n  ${DIM}── PSKReporter Activity (last hour) ──${RESET}\n"
 
 	local PSK_RAW
-	PSK_RAW=$(fetch_pskreporter_raw "" 3600)
+	if ! PSK_RAW=$(fetch_pskreporter_raw "" 3600); then
+		PSK_RAW=""
+	fi
 
 	if [ -z "$PSK_RAW" ]; then
 		print_dim "PSKReporter data unavailable"
@@ -1611,7 +1526,9 @@ show_spots() {
 	printf "\n  ${DIM}── DX Cluster (recent spots via DXWatch) ──${RESET}\n"
 
 	local DX_SPOTS
-	DX_SPOTS=$(dxwatch_spots 200)
+	if ! DX_SPOTS=$(dxwatch_spots 200); then
+		DX_SPOTS=""
+	fi
 
 	if [ -z "$DX_SPOTS" ]; then
 		print_dim "DXWatch data unavailable"
@@ -1706,11 +1623,40 @@ parse_options() {
 }
 
 #
+# Validate option values before they reach a URL, awk regex or arithmetic
+#
+
+validate_options() {
+	local L_PREFIX
+
+	if [[ -n "$LOCATOR" && ! "$LOCATOR" =~ ^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?$ ]]; then
+		printf '%s\n' "error: invalid Maidenhead locator (expected e.g. JO22 or JO22ma)" >&2
+		exit 1
+	fi
+
+	for L_PREFIX in "$TX_PREFIX" "$RX_PREFIX"; do
+		if [[ -n "$L_PREFIX" && ! "$L_PREFIX" =~ ^[A-Za-z0-9/]+$ ]]; then
+			printf '%s\n' "error: callsign prefix may only contain letters, digits and /" >&2
+			exit 1
+		fi
+	done
+
+	case "$EXPORT_WSPR" in
+		""|10|12|15|17|20|30|40|60|80|160) ;;
+		*)
+			printf '%s\n' "error: invalid WSPR band" >&2
+			exit 1
+			;;
+	esac
+}
+
+#
 # Main
 #
 
 main() {
 	parse_options "$@"
+	validate_options
 
 	#
 	# TSV export modes — output raw data and exit
@@ -1757,3 +1703,4 @@ main() {
 }
 
 main "$@"
+
