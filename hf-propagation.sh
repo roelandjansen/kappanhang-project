@@ -23,7 +23,7 @@ export LC_NUMERIC=C
 # Dependencies: curl, awk, date (GNU coreutils)
 #
 
-readonly VERSION="1.6.2"
+readonly VERSION="1.6.6"
 
 #
 #
@@ -46,7 +46,7 @@ readonly URL_N0NBH="https://www.hamqsl.com/solarxml.php"
 # GIRO DIDBase FastChar — Dourbes ionosonde (DB049)
 #
 
-readonly URL_GIRO_BASE="https://lgdc.uml.edu/common/DIDBGetValues"
+readonly URL_GIRO_BASE="https://lgdc.uml.edu/fastchar/getbest"
 readonly GIRO_STATION="DB049"
 
 #
@@ -61,7 +61,13 @@ readonly URL_IONOGRAM="https://digisonde.oma.be/ionogif/latest.html"
 
 readonly URL_DXWATCH="https://dxwatch.com/dxsd1/s.php"
 
-readonly CURL_OPTS="--silent --fail --compressed --max-time 10 --max-filesize 20971520 --proto =http,https"
+#
+# WSPR spots to fetch per band (the server returns 10000 at most)
+#
+
+readonly C_WSPR_LIMIT=10000
+
+readonly CURL_OPTS="--silent --fail --compressed --max-time 10 --max-filesize 20971520 --proto =https"
 readonly BOLD=$'\033[1m'
 readonly DIM=$'\033[2m'
 readonly GREEN=$'\033[32m'
@@ -272,7 +278,7 @@ usage() {
 	  -h          Show this help message
 
 	TSV Export (machine-readable output):
-	  -w BAND     Export WSPR spots as TSV (band: 10, 12, 15, 17, 20, 30, 40, 60, 80, 160)
+	  -w BAND     Export up to 10000 latest WSPR spots as TSV (band: 10, 12, 15, 17, 20, 30, 40, 60, 80, 160)
 	  -d          Export DXWatch spots as TSV
 	  -k          Export PSKReporter active receivers as TSV
 
@@ -810,7 +816,7 @@ show_n0nbh_bands() {
 
 	if [ "$VERBOSE" -eq 1 ]; then
 		local LINE_COUNT
-		LINE_COUNT=$(printf "%s" "$BANDS" | wc -l)
+		LINE_COUNT=$(printf "%s\n" "$BANDS" | wc -l)
 	# shellcheck disable=SC2059
 		printf "  ${DIM}[VERBOSE] Successfully parsed %s band entries${RESET}\n" "$LINE_COUNT"
 	fi
@@ -1026,16 +1032,15 @@ show_ionosonde() {
 	section "Ionosonde — Dourbes (DB049)"
 
 	local TODAY YESTERDAY
-	TODAY=$(date -u "+%Y.%m.%d")
-	YESTERDAY=$(date -u -d "yesterday" "+%Y.%m.%d" 2>/dev/null \
-		|| date -u -v-1d "+%Y.%m.%d" 2>/dev/null \
+	TODAY=$(date -u "+%Y/%m/%d")
+	YESTERDAY=$(date -u -d "yesterday" "+%Y/%m/%d" 2>/dev/null \
+		|| date -u -v-1d "+%Y/%m/%d" 2>/dev/null \
 		|| printf "%s" "$TODAY")
 
-	local GIRO_URL="${URL_GIRO_BASE}?ursiCode=${GIRO_STATION}&charName=foF2,MUFD&fromDate=${YESTERDAY}&toDate=${TODAY}&DMUF=3000"
+	local GIRO_URL="${URL_GIRO_BASE}?ursiCode=${GIRO_STATION}&charName=foF2,MUF%28D%29&DMUF=3000&fromDate=${YESTERDAY}%2000:00:00&toDate=${TODAY}%2023:59:59"
 
 	local DATA
-	# shellcheck disable=SC2086
-	DATA=$(curl ${CURL_OPTS} "$GIRO_URL" 2>/dev/null | strip_control || printf "")
+	DATA=$(fetch "$GIRO_URL")
 
 	if [ -z "$DATA" ]; then
 	# shellcheck disable=SC2059
@@ -1085,7 +1090,11 @@ show_ionosonde() {
 
 	field "foF2 (critical freq)" "$FOF2"
 	field "MUF(3000) D" "$MUFD"
-	field "Confidence score" "${CS}/100"
+	case "$CS" in
+		999) field "Confidence score" "manually scaled" ;;
+		-1) field "Confidence score" "unknown" ;;
+		*) field "Confidence score" "${CS}/100" ;;
+	esac
 	field "Measurement" "$TIMESTAMP"
 	printf "\n"
 	field "Latest ionogram" "$URL_IONOGRAM"
@@ -1175,7 +1184,7 @@ fetch_wspr_raw() {
 	local TX_CALL="${3:-}"
 	local RX_CALL="${4:-}"
 
-	local URL="http://www.wsprnet.org/olddb?mode=html&band=${BAND}&limit=${LIMIT}"
+	local URL="https://www.wsprnet.org/olddb?mode=html&band=${BAND}&limit=${LIMIT}"
 
 	[ -n "$TX_CALL" ] && URL="${URL}&findcall=${TX_CALL}"
 	[ -n "$RX_CALL" ] && URL="${URL}&findreporter=${RX_CALL}"
@@ -1214,36 +1223,63 @@ parse_wspr_html() {
 #
 # Get WSPR statistics for a band
 # Args: band [tx_prefix] [rx_prefix]
-# Output: count avg_snr avg_dist
+# Output: spots_per_hour avg_snr avg_dist, over complete cycles in the last hour
+# Returns non-zero if the fetch failed (as opposed to: no spots)
 #
 
 wspr_stats() {
-	local BAND="${1:-20}"
-	local TX_PREFIX="${2:-}"
-	local RX_PREFIX="${3:-}"
+	local L_BAND="$1" L_TX="${2:-}" L_RX="${3:-}"
+	local L_RAW L_NOW
 
-	local RAW SPOTS
-	RAW=$(fetch_wspr_raw "$BAND" 200)
-	SPOTS=$(printf "%s" "$RAW" | parse_wspr_html)
+	L_RAW=$(fetch_wspr_raw "$L_BAND" "$C_WSPR_LIMIT") || return 1
+	L_NOW=$(date -u '+%Y-%m-%d %H:%M')
 
-	if [ -n "$TX_PREFIX" ]; then
-		SPOTS=$(printf "%s" "$SPOTS" | awk -F'\t' -v p="$TX_PREFIX" '$2 ~ "^"p')
-	fi
-
-	if [ -n "$RX_PREFIX" ]; then
-		SPOTS=$(printf "%s" "$SPOTS" | awk -F'\t' -v p="$RX_PREFIX" '$8 ~ "^"p')
-	fi
-
-	printf "%s" "$SPOTS" | awk -F'\t' '
-	BEGIN { count = 0; snr_sum = 0; dist_sum = 0 }
+	printf '%s\n' "$L_RAW" | parse_wspr_html | awk -F'\t' \
+		-v now="$L_NOW" -v limit="$C_WSPR_LIMIT" -v tx="$L_TX" -v rx="$L_RX" '
+	# "YYYY-MM-DD HH:MM" to minutes since a fixed epoch
+	function minutes(ts,    a, y, m) {
+		split(ts, a, /[-: ]/)
+		y = a[1] + 0
+		m = a[2] + 0
+		if (m <= 2) { y--; m += 12 }
+		return (365 * y + int(y / 4) - int(y / 100) + int(y / 400) \
+			+ int((153 * (m - 3) + 2) / 5) + a[3]) * 1440 + a[4] * 60 + a[5]
+	}
+	BEGIN { now_min = minutes(now) }
 	NF >= 10 {
-		count++
-		snr_sum += $4
-		dist_sum += $10
+		t = minutes($1)
+		if (t > now_min) next
+		rows++
+		if (rows == 1 || t < oldest) oldest = t
+		if (rows == 1 || t > newest) newest = t
+		if (tx != "" && index($2, tx) != 1) next
+		if (rx != "" && index($8, rx) != 1) next
+		count[t]++
+		snr[t] += $4
+		dist[t] += $10
 	}
 	END {
-		if (count > 0) {
-			printf "%d\t%.1f\t%.0f\n", count, snr_sum/count, dist_sum/count
+		# A cycle lasts 2 minutes; allow 2 more for reports to be uploaded
+		last = newest
+		if (last > now_min - 4) last = now_min - 4
+		last -= last % 2
+		first = last - 58
+
+		# If the row limit cut off the list, the oldest cycle is incomplete
+		if (NR >= limit * 0.95 && first <= oldest) first = oldest + 2
+
+		# No complete cycle: use everything there is
+		if (last < first) { first = oldest; last = newest }
+
+		for (t in count) {
+			if (t + 0 >= first && t + 0 <= last) {
+				n += count[t]
+				s += snr[t]
+				d += dist[t]
+			}
+		}
+		if (n > 0) {
+			printf "%.0f\t%.1f\t%.0f\n", n * 60 / (last - first + 2), s / n, d / n
 		} else {
 			printf "0\t0\t0\n"
 		}
@@ -1380,31 +1416,26 @@ pskreporter_count_band() {
 #
 
 export_wspr_tsv() {
-	local BAND="${1:-20}"
-	local TX_PREFIX="${2:-}"
-	local RX_PREFIX="${3:-}"
+	local L_BAND="$1" L_TX="${2:-}" L_RX="${3:-}"
+	local L_RAW
 
-	local UTC_NOW
-	UTC_NOW=$(date -u "+%Y-%m-%d %H:%M UTC")
+	printf '# WSPR %sm spots, %s\n' "$L_BAND" "$(date -u '+%Y-%m-%d %H:%M UTC')"
+	if [[ -n "$L_TX" ]]; then
+		printf '# TX filter: %s*\n' "$L_TX"
+	fi
+	if [[ -n "$L_RX" ]]; then
+		printf '# RX filter: %s*\n' "$L_RX"
+	fi
+	printf 'timestamp\ttx_call\tfreq_mhz\tsnr\tdrift\ttx_grid\tpower_dbm\trx_call\trx_grid\tdist_km\n'
 
-	printf "# WSPR %sm spots, %s\n" "$BAND" "$UTC_NOW"
-	[ -n "$TX_PREFIX" ] && printf "# TX filter: %s*\n" "$TX_PREFIX"
-	[ -n "$RX_PREFIX" ] && printf "# RX filter: %s*\n" "$RX_PREFIX"
-	printf "timestamp\ttx_call\tfreq_mhz\tsnr\tdrift\ttx_grid\tpower_dbm\trx_call\trx_grid\tdist_km\n"
-
-	local RAW SPOTS
-	RAW=$(fetch_wspr_raw "$BAND" 200)
-	SPOTS=$(printf "%s" "$RAW" | parse_wspr_html)
-
-	if [ -n "$TX_PREFIX" ]; then
-		SPOTS=$(printf "%s" "$SPOTS" | awk -F'\t' -v p="$TX_PREFIX" '$2 ~ "^"p')
+	if ! L_RAW=$(fetch_wspr_raw "$L_BAND" "$C_WSPR_LIMIT"); then
+		printf '%s\n' "error: WSPR data unavailable" >&2
+		exit 1
 	fi
 
-	if [ -n "$RX_PREFIX" ]; then
-		SPOTS=$(printf "%s" "$SPOTS" | awk -F'\t' -v p="$RX_PREFIX" '$8 ~ "^"p')
-	fi
-
-	printf "%s\n" "$SPOTS"
+	printf '%s\n' "$L_RAW" | parse_wspr_html | awk -F'\t' -v tx="$L_TX" -v rx="$L_RX" '
+		(tx == "" || index($2, tx) == 1) && (rx == "" || index($8, rx) == 1)
+	'
 }
 
 #
@@ -1418,7 +1449,10 @@ export_dxwatch_tsv() {
 	printf "# DXWatch spots, %s\n" "$UTC_NOW"
 	printf "spotter\tfreq_khz\tdx_call\ttime\tband_code\n"
 
-	dxwatch_spots 200
+	if ! dxwatch_spots 200; then
+		printf '%s\n' "error: DXWatch data unavailable" >&2
+		exit 1
+	fi
 }
 
 #
@@ -1432,7 +1466,10 @@ export_pskreporter_tsv() {
 	printf "# PSKReporter active receivers, %s\n" "$UTC_NOW"
 	printf "callsign\tgrid\tfreq_hz\tmode\tdxcc\tsoftware\n"
 
-	fetch_pskreporter_raw "" 3600 | parse_pskreporter_tsv
+	if ! fetch_pskreporter_raw "" 3600 | parse_pskreporter_tsv; then
+		printf '%s\n' "error: PSKReporter data unavailable" >&2
+		exit 1
+	fi
 }
 
 #
@@ -1449,23 +1486,33 @@ show_spots() {
 	#
 
 	# shellcheck disable=SC2059
-	printf "\n  ${DIM}── WSPR Activity (last ~2 hours"
+	printf "\n  ${DIM}── WSPR Activity (spots per hour"
 	[ -n "$TX_FILTER" ] && printf ", TX: %s*" "$TX_FILTER"
 	# shellcheck disable=SC2059
 	printf ") ──${RESET}\n"
 
 	local BANDS="10 12 15 17 20 30 40 60 80 160"
+
+	# Spots per hour; one country (TX filter) has far fewer than the whole world
+	local L_GREEN=2000 L_YELLOW=200
+	if [[ -n "$TX_FILTER" ]]; then
+		L_GREEN=20
+		L_YELLOW=5
+	fi
 	local BAND STATS COUNT AVG_SNR AVG_DIST COLOR
 
 	for BAND in $BANDS; do
-		STATS=$(wspr_stats "$BAND" "$TX_FILTER" "")
+		if ! STATS=$(wspr_stats "$BAND" "$TX_FILTER" ""); then
+			printf '  %5s %s\n' "${BAND}m" "${DIM}unavailable${RESET}"
+			continue
+		fi
 		COUNT=$(printf "%s" "$STATS" | cut -f1)
 		AVG_SNR=$(printf "%s" "$STATS" | cut -f2)
 		AVG_DIST=$(printf "%s" "$STATS" | cut -f3)
 
-		if [ "$COUNT" -ge 20 ]; then
+		if [ "$COUNT" -ge "$L_GREEN" ]; then
 			COLOR="${GREEN}"
-		elif [ "$COUNT" -ge 5 ]; then
+		elif [ "$COUNT" -ge "$L_YELLOW" ]; then
 			COLOR="${YELLOW}"
 		else
 			COLOR="${DIM}"
@@ -1473,11 +1520,11 @@ show_spots() {
 
 		if [ "$COUNT" -gt 0 ]; then
 			# shellcheck disable=SC2059
-			printf "  %5s ${COLOR}%4d spots${RESET}  avg SNR: %+4.0f dB  avg dist: %5.0f km\n" \
+			printf "  %5s ${COLOR}%6d spots/h${RESET}  avg SNR: %+4.0f dB  avg dist: %5.0f km\n" \
 				"${BAND}m" "$COUNT" "$AVG_SNR" "$AVG_DIST"
 		else
 			# shellcheck disable=SC2059
-			printf "  %5s ${DIM}   0 spots${RESET}\n" "${BAND}m"
+			printf "  %5s ${DIM}     0 spots/h${RESET}\n" "${BAND}m"
 		fi
 	done
 
@@ -1486,7 +1533,7 @@ show_spots() {
 	#
 
 	# shellcheck disable=SC2059
-	printf "\n  ${DIM}── PSKReporter Activity (last hour) ──${RESET}\n"
+	printf "\n  ${DIM}── PSKReporter Activity (active receivers, last hour) ──${RESET}\n"
 
 	local PSK_RAW
 	if ! PSK_RAW=$(fetch_pskreporter_raw "" 3600); then
@@ -1514,7 +1561,7 @@ show_spots() {
 			fi
 
 			# shellcheck disable=SC2059
-			printf "  %5s ${COLOR}%4d spots${RESET}\n" "${BAND}m" "$COUNT"
+			printf "  %5s ${COLOR}%6d receivers${RESET}\n" "${BAND}m" "$COUNT"
 		done
 	fi
 
@@ -1703,4 +1750,3 @@ main() {
 }
 
 main "$@"
-
