@@ -48,7 +48,7 @@
 //
 // Error handling:
 // - report_error() from any thread signals main loop
-// - Automatic reconnection with exponential backoff
+// - Automatic reconnection with increasing waits
 // - Clean shutdown on SIGINT/SIGTERM
 //
 // Power management (--power-on / --power-off):
@@ -60,6 +60,13 @@
 // - WAIT_BETWEEN_RETRIES (1s) between attempts
 // - WAIT_ON_RETRY_FAILURE (65s) after exhausting retries
 //
+// After a connection that worked was lost:
+// - RECONNECT_COUNT (10) attempts, waiting 2, 4, 8, 16, 30, 30, ... seconds
+// - TX is released, on the old connection and again on the new one
+// - No reconnect when another client took the session over (two clients would
+//   keep taking it from each other), the login was refused, or the user
+//   switched the rig off
+//
 
 //
 // Retry and timing constants
@@ -67,6 +74,8 @@
 
 #define WAIT_BETWEEN_RETRIES  1   // Seconds between connection retries
 #define RETRY_COUNT           5   // Number of retry attempts
+#define RECONNECT_COUNT       10  // Attempts after a lost connection (about 4 minutes)
+#define RECONNECT_WAIT_MAX    30  // Seconds; the wait doubles from 2 up to this
 #define WAIT_ON_RETRY_FAILURE 65  // Seconds to wait after all retries fail
 #define POWER_CMD_FLUSH_MS    300 // Wait after power command before exit
 
@@ -75,6 +84,7 @@
 //
 
 typedef struct {
+	bool connected;    // Was the session complete (serial and audio open)?
 	bool should_exit;  // Exit program?
 	bool require_wait; // Wait before retry?
 	int  exit_code;    // Exit code (0 = success)
@@ -260,8 +270,10 @@ static int run_oneshot_commands(void) {
 	return 0;
 }
 
+static bool g_release_ptt = false;  // TX was on when the last connection was lost
+
 static control_stream_result_t run_control_stream(void) {
-	control_stream_result_t result = {false, false, 0};
+	control_stream_result_t result = {false, false, false, 0};
 
 	pthread_mutex_lock(&error_mutex);
 	got_error    = 0;
@@ -297,6 +309,16 @@ static control_stream_result_t run_control_stream(void) {
 		ts.tv_sec += 1;
 		pthread_cond_timedwait(&error_cond, &error_mutex, &ts);
 
+		if (g_control_stream.serial_and_audio_stream_opened)
+			result.connected = true;
+
+		// The rig can still be transmitting since the last connection
+		if (g_release_ptt && g_civ_control.radio_address != 0 &&
+		    civ_control_set_ptt(false) == 0) {
+			log_feedback("TX released after reconnect");
+			g_release_ptt = false;
+		}
+
 		if (g_civ_control.power_cmd_sent) {
 			// One-shot commands after power-on
 			if (args_freq > 0 || args_cw_message) {
@@ -322,6 +344,9 @@ static control_stream_result_t run_control_stream(void) {
 			// the "press P to power on, q to quit" hint.
 			// --power-on: normal operation continues.
 			g_civ_control.power_cmd_sent = false;
+			// Once only: not again after a reconnect
+			args_power_on  = false;
+			args_power_off = false;
 		}
 
 		// One-shot commands without power command: once connected and freq known
@@ -345,12 +370,24 @@ static control_stream_result_t run_control_stream(void) {
 	pthread_mutex_unlock(&error_mutex);
 
 done:
-	result.should_exit = true;
-	
-	// Restore MOD source before tearing down CI-V control
-	civ_control_restore_mod_source();
+	if (got_signal || g_quit_requested ||
+	    g_control_stream.session_ended || g_civ_control.powered_off)
+		result.should_exit = true;
+
+	if (g_civ_control.ptt || g_civ_control.ptt_timeout_at > 0) {
+		// Never leave the rig transmitting. The link may be gone already,
+		// so it is repeated on the next connection.
+		g_release_ptt = true;
+		civ_control_set_ptt(false);
+	}
+
+	if (result.should_exit)
+		// Restore MOD source before tearing down CI-V control
+		civ_control_restore_mod_source();
+	else
+		audio_stream_keep_monitor_state();
 	usleep(200000);  // Let CI-V command complete
-	
+
 	control_stream_deinit(&g_control_stream);
 	return result;
 }
@@ -408,21 +445,29 @@ int main(int argc, char* argv[]) {
 	keyboard_init();
 
 	int  retry_count    = 0;
+	int  retry_max      = RETRY_COUNT;
 	bool ever_connected = false;
 
 	while (!got_signal && !g_quit_requested) {
 		log_feedback("connecting to %s (attempt %d/%d)...",
 		          args_connect_address ? args_connect_address : "unknown",
-		          retry_count + 1, RETRY_COUNT);
+		          retry_count + 1, retry_max);
 
 		control_stream_result_t result = run_control_stream();
 
 		if (result.exit_code == ERR_DNS) {
-			exit_code = 1;
-			break;
+			// Without a network the name cannot be resolved either
+			if (!ever_connected) {
+				exit_code = 1;
+				break;
+			}
+			result.should_exit = false;
 		}
-		if (result.exit_code == ERR_OK)
+		if (result.connected) {
 			ever_connected = true;
+			retry_count    = -1;  // This one was lost: count from the start
+			retry_max      = RECONNECT_COUNT;
+		}
 
 		if (got_signal || g_quit_requested || result.should_exit) {
 			exit_code = result.exit_code > 0 ? result.exit_code : 0;
@@ -430,7 +475,7 @@ int main(int argc, char* argv[]) {
 		}
 
 		retry_count++;
-		if (retry_count >= RETRY_COUNT) {
+		if (retry_count >= retry_max) {
 			log_error("max retries reached, giving up");
 			if (result.require_wait && ever_connected) {
 				log_print("waiting %d seconds before exit...", WAIT_ON_RETRY_FAILURE);
@@ -440,9 +485,16 @@ int main(int argc, char* argv[]) {
 			break;
 		}
 
-		if (result.require_wait) {
-			log_print("waiting %d seconds before retry...", WAIT_BETWEEN_RETRIES);
-			if (wait_with_signal_check(WAIT_BETWEEN_RETRIES))
+		if (result.require_wait || ever_connected) {
+			int wait_sec = WAIT_BETWEEN_RETRIES;
+
+			if (ever_connected) {
+				wait_sec = retry_count < 4 ? 2 << retry_count : RECONNECT_WAIT_MAX;
+				log_feedback("connection lost, reconnecting in %d seconds (q to quit)", wait_sec);
+			} else {
+				log_print("waiting %d seconds before retry...", wait_sec);
+			}
+			if (wait_with_signal_check(wait_sec))
 				break;
 		}
 	}

@@ -224,6 +224,7 @@ typedef struct civ_control {
 
 	bool             power_off_sent;        // Set when power-off/standby sent (CLI or hotkey)
 	bool             standby_wait;          // Set when audio timeout without power_off_sent
+	bool             powered_off;           // User switched the rig off: silence is expected, no reconnect
 
 	//
 	// Query state tracking

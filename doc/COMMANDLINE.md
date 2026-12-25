@@ -14,6 +14,19 @@ kappanhang -a ic7851.local
 kappanhang -a pa3met.com
 ```
 
+### Lost connection
+
+When the radio stops answering for 15 seconds, or ends the session itself,
+kappanhang reconnects: up to 10 attempts in about 4 minutes, waiting 2, 4,
+8, 16 and then 30 seconds. Press `q` to stop.
+
+- TX is released, also on the new connection. It is never resumed.
+- `--power-on` and `--power-off` are not sent again.
+- The MOD source is restored at exit to what it was before the first connection.
+
+It exits without reconnecting when another client takes the session over,
+when the login is refused, or after the radio was switched off from kappanhang.
+
 ## One-Shot Operations
 
 One-shot options connect to the radio, execute the requested actions

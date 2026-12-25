@@ -389,6 +389,7 @@ int control_stream_handle_read(control_stream_t* s, const uint8_t* data, size_t 
 					// The 0x90 packet carries the new client's info.
 					log_feedback("session revoked by server (kicked)");
 					log_controlling_client(data, 144, "new controlling client");
+					s->session_ended = true;
 					return ERR_NETWORK;
 
 				} else if (data[96] == 1 && !s->serial_and_audio_stream_opened) {
@@ -419,7 +420,8 @@ static void control_stream_read_callback(void* user_data, const uint8_t* data, s
 	if (!s->deinitializing) {
 		int err = control_stream_handle_read(s, data, len);
 		if (err != 0) {
-			const char* msg  = "unknown error";
+			if (err == ERR_AUTH_FAILED) s->session_ended = true;
+			const char* msg  = "could not open the serial or audio stream";
 			bool need_wait   = true;
 			switch (err) {
 				case ERR_AUTH_FAILED: msg = "auth failed";                              break;
@@ -473,6 +475,7 @@ static void* control_stream_loop(void* arg) {
 
 int control_stream_init(control_stream_t* s) {
 	log_debug("init");
+	g_last_auth_timeout = 0;   // Of an earlier connection
 
 	if (stream_common_init(&s->common, "control", args_base_port) != 0)
 		return ERR_GENERIC;

@@ -22,6 +22,7 @@ extern control_stream_t g_control_stream;
 //
 
 static audio_source_t g_audio_source = AUDIO_SRC_RIG;
+static bool playback_was_on_before_tx = false;  // TX muted the speaker
 
 // Both backends available - runtime selection via args_rtaudio
 #ifdef USE_RTAUDIO
@@ -512,8 +513,7 @@ static void* audio_stream_loop(void* arg) {
                 time_t silence_duration = (s->last_audio_at > 0) ? (now - s->last_audio_at) : 0;
                 
                 if (recent_auth_timeout) {
-                    log_print("audio stream stopped (likely due to auth timeout / network issue)");
-                    log_print("kappanhang will automatically retry connection");
+                    report_error("audio stream stopped after an auth timeout", true);
                 } else {
                     g_civ_control.standby_wait = true;
                     // Save last known address for recovery — don't assume radio is off
@@ -669,6 +669,17 @@ static int audio_stream_init_internal(audio_stream_t* s, const char* device_name
     }
     return 0;
 }
+// Before a reconnect: the next connection starts with the audio monitor as it is now
+void audio_stream_keep_monitor_state(void) {
+    if (!g_audio_stream.initialized) return;
+    bool on = g_audio_stream.playback_enabled;
+#ifdef USE_RTAUDIO
+    if (args_rtaudio)
+        on = g_rtaudio.playback_enabled;
+#endif
+    args_silent = !(on || playback_was_on_before_tx);
+    playback_was_on_before_tx = false;
+}
 static void audio_stream_deinit_internal(audio_stream_t* s) {
     if (!s || !s->initialized) return;
 
@@ -817,10 +828,6 @@ void audio_stream_inject_pcm(const uint8_t* data, size_t len) {
 //
 // Toggle PTT and TX audio capture
 //
-
-// Track whether playback was active before TX muted it.
-// Used to restore playback state when PTT is released.
-static bool playback_was_on_before_tx = false;
 
 // Turn the speaker back on if starting TX muted it
 static void restore_playback_after_tx(audio_stream_t *s) {

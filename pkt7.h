@@ -16,7 +16,7 @@
 //
 
 #define PKT7_SEND_INTERVAL_MS    3000           // Ping interval (3 seconds)
-#define PKT7_TIMEOUT_DURATION_MS 3000           // Ping timeout (3 seconds)
+#define PKT7_TIMEOUT_DURATION_MS 15000          // Ping timeout (15 seconds, five pings)
 
 //
 // pkt7 handler structure

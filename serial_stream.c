@@ -318,7 +318,7 @@ int serial_stream_init(const char* dev_name) {
         stream_common_deinit(&s->common);
         return -1;
     }
-    pkt7_start_periodic_send(s->common.pkt7, &s->common, 1, false);
+    pkt7_start_periodic_send(s->common.pkt7, &s->common, 1, true);  // No reply for 15 s: reconnect
     if (serial_stream_send_open_close(s, false) != 0) {
         log_error("failed to send serial open command");
         stream_common_deinit(&s->common);

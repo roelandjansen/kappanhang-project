@@ -123,6 +123,14 @@ static int           g_reply_queue_tail = 0;  // Next slot to read
 static int           g_reply_queue_len  = 0;  // Current queue length
 
 //
+// MOD source of an earlier connection in this run that was not restored
+//
+
+static bool g_mod_kept          = false;  // Values below are valid
+static int  g_mod_kept_saved    = 0;      // The rig's original setting
+static bool g_mod_kept_user_set = false;  // Set by the user: not to be restored
+
+//
 // Last printed state (for duplicate suppression)
 //
 
@@ -768,6 +776,7 @@ int civ_control_power_on(void) {
 		log_print("CI-V: sending power-on to %s (0x%02x)", name, civ_addr());
 		civ->power_on_pending = true;
 		civ->power_off_sent   = false;
+		civ->powered_off      = false;
 		civ->freq = 0;
 	} else {
 		log_error("CI-V: failed to send power-on to %s (0x%02x)", name, civ_addr());
@@ -783,6 +792,7 @@ int civ_control_power_off(void) {
 	if (result == 0) {
 		log_print("CI-V: sending power-off/standby to %s (0x%02x)", name, civ_addr());
 		g_civ_control.power_off_sent = true;
+		g_civ_control.powered_off    = true;
 	} else {
 		log_error("CI-V: failed to send power-off to %s (0x%02x)", name, civ_addr());
 	}
@@ -1809,6 +1819,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 	    args_civ_address == 0x00) {
 		civ->radio_address = src;
 		civ->standby_wait  = false;
+		civ->powered_off   = false;
 		log_print("CI-V: auto-detected radio address 0x%02x", src);
 		if (civ->power_cmd != 0) {
 			civ->standby_wait = false;
@@ -1863,6 +1874,7 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 				if (civ->recovery_pending && new_freq > 0) {
 					civ->recovery_pending = false;
 					civ->standby_wait = false;
+					civ->powered_off = false;
 					log_print("CI-V: recovery successful — radio responding at 0x%02x",
 					          civ->radio_address);
 					// Query full state now that we're reconnected
@@ -2078,6 +2090,14 @@ bool civ_control_decode(const uint8_t* data, size_t len) {
 					civ->mod_source_saved = new_mod_source;
 					civ->mod_source_known = true;
 					log_print("MOD source: %s", mod_source_name(new_mod_source));
+					if (g_mod_kept) {
+						// Reconnected: the rig is still on our setting, the
+						// original is the one from before the first connection
+						civ->mod_source_saved    = g_mod_kept_saved;
+						civ->mod_source_user_set = g_mod_kept_user_set;
+						civ->mod_source_changed  = g_mod_kept_user_set ||
+						                           new_mod_source != g_mod_kept_saved;
+					}
 				} else {
 					civ->mod_source = new_mod_source;
 				}
@@ -2442,6 +2462,15 @@ static void* civ_control_loop(void* arg) {
 
 int civ_control_init(serial_stream_t* stream) {
 	civ_control_t* civ = &g_civ_control;
+
+	// Still the state of the previous connection, if there was one
+	if (civ->mod_source_known && civ->mod_source_changed) {
+		g_mod_kept          = true;
+		g_mod_kept_saved    = civ->mod_source_saved;
+		g_mod_kept_user_set = civ->mod_source_user_set;
+	}
+	g_reply_queue_head = g_reply_queue_tail = g_reply_queue_len = 0;
+
 	memset(civ, 0, sizeof(civ_control_t));
 	civ->stream = stream;
 	civ->ts     = 1000;
